@@ -20,9 +20,12 @@ final class NeovimSession: NSObject {
 
     /// Remote commands run here, in order, off the main thread.
     private let queue = DispatchQueue(label: "yomi.nvim", qos: .userInitiated)
+    /// One open msgpack-RPC connection to Neovim's socket (used on `queue`).
+    private let rpc: NeovimRPC
 
     override init() {
         socketPath = (NSTemporaryDirectory() as NSString).appendingPathComponent("yomi-nvim-\(getpid()).sock")
+        rpc = NeovimRPC(socketPath: socketPath)
         super.init()
     }
 
@@ -102,11 +105,14 @@ final class NeovimSession: NSObject {
     func stop() {
         guard isRunning else { return }
         let done = DispatchSemaphore(value: 0)
-        let socket = socketPath
+        let socket = socketPath, rpc = rpc
         queue.async {
-            _ = Self.remote("execute('silent! wall')", socket: socket)
-            // Neovim exits while answering, so this reports a failure; that's fine.
-            _ = Self.remote("execute('qa!')", socket: socket)
+            _ = Self.evaluate("execute('silent! wall')", rpc: rpc, socket: socket)
+            // Neovim exits while answering, so this reports a failure; that's
+            // fine, and the command-line client would only wait for a socket
+            // that's gone.
+            _ = Self.evaluate("execute('qa!')", rpc: rpc, socket: socket, fallback: false)
+            rpc.close()
             done.signal()
         }
         _ = done.wait(timeout: .now() + 2)
@@ -185,9 +191,9 @@ final class NeovimSession: NSObject {
     }
 
     private func send(_ expression: String, then completion: (@MainActor (String?) -> Void)? = nil) {
-        let socket = socketPath
+        let socket = socketPath, rpc = rpc
         queue.async {
-            let output = Self.remote(expression, socket: socket)
+            let output = Self.evaluate(expression, rpc: rpc, socket: socket)
             if let completion {
                 DispatchQueue.main.async { MainActor.assumeIsolated { completion(output) } }
             }
@@ -209,6 +215,21 @@ final class NeovimSession: NSObject {
 
     /// Evaluates an expression in the Neovim listening on `socket`, waiting
     /// (up to five seconds) for it to start listening. Returns its output.
+    /// Evaluates over the open RPC connection, waiting (up to five seconds)
+    /// for Neovim to start listening; falls back to the `nvim --server`
+    /// command-line client if the connection fails.
+    nonisolated static func evaluate(_ expression: String, rpc: NeovimRPC, socket: String, fallback: Bool = true) -> String? {
+        let deadline = Date().addingTimeInterval(5)
+        while !FileManager.default.fileExists(atPath: socket) {
+            if Date() > deadline { return nil }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        if let result = rpc.eval(expression) { return result }
+        guard fallback else { return nil }
+        debug("RPC failed for \(expression.prefix(40)); using the command-line client")
+        return remote(expression, socket: socket)
+    }
+
     nonisolated static func remote(_ expression: String, socket: String) -> String? {
         let deadline = Date().addingTimeInterval(5)
         while !FileManager.default.fileExists(atPath: socket) {
