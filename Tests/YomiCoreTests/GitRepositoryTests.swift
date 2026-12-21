@@ -75,6 +75,13 @@ import Testing
         #expect(box.commitCount == 4)
     }
 
+    @Test func anIgnoredNotesFolderIsNotARepository() throws {
+        let box = try Sandbox()
+        try box.write("notes/\n", ".gitignore", inRepoRoot: true)
+        #expect(GitRepository.find(for: box.notes) == nil)
+        #expect(GitRepository.find(for: box.repo) != nil)
+    }
+
     @Test func leavesChangesOutsideTheNotesFolderAlone() throws {
         let box = try Sandbox()
         let repo = try #require(GitRepository.find(for: box.notes))

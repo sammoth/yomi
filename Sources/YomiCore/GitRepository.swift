@@ -36,11 +36,14 @@ public struct GitRepository: Sendable {
         }
     }
 
-    /// The repository containing `folder`, or nil if it isn't in one (or
-    /// git isn't installed).
+    /// The repository containing `folder`, or nil if it isn't in one, the
+    /// repository ignores it (like a test folder inside a code repository),
+    /// or git isn't installed.
     public static func find(for folder: URL) -> GitRepository? {
         let result = run(["rev-parse", "--show-toplevel"], in: folder)
         guard result.status == 0 else { return nil }
+        // `check-ignore` exits 0 when the path is ignored.
+        if run(["check-ignore", "-q", "."], in: folder).status == 0 { return nil }
         let path = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !path.isEmpty else { return nil }
         return GitRepository(notesRoot: folder, topLevel: URL(fileURLWithPath: path, isDirectory: true))
