@@ -5,6 +5,9 @@ import YomiCore
 /// Controllers are created once and reused, so the markdown editor keeps
 /// its per-note undo and scroll state across switches.
 ///
+/// Every view sits below the title bar (inside the safe area), so nothing
+/// scrolls under it and the bar stays plain.
+///
 /// Switching is atomic on screen: every controller's view stays in the
 /// window (hidden when not shown), a file loads into its view while that
 /// view is hidden, and the pane swaps views only once it's ready. Until
@@ -140,7 +143,15 @@ final class ContentViewController: NSViewController {
         guard controller.parent !== self else { return }
         addChild(controller)
         controller.view.isHidden = true
-        pin(controller.view, to: view)
+        let child = controller.view
+        child.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(child)
+        NSLayoutConstraint.activate([
+            child.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            child.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            child.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            child.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
         view.layoutSubtreeIfNeeded()
     }
 

@@ -29,7 +29,7 @@ final class SearchResultsController: NSViewController, NoteContentController, NS
         textView.delegate = self
         // Lines are links for clicking, but shouldn't look like links.
         textView.linkTextAttributes = [.cursor: NSCursor.pointingHand]
-        view = belowTitleBar(scroll)
+        view = scroll
     }
 
     func flush() {}

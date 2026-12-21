@@ -29,7 +29,7 @@ final class PlainTextController: NSViewController, NoteContentController, NSText
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.delegate = self
-        view = belowTitleBar(scroll)
+        view = scroll
     }
 
     func load(_ url: URL) {

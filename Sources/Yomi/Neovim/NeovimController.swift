@@ -38,7 +38,7 @@ final class NeovimController: NSViewController, NoteContentController {
         NSLayoutConstraint.activate([
             terminal.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 10),
             terminal.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -6),
-            terminal.topAnchor.constraint(equalTo: container.safeAreaLayoutGuide.topAnchor, constant: 6),
+            terminal.topAnchor.constraint(equalTo: container.topAnchor, constant: 6),
             terminal.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -6),
         ])
         view = container

@@ -96,27 +96,6 @@ func readText(_ url: URL) -> String? {
     return String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1)
 }
 
-/// A container that puts a scroll view below the title bar (inside the
-/// safe area) instead of under it. Scrolling under the translucent bar
-/// relies on a top inset that's only known after layout in a visible
-/// window, so a view loaded while hidden opened under the bar, or jumped to
-/// a search match at the wrong height, then snapped into place.
-@MainActor
-func belowTitleBar(_ scrollView: NSScrollView) -> NSView {
-    let container = NSView()
-    scrollView.automaticallyAdjustsContentInsets = false
-    scrollView.contentInsets = NSEdgeInsets()
-    scrollView.translatesAutoresizingMaskIntoConstraints = false
-    container.addSubview(scrollView)
-    NSLayoutConstraint.activate([
-        scrollView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-        scrollView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-        scrollView.topAnchor.constraint(equalTo: container.safeAreaLayoutGuide.topAnchor),
-        scrollView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-    ])
-    return container
-}
-
 func pin(_ child: NSView, to parent: NSView) {
     child.translatesAutoresizingMaskIntoConstraints = false
     parent.addSubview(child)
