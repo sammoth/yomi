@@ -33,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         windowController?.content.flush()
+        windowController?.git.commitBeforeQuit()
     }
 
     // MARK: Folder
@@ -126,6 +127,10 @@ enum MainMenu {
         view.addItem(.separator())
         view.addItem(item("Toggle Sidebar", #selector(NSSplitViewController.toggleSidebar(_:)), "s", [.command, .control]))
         view.addItem(item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]))
+
+        let git = submenu(in: main, title: "Git")
+        git.addItem(item("Commit Changes Now", #selector(MainWindowController.commitChangesNow(_:)), "s", [.command, .option]))
+        git.addItem(withTitle: "Auto-Commit Changes", action: #selector(MainWindowController.toggleAutoCommit(_:)), keyEquivalent: "")
 
         let window = submenu(in: main, title: "Window")
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")

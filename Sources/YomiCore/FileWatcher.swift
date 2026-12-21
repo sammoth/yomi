@@ -38,12 +38,22 @@ public final class FileWatcher {
     }
 
     private func deliver(_ paths: [String]) {
-        let rootPath = root.path
+        let rootPath = Self.canonical(root.path)
         let visible = paths.filter { path in
+            let path = Self.canonical(path)
             guard path.hasPrefix(rootPath) else { return true }
             return !path.dropFirst(rootPath.count).split(separator: "/").contains { $0.hasPrefix(".") }
         }
         if !visible.isEmpty { onChange(visible) }
+    }
+
+    /// FSEvents reports real paths (`/private/tmp/…`), while a resolved URL
+    /// may drop the `/private` (`/tmp/…`). Compare without it.
+    static func canonical(_ path: String) -> String {
+        for prefix in ["/private/tmp", "/private/var", "/private/etc"] where path.hasPrefix(prefix + "/") || path == prefix {
+            return String(path.dropFirst("/private".count))
+        }
+        return path
     }
 
     public func stop() {

@@ -8,6 +8,7 @@ import AppKit
 //             YOMI_SIDEBAR=list|tree
 //             YOMI_SEARCH=<query>  (typed into the search field before selecting)
 //             YOMI_RESULTS=1       (then show all matches)
+//             YOMI_WAIT=<seconds>  (extra wait before capture, e.g. for a timed commit)
 //             YOMI_RENAME=<relative path>|<new name>  (after the append, before capture)
 //             YOMI_APPEND=<text>  (appended to the open note, to exercise autosave)
 // It renders the main window off-screen (no Dock icon, never activates),
@@ -78,7 +79,7 @@ enum Snapshot {
                         controller.content.markdownModel.text += " (after rename)" + extra
                     }
                 }
-                after(2.0) {
+                after(2.0 + (Double(env["YOMI_WAIT"] ?? "") ?? 0)) {
                     if env["YOMI_DEBUG"] != nil {
                         let textView = controller.content.current.flatMap { SearchHighlight.findTextView(in: $0.view) }
                         NSLog("Yomi: at capture: \(String(describing: controller.content.current.map { type(of: $0) })) highlights=\(textView.map { SearchHighlight.countHighlights(in: $0) } ?? -2)")
@@ -89,6 +90,7 @@ enum Snapshot {
                     view.cacheDisplay(in: view.bounds, to: rep)
                     try? rep.representation(using: .png, properties: [:])?.write(to: output)
                     controller.content.flush()
+                    controller.git.commitBeforeQuit()
                     exit(0)
                 }
             }

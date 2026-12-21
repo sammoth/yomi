@@ -8,6 +8,8 @@ import YomiCore
 @MainActor
 final class Workspace {
     static let didChange = Notification.Name("YomiWorkspaceDidChange")
+    /// Posted when a (new) root folder is opened.
+    static let didOpenRoot = Notification.Name("YomiWorkspaceDidOpenRoot")
     /// userInfo key: `[String]` of absolute paths FSEvents reported.
     static let changedPathsKey = "paths"
 
@@ -38,6 +40,7 @@ final class Workspace {
             UserDefaults.standard.set(resolved.path, forKey: "rootPath")
             NSDocumentController.shared.noteNewRecentDocumentURL(resolved)
         }
+        NotificationCenter.default.post(name: Self.didOpenRoot, object: self)
         rescan()
     }
 

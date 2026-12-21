@@ -24,6 +24,8 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
     private let modeControl = NSSegmentedControl()
     private let container = NSView()
     let searchField = NSSearchField()
+    /// Git status at the foot of the sidebar; hidden outside a repository.
+    let statusButton = NSButton(title: "", target: nil, action: nil)
     private let workspace: Workspace
     private var searchTask: Task<Void, Never>?
 
@@ -82,6 +84,15 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
 
         container.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(container)
+
+        statusButton.isBordered = false
+        statusButton.font = .systemFont(ofSize: 11)
+        statusButton.contentTintColor = .secondaryLabelColor
+        statusButton.alignment = .left
+        statusButton.lineBreakMode = .byTruncatingTail
+        statusButton.isHidden = true
+        statusButton.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(statusButton)
         NSLayoutConstraint.activate([
             modeControl.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: 8),
             modeControl.centerXAnchor.constraint(equalTo: root.centerXAnchor),
@@ -91,7 +102,10 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
             container.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 6),
             container.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             container.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            container.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            container.bottomAnchor.constraint(equalTo: statusButton.topAnchor, constant: -4),
+            statusButton.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
+            statusButton.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -12),
+            statusButton.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -8),
         ])
         view = root
         addChild(list)
@@ -117,6 +131,20 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
     func select(_ url: URL?) {
         list.select(url)
         tree.select(url)
+    }
+
+    /// Shows git status at the foot of the sidebar (nil hides it).
+    func setStatus(_ text: String?, detail: String?, isError: Bool) {
+        _ = view
+        statusButton.isHidden = text == nil
+        let symbol = isError ? "exclamationmark.triangle" : "arrow.triangle.branch"
+        statusButton.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        statusButton.imagePosition = .imageLeading
+        statusButton.contentTintColor = isError ? .systemOrange : .secondaryLabelColor
+        statusButton.attributedTitle = NSAttributedString(string: text ?? "", attributes: [
+            .font: NSFont.systemFont(ofSize: 11),
+            .foregroundColor: isError ? NSColor.systemOrange : NSColor.secondaryLabelColor])
+        statusButton.toolTip = detail
     }
 
     // MARK: Search

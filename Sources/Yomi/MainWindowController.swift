@@ -11,8 +11,12 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     /// A note to select once the next scan includes it (e.g. a new note).
     private var pendingSelection: URL?
 
+    let git: AutoCommitter
+    private var statusTimer: Timer?
+
     init(workspace: Workspace, window: NSWindow? = nil) {
         self.workspace = workspace
+        git = AutoCommitter(workspace: workspace)
         sidebar = SidebarViewController(workspace: workspace)
         content = ContentViewController(workspace: workspace)
 
@@ -54,6 +58,14 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         content.onOpenNote = { [weak self] url in self?.open(url) }
         NotificationCenter.default.addObserver(self, selector: #selector(workspaceDidChange),
                                                name: Workspace.didChange, object: workspace)
+        NotificationCenter.default.addObserver(self, selector: #selector(gitStateChanged),
+                                               name: AutoCommitter.didChange, object: git)
+        sidebar.statusButton.target = self
+        sidebar.statusButton.action = #selector(statusClicked)
+        // Keeps "Committed 2 min. ago" current.
+        statusTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.gitStateChanged() }
+        }
         updateTitle()
     }
 
@@ -70,7 +82,10 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     }
 
     private func show(_ url: URL, line: Int? = nil) {
+        let previous = content.current?.fileURL
         content.open(url)
+        // Leaving a note: commit its edits now rather than after the delay.
+        if previous != nil, previous != content.current?.fileURL { git.commitNow() }
         if !sidebar.terms.isEmpty || line != nil {
             content.current?.reveal(line: line, terms: sidebar.terms, scroll: true)
         }
@@ -176,8 +191,44 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         content.markdownModel.fontSize = EdmundTypography.fontSize
     }
 
+    // MARK: Git
+
+    @objc func commitChangesNow(_ sender: Any?) {
+        content.flush()
+        git.dismissFailure()
+        git.commitNow()
+    }
+
+    @objc func toggleAutoCommit(_ sender: Any?) {
+        content.flush()
+        git.isEnabled.toggle()
+    }
+
+    @objc private func statusClicked() {
+        guard case .failed(let message) = git.state, let window else { return }
+        let alert = NSAlert()
+        alert.messageText = "Git commit failed"
+        alert.informativeText = message
+        alert.addButton(withTitle: "Try Again")
+        alert.addButton(withTitle: "Close")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            if response == .alertFirstButtonReturn { self?.git.dismissFailure() }
+        }
+    }
+
+    @objc private func gitStateChanged() {
+        var isError = false
+        if case .failed = git.state { isError = true }
+        sidebar.setStatus(git.statusText, detail: git.statusDetail, isError: isError)
+    }
+
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
+        case #selector(commitChangesNow(_:)):
+            return git.isRepository && git.isEnabled
+        case #selector(toggleAutoCommit(_:)):
+            item.state = git.isRepository && git.isEnabled ? .on : .off
+            return git.isRepository
         case #selector(showAsList(_:)):
             item.state = sidebar.mode == .list ? .on : .off
         case #selector(showAsFolders(_:)):
