@@ -1,14 +1,16 @@
 import AppKit
-import SwiftTerm
+import GhosttyUI
 
-/// One long-lived Neovim in a terminal view, controlled over its server
+/// One long-lived Neovim in a Ghostty terminal, controlled over its server
 /// socket with `nvim --server <socket> --remote-expr`.
 ///
 /// Neovim starts through the user's login shell, so their PATH, config and
 /// plugins behave as in their own terminal.
 @MainActor
-final class NeovimSession: NSObject, LocalProcessTerminalViewDelegate {
-    let terminal: LocalProcessTerminalView
+final class NeovimSession: NSObject {
+    /// Holds the current terminal's view; each Neovim gets a new terminal.
+    let hostView = NSView()
+    private(set) var terminal: GhosttyTerminal?
     let socketPath: String
     private(set) var isRunning = false
     /// Neovim exited (`:q`, a crash, or `stop()`).
@@ -21,13 +23,7 @@ final class NeovimSession: NSObject, LocalProcessTerminalViewDelegate {
 
     override init() {
         socketPath = (NSTemporaryDirectory() as NSString).appendingPathComponent("yomi-nvim-\(getpid()).sock")
-        terminal = LocalProcessTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
         super.init()
-        terminal.processDelegate = self
-        terminal.font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
-        terminal.nativeBackgroundColor = .textBackgroundColor
-        terminal.nativeForegroundColor = .textColor
-        terminal.optionAsMetaKey = true
     }
 
     // MARK: Starting and stopping
@@ -37,13 +33,13 @@ final class NeovimSession: NSObject, LocalProcessTerminalViewDelegate {
         guard !isRunning else { return }
         try? FileManager.default.removeItem(atPath: socketPath)
 
-        var environment = ProcessInfo.processInfo.environment
-        // If Yomi was started from inside Neovim, don't let the child attach to that one.
-        environment.removeValue(forKey: "NVIM")
-        environment.removeValue(forKey: "NVIM_LISTEN_ADDRESS")
-        environment["TERM"] = "xterm-256color"
-        environment["COLORTERM"] = "truecolor"
-        if environment["LANG"] == nil { environment["LANG"] = "en_US.UTF-8" }
+        // Added to Ghostty's own environment (which sets TERM and COLORTERM).
+        var environment: [String: String] = [:]
+        // If Yomi was started from inside Neovim, don't let the child attach to
+        // that one (variables can only be added, so empty them).
+        environment["NVIM"] = ""
+        environment["NVIM_LISTEN_ADDRESS"] = ""
+        if ProcessInfo.processInfo.environment["LANG"] == nil { environment["LANG"] = "en_US.UTF-8" }
         environment["YOMI_NVIM_SOCKET"] = socketPath
         environment["YOMI_NVIM_FILE"] = file?.path ?? ""
         environment["YOMI_NVIM_LINE"] = String((cursor?.line ?? 0) + 1)
@@ -59,12 +55,35 @@ final class NeovimSession: NSObject, LocalProcessTerminalViewDelegate {
             command += " \"$YOMI_NVIM_FILE\""
         }
 
-        let shell = Self.loginShell
-        Self.debug("starting \(shell) -l -c \(command) in \(folder.path)")
-        terminal.startProcess(executable: shell, args: ["-l", "-c", command],
-                              environment: environment.map { "\($0.key)=\($0.value)" },
-                              execName: nil, currentDirectory: folder.path)
+        // The inner command has double quotes only, so single quotes wrap it.
+        let shellCommand = "\(Self.loginShell) -l -c '\(command)'"
+        Self.debug("starting \(shellCommand) in \(folder.path)")
+        guard let terminal = GhosttyTerminal(command: shellCommand, workingDirectory: folder.path,
+                                             environment: environment) else {
+            Self.debug("Ghostty couldn't create a terminal")
+            return
+        }
+        terminal.onClose = { [weak self] in self?.terminalClosed() }
+        self.terminal?.view.removeFromSuperview()
+        self.terminal = terminal
+        terminal.view.translatesAutoresizingMaskIntoConstraints = false
+        hostView.addSubview(terminal.view)
+        NSLayoutConstraint.activate([
+            terminal.view.leadingAnchor.constraint(equalTo: hostView.leadingAnchor),
+            terminal.view.trailingAnchor.constraint(equalTo: hostView.trailingAnchor),
+            terminal.view.topAnchor.constraint(equalTo: hostView.topAnchor),
+            terminal.view.bottomAnchor.constraint(equalTo: hostView.bottomAnchor),
+        ])
         isRunning = true
+    }
+
+    func focus() {
+        terminal?.focus()
+    }
+
+    /// Types text as key presses (snapshot tests).
+    func sendText(_ text: String) {
+        terminal?.typeKeys(text)
     }
 
     /// The user's login shell, from the account database (a GUI app's
@@ -96,7 +115,9 @@ final class NeovimSession: NSObject, LocalProcessTerminalViewDelegate {
         while FileManager.default.fileExists(atPath: socketPath), Date() < deadline {
             RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         }
-        if FileManager.default.fileExists(atPath: socketPath) { terminal.terminate() }
+        // Close the terminal either way: a hidden one isn't told about the
+        // exit and would sit at Ghostty's "Process exited" prompt.
+        terminal?.close()
         isRunning = false
     }
 
@@ -193,24 +214,19 @@ final class NeovimSession: NSObject, LocalProcessTerminalViewDelegate {
         return process.terminationStatus == 0 ? String(decoding: data, as: UTF8.self) : nil
     }
 
-    // MARK: Terminal delegate
-
-    nonisolated func sizeChanged(source: LocalProcessTerminalView, newCols: Int, newRows: Int) {}
-    nonisolated func setTerminalTitle(source: LocalProcessTerminalView, title: String) {}
-    nonisolated func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
+    // MARK: Exit
 
     nonisolated static func debug(_ message: String) {
         if ProcessInfo.processInfo.environment["YOMI_DEBUG"] != nil { NSLog("Yomi nvim: \(message)") }
     }
 
-    nonisolated func processTerminated(source: TerminalView, exitCode: Int32?) {
-        Self.debug("process exited with \(String(describing: exitCode))")
-        DispatchQueue.main.async {
-            MainActor.assumeIsolated {
-                self.isRunning = false
-                try? FileManager.default.removeItem(atPath: self.socketPath)
-                self.onExit?()
-            }
-        }
+    /// Ghostty closed the terminal: Neovim exited.
+    private func terminalClosed() {
+        Self.debug("terminal closed")
+        isRunning = false
+        try? FileManager.default.removeItem(atPath: socketPath)
+        terminal?.view.removeFromSuperview()
+        terminal = nil
+        onExit?()
     }
 }

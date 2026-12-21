@@ -1,5 +1,4 @@
 import AppKit
-import SwiftTerm
 import YomiCore
 
 /// The main pane in Neovim mode: the session's terminal, with a margin in
@@ -33,7 +32,7 @@ final class NeovimController: NSViewController, NoteContentController {
 
     override func loadView() {
         let container = BackgroundView()
-        let terminal = session.terminal
+        let terminal = session.hostView
         terminal.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(terminal)
         NSLayoutConstraint.activate([
@@ -59,7 +58,7 @@ final class NeovimController: NSViewController, NoteContentController {
     }
 
     func focus() {
-        view.window?.makeFirstResponder(session.terminal)
+        session.focus()
     }
 
     /// Neovim owns its buffers: nothing to flush or reload from here.

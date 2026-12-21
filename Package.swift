@@ -6,12 +6,13 @@ import PackageDescription
 //   swift run Yomi                     # reopens the last folder, or asks for one
 //   swift run Yomi ~/Notes             # opens a folder
 //   swift run Yomi Samples             # the example notes library
+//
+// First build Ghostty's core (needs Zig 0.17+): scripts/build-ghostty.sh
 let package = Package(
     name: "Yomi",
     platforms: [.macOS(.v26)],
     dependencies: [
         .package(url: "https://github.com/werk-42/swift-markdown-engine", from: "0.16.0"),
-        .package(url: "https://github.com/migueldeicaza/SwiftTerm", from: "1.99.6"),
     ],
     targets: [
         // Folder model, scanning, file watching and note text helpers. No views.
@@ -26,9 +27,59 @@ let package = Package(
                 .product(name: "MarkdownEngine", package: "swift-markdown-engine"),
                 .product(name: "MarkdownEngineCodeBlocks", package: "swift-markdown-engine"),
                 .product(name: "MarkdownEngineLatex", package: "swift-markdown-engine"),
-                .product(name: "SwiftTerm", package: "SwiftTerm"),
+                "GhosttyUI",
             ],
             swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
+        // Ghostty's core (terminal emulation, Metal renderer, PTY, input),
+        // built from Vendor/ghostty by scripts/build-ghostty.sh.
+        .binaryTarget(
+            name: "GhosttyKit",
+            path: "Vendor/ghostty/macos/GhosttyKit.xcframework"
+        ),
+        // Ghostty's Objective-C helpers (exception-safe window calls, a
+        // vibrant layer), which its Swift code calls into.
+        .target(
+            name: "GhosttyObjC",
+            path: "Vendor/ghostty/macos/Sources/Helpers",
+            sources: ["ObjCExceptionCatcher.m", "VibrantLayer.m"],
+            publicHeadersPath: "."
+        ),
+        // Ghostty's own macOS Swift code (app wrapper, terminal view with its
+        // key, IME and mouse handling), compiled in place from the vendored
+        // tree, plus Yomi's stand-ins for the parts of Ghostty's app it calls
+        // into (Vendor/ghostty/macos/Sources/Yomi).
+        .target(
+            name: "GhosttyUI",
+            dependencies: ["GhosttyKit", "GhosttyObjC"],
+            path: "Vendor/ghostty/macos/Sources",
+            exclude: ["Helpers/ObjCExceptionCatcher.h", "Helpers/ObjCExceptionCatcher.m",
+                      "Helpers/VibrantLayer.h", "Helpers/VibrantLayer.m"],
+            sources: ["Ghostty", "Helpers", "Yomi",
+                      // Setting types that Ghostty.Config reads.
+                      "Features/QuickTerminal/QuickTerminalPosition.swift",
+                      "Features/QuickTerminal/QuickTerminalScreen.swift",
+                      "Features/QuickTerminal/QuickTerminalSize.swift",
+                      "Features/QuickTerminal/QuickTerminalSpaceBehavior.swift",
+                      // Split-pane data structure, referenced by focus helpers.
+                      "Features/Splits/SplitTree.swift",
+                      // SwiftUI split view, used by the terminal inspector.
+                      "Features/Splits/SplitView.swift",
+                      "Features/Splits/SplitView.Divider.swift",
+                      // Secure keyboard entry for password prompts.
+                      "Features/Secure Input"],
+            // Ghostty's Xcode project: Swift 5 mode with /regex/ literals.
+            swiftSettings: [.swiftLanguageMode(.v5), .enableUpcomingFeature("BareSlashRegexLiterals")],
+            linkerSettings: [
+                .linkedLibrary("c++"),
+                .linkedFramework("Carbon"),
+                .linkedFramework("Metal"),
+                .linkedFramework("MetalKit"),
+                .linkedFramework("QuartzCore"),
+                .linkedFramework("IOSurface"),
+                .linkedFramework("CoreText"),
+                .linkedFramework("UniformTypeIdentifiers"),
+            ]
         ),
         .testTarget(
             name: "YomiCoreTests",

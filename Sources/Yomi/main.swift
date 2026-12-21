@@ -1,4 +1,5 @@
 import AppKit
+import GhosttyUI
 
 // Normal launch: `Yomi [folder]`.
 //
@@ -41,6 +42,9 @@ enum Snapshot {
         guard let root else { fatalError("snapshot mode needs a folder argument") }
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
+        // Ghostty's terminal code finds its app and config through the delegate.
+        let ghosttyDelegate = GhosttyUI.AppDelegate()
+        app.delegate = ghosttyDelegate
 
         let env = ProcessInfo.processInfo.environment
         let width = Double(env["YOMI_WIDTH"] ?? "") ?? 1100
@@ -90,7 +94,7 @@ enum Snapshot {
                     @MainActor func sendWhenReady(_ tries: Int) {
                         guard let session = controller.neovim?.session else { return }
                         if FileManager.default.fileExists(atPath: session.socketPath) || tries > 60 {
-                            after(0.5) { session.terminal.send(txt: text) }
+                            after(0.5) { session.sendText(text) }
                         } else {
                             after(0.1) { sendWhenReady(tries + 1) }
                         }
@@ -133,7 +137,7 @@ enum Snapshot {
                     if env["YOMI_DEBUG"] != nil {
                         let textView = controller.content.current.flatMap { SearchHighlight.findTextView(in: $0.view) }
                         if let session = controller.neovim?.session {
-                            NSLog("Yomi: nvim running=\(session.isRunning) socket=\(FileManager.default.fileExists(atPath: session.socketPath)) file=\(NeovimSession.remote("expand('%:p')", socket: session.socketPath) ?? "nil") lines=\(NeovimSession.remote("line('$')", socket: session.socketPath) ?? "nil") cursor=\(NeovimSession.remote("line('.')", socket: session.socketPath) ?? "nil"):\(NeovimSession.remote("col('.')", socket: session.socketPath) ?? "nil") at=\(NeovimSession.remote("getline('.')[col('.')-1:]", socket: session.socketPath) ?? "nil") search=\(NeovimSession.remote("@/", socket: session.socketPath) ?? "nil") buffers=\(NeovimSession.remote("len(getbufinfo({'buflisted':1}))", socket: session.socketPath) ?? "nil")")
+                            NSLog("Yomi: nvim running=\(session.isRunning) socket=\(FileManager.default.fileExists(atPath: session.socketPath)) file=\(NeovimSession.remote("expand('%:p')", socket: session.socketPath) ?? "nil") lines=\(NeovimSession.remote("line('$')", socket: session.socketPath) ?? "nil") cursor=\(NeovimSession.remote("line('.')", socket: session.socketPath) ?? "nil"):\(NeovimSession.remote("col('.')", socket: session.socketPath) ?? "nil") at=\(NeovimSession.remote("getline('.')[col('.')-1:]", socket: session.socketPath) ?? "nil") search=\(NeovimSession.remote("@/", socket: session.socketPath) ?? "nil") term=\(NeovimSession.remote("$TERM", socket: session.socketPath) ?? "nil") buffers=\(NeovimSession.remote("len(getbufinfo({'buflisted':1}))", socket: session.socketPath) ?? "nil")")
                         }
                         NSLog("Yomi: at capture: \(String(describing: controller.content.current.map { type(of: $0) })) highlights=\(textView.map { SearchHighlight.countHighlights(in: $0) } ?? -2)")
                     }
