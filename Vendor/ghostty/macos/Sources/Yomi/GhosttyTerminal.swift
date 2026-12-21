@@ -36,6 +36,7 @@ public final class GhosttyTerminal {
         config.workingDirectory = workingDirectory
         config.environmentVariables = environment
         surfaceView = Ghostty.SurfaceView(app, baseConfig: config)
+        surfaceView.focusClickPassesThrough = true
 
         let wrapper = Ghostty.SurfaceWrapper(surfaceView: surfaceView)
             .environmentObject(delegate.ghostty)
@@ -63,9 +64,21 @@ public final class GhosttyTerminal {
         if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
     }
 
-    /// Gives the terminal keyboard focus.
+    /// Gives the terminal keyboard focus. A new terminal's view only joins
+    /// the window on SwiftUI's next layout pass, so keep trying briefly.
     public func focus() {
-        surfaceView.window?.makeFirstResponder(surfaceView)
+        focus(tries: 0)
+    }
+
+    private func focus(tries: Int) {
+        if let window = surfaceView.window, !surfaceView.isHiddenOrHasHiddenAncestor {
+            window.makeFirstResponder(surfaceView)
+            return
+        }
+        guard tries < 20 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            MainActor.assumeIsolated { self?.focus(tries: tries + 1) }
+        }
     }
 
     /// Types text into the terminal as if from the keyboard (used by tests).

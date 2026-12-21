@@ -205,6 +205,11 @@ extension Ghostty {
         // should suppress the matching mouse-up from being reported.
         private var suppressNextLeftMouseUp: Bool = false
 
+        // Yomi: with a single embedded terminal there are no splits to
+        // switch between, so a click that focuses the terminal also reaches
+        // it (Ghostty consumes it to move split focus).
+        var focusClickPassesThrough: Bool = false
+
         // A small delay that is introduced before a title change to avoid flickers
         private var titleChangeTimer: Timer?
 
@@ -714,7 +719,7 @@ extension Ghostty {
             // If our window/app is already focused, then this click is only
             // being used to transfer split focus. Consume it so it does not
             // get forwarded to the terminal as a mouse click.
-            if NSApp.isActive && window.isKeyWindow {
+            if NSApp.isActive && window.isKeyWindow && !focusClickPassesThrough { // Yomi: see focusClickPassesThrough
                 window.makeFirstResponder(self)
                 suppressNextLeftMouseUp = true
                 return nil

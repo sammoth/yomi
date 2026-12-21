@@ -36,6 +36,10 @@ All marked `// Yomi:`; `grep -rn "// Yomi:" macos/Sources` lists them.
 - `Ghostty/Surface View/SurfaceView_AppKit.swift`, `Ghostty/Ghostty.App.swift`:
   skip `UNUserNotificationCenter` (desktop notifications) when there's no
   bundle identifier, since it throws for unbundled apps.
+- `Ghostty/Surface View/SurfaceView_AppKit.swift`: `focusClickPassesThrough`
+  (set by GhosttyTerminal). Ghostty swallows the click that focuses a
+  terminal, to move focus between splits; with one embedded terminal that
+  click should reach the program.
 
 ## Updating
 
