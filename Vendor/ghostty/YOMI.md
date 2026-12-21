@@ -33,6 +33,9 @@ All marked `// Yomi:`; `grep -rn "// Yomi:" macos/Sources` lists them.
 - `Ghostty/GhosttyPackageMeta.swift`, `Features/Secure Input/SecureInput.swift`:
   fall back to a fixed logger subsystem when there's no bundle identifier
   (`swift run` builds have none).
+- `Ghostty/Surface View/SurfaceView_AppKit.swift`, `Ghostty/Ghostty.App.swift`:
+  skip `UNUserNotificationCenter` (desktop notifications) when there's no
+  bundle identifier, since it throws for unbundled apps.
 
 ## Updating
 
