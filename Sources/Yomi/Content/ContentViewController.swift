@@ -60,7 +60,8 @@ final class ContentViewController: NSViewController {
     var markdownModel: MarkdownEditorModel { markdown.model }
 
     func open(_ url: URL) {
-        if current?.fileURL?.standardizedFileURL.path == url.standardizedFileURL.path { return }
+        // Already showing it (Neovim showing the same file doesn't count).
+        if !isShowingNeovim, current?.fileURL?.standardizedFileURL.path == url.standardizedFileURL.path { return }
         current?.flush()
 
         let next: NoteContentController
@@ -91,6 +92,12 @@ final class ContentViewController: NSViewController {
     }
 
     var isShowingResults: Bool { current === results }
+    var isShowingNeovim: Bool { current is NeovimController }
+
+    func showNeovim(_ controller: NeovimController) {
+        current?.flush()
+        show(controller)
+    }
 
     func showResults(hits: [NoteSearch.Hit], terms: [String]) {
         if !isShowingResults {
@@ -124,6 +131,8 @@ final class ContentViewController: NSViewController {
 
     @objc private func workspaceDidChange() {
         markdown.model.workspaceDidChange()
+        // Neovim watches its own buffers.
+        if isShowingNeovim { return }
         guard let current, let url = current.fileURL else { return }
         if FileManager.default.fileExists(atPath: url.path) {
             current.fileMayHaveChanged()

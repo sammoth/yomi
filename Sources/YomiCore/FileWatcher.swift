@@ -49,7 +49,7 @@ public final class FileWatcher {
 
     /// FSEvents reports real paths (`/private/tmp/…`), while a resolved URL
     /// may drop the `/private` (`/tmp/…`). Compare without it.
-    static func canonical(_ path: String) -> String {
+    public static func canonical(_ path: String) -> String {
         for prefix in ["/private/tmp", "/private/var", "/private/etc"] where path.hasPrefix(prefix + "/") || path == prefix {
             return String(path.dropFirst("/private".count))
         }

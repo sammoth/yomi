@@ -11,6 +11,7 @@ let package = Package(
     platforms: [.macOS(.v26)],
     dependencies: [
         .package(url: "https://github.com/werk-42/swift-markdown-engine", from: "0.16.0"),
+        .package(url: "https://github.com/migueldeicaza/SwiftTerm", from: "1.99.6"),
     ],
     targets: [
         // Folder model, scanning, file watching and note text helpers. No views.
@@ -25,6 +26,7 @@ let package = Package(
                 .product(name: "MarkdownEngine", package: "swift-markdown-engine"),
                 .product(name: "MarkdownEngineCodeBlocks", package: "swift-markdown-engine"),
                 .product(name: "MarkdownEngineLatex", package: "swift-markdown-engine"),
+                .product(name: "SwiftTerm", package: "SwiftTerm"),
             ],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),

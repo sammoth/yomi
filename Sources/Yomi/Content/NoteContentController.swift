@@ -12,10 +12,34 @@ protocol NoteContentController: NSViewController {
     /// Highlight search terms (none clears them). With `scroll`, show
     /// `line` (zero-based, in the file's text) or the first match.
     func reveal(line: Int?, terms: [String], scroll: Bool)
+    /// Where the caret is, for opening Neovim at the same spot: a zero-based
+    /// line and a zero-based UTF-8 byte column (Neovim counts bytes).
+    var caret: TextCaret? { get }
 }
 
 extension NoteContentController {
     func reveal(line: Int?, terms: [String], scroll: Bool) {}
+    var caret: TextCaret? { nil }
+}
+
+struct TextCaret: Equatable {
+    var line: Int
+    var byteColumn: Int
+
+    /// The caret of a text view. The markdown editor shows wiki-links shorter
+    /// than they're stored, so on a line with a link before the caret the
+    /// column is approximate; the line is exact.
+    @MainActor
+    static func of(_ textView: NSTextView) -> TextCaret {
+        let text = textView.string as NSString
+        let location = min(textView.selectedRange().location, text.length)
+        let lineRange = text.lineRange(for: NSRange(location: location, length: 0))
+        var line = 0
+        text.enumerateSubstrings(in: NSRange(location: 0, length: lineRange.location),
+                                 options: [.byLines, .substringNotRequired]) { _, _, _, _ in line += 1 }
+        let prefix = text.substring(with: NSRange(location: lineRange.location, length: location - lineRange.location))
+        return TextCaret(line: line, byteColumn: prefix.utf8.count)
+    }
 }
 
 /// Debounced save: `schedule()` on every edit, the save runs `delay`

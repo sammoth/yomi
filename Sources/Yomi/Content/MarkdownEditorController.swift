@@ -146,6 +146,10 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
     func flush() { model.flush() }
     func fileMayHaveChanged() { model.fileMayHaveChanged() }
 
+    var caret: TextCaret? {
+        SearchHighlight.findTextView(in: view).map { TextCaret.of($0) }
+    }
+
     private var revealGeneration = 0
     /// Terms currently highlighted, re-applied whenever the text changes.
     private var highlightTerms: [String] = []

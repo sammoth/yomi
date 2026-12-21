@@ -70,6 +70,8 @@ final class PlainTextController: NSViewController, NoteContentController, NSText
     func reveal(line: Int?, terms: [String], scroll: Bool) {
         SearchHighlight.apply(terms, in: textView, line: line, scroll: scroll)
     }
+
+    var caret: TextCaret? { TextCaret.of(textView) }
 }
 
 /// Anything else, through Quick Look: images, PDF, video, Office files.

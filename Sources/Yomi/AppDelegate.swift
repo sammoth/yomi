@@ -33,6 +33,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         windowController?.content.flush()
+        // Neovim saves its buffers first, so the final commit includes them.
+        windowController?.stopNeovim()
         windowController?.git.commitBeforeQuit()
     }
 
@@ -119,6 +121,7 @@ enum MainMenu {
         view.addItem(withTitle: "Notes as List", action: #selector(MainWindowController.showAsList(_:)), keyEquivalent: "1")
         view.addItem(withTitle: "Notes as Folders", action: #selector(MainWindowController.showAsFolders(_:)), keyEquivalent: "2")
         view.addItem(.separator())
+        view.addItem(withTitle: "Edit in Neovim", action: #selector(MainWindowController.toggleNeovim(_:)), keyEquivalent: "e")
         view.addItem(item("Show Markdown Source", #selector(MainWindowController.toggleRawSource(_:)), "m", [.command, .shift]))
         view.addItem(.separator())
         view.addItem(withTitle: "Actual Size", action: #selector(MainWindowController.makeTextStandardSize(_:)), keyEquivalent: "0")

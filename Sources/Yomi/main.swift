@@ -8,6 +8,12 @@ import AppKit
 //             YOMI_SIDEBAR=list|tree
 //             YOMI_SEARCH=<query>  (typed into the search field before selecting)
 //             YOMI_RESULTS=1       (then show all matches)
+//             YOMI_CARET=<line>:<column>  (zero-based, UTF-16; set in the editor first)
+//             YOMI_NVIM=1          (after selecting: switch to Neovim mode, with --clean)
+//             YOMI_NVIM_KEYS=<keys> (then type these; \e is Escape, \r is Return)
+//             YOMI_NVIM_OPEN=<relative path> (then pick this file in the sidebar)
+//             YOMI_NVIM_EXIT=1     (then switch back to Yomi's view)
+//             YOMI_NVIM_REENTER=<line>:<column> (then set the caret there and switch to Neovim again)
 //             YOMI_WAIT=<seconds>  (extra wait before capture, e.g. for a timed commit)
 //             YOMI_RENAME=<relative path>|<new name>  (after the append, before capture)
 //             YOMI_APPEND=<text>  (appended to the open note, to exercise autosave)
@@ -64,6 +70,48 @@ enum Snapshot {
             }
             // Several paths separated by | are opened in turn, 0.5 s apart.
             let paths = (env["YOMI_SELECT"] ?? "").split(separator: "|").map(String.init)
+            if let caret = env["YOMI_CARET"]?.split(separator: ":").compactMap({ Int($0) }), caret.count == 2 {
+                after(Double(paths.count) * 0.5 + 0.3) {
+                    guard let view = controller.content.current?.view,
+                          let textView = SearchHighlight.findTextView(in: view) else { return }
+                    let text = textView.string as NSString
+                    let start = SearchHighlight.lineStart(caret[0], in: text)
+                    textView.setSelectedRange(NSRange(location: min(start + caret[1], text.length), length: 0))
+                }
+            }
+            if env["YOMI_NVIM"] != nil {
+                let start = Double(paths.count) * 0.5 + 0.5
+                after(start) { controller.toggleNeovim(nil) }
+                if let keys = env["YOMI_NVIM_KEYS"] {
+                    let text = keys.replacingOccurrences(of: "\\e", with: "\u{1b}").replacingOccurrences(of: "\\r", with: "\r")
+                    // Once Neovim listens (the login shell can take a moment), plus a beat.
+                    @MainActor func sendWhenReady(_ tries: Int) {
+                        guard let session = controller.neovim?.session else { return }
+                        if FileManager.default.fileExists(atPath: session.socketPath) || tries > 60 {
+                            after(0.5) { session.terminal.send(txt: text) }
+                        } else {
+                            after(0.1) { sendWhenReady(tries + 1) }
+                        }
+                    }
+                    after(start + 0.2) { sendWhenReady(0) }
+                }
+                if let other = env["YOMI_NVIM_OPEN"] {
+                    after(start + 3) { controller.open(workspace.root!.appendingPathComponent(other)) }
+                }
+                if env["YOMI_NVIM_EXIT"] != nil {
+                    after(start + 3.5) { controller.toggleNeovim(nil) }
+                }
+                if let again = env["YOMI_NVIM_REENTER"]?.split(separator: ":").compactMap({ Int($0) }), again.count == 2 {
+                    after(start + 5.5) {
+                        if let view = controller.content.current?.view, let textView = SearchHighlight.findTextView(in: view) {
+                            let text = textView.string as NSString
+                            let lineStart = SearchHighlight.lineStart(again[0], in: text)
+                            textView.setSelectedRange(NSRange(location: min(lineStart + again[1], text.length), length: 0))
+                        }
+                        controller.toggleNeovim(nil)
+                    }
+                }
+            }
             for (i, path) in paths.enumerated() {
                 let parts = path.split(separator: "#", maxSplits: 1).map(String.init)
                 let line = parts.count > 1 ? Int(parts[1]) : nil
@@ -82,6 +130,9 @@ enum Snapshot {
                 after(2.0 + (Double(env["YOMI_WAIT"] ?? "") ?? 0)) {
                     if env["YOMI_DEBUG"] != nil {
                         let textView = controller.content.current.flatMap { SearchHighlight.findTextView(in: $0.view) }
+                        if let session = controller.neovim?.session {
+                            NSLog("Yomi: nvim running=\(session.isRunning) socket=\(FileManager.default.fileExists(atPath: session.socketPath)) file=\(NeovimSession.remote("expand('%:p')", socket: session.socketPath) ?? "nil") lines=\(NeovimSession.remote("line('$')", socket: session.socketPath) ?? "nil") cursor=\(NeovimSession.remote("line('.')", socket: session.socketPath) ?? "nil"):\(NeovimSession.remote("col('.')", socket: session.socketPath) ?? "nil") at=\(NeovimSession.remote("getline('.')[col('.')-1:]", socket: session.socketPath) ?? "nil") search=\(NeovimSession.remote("@/", socket: session.socketPath) ?? "nil") buffers=\(NeovimSession.remote("len(getbufinfo({'buflisted':1}))", socket: session.socketPath) ?? "nil")")
+                        }
                         NSLog("Yomi: at capture: \(String(describing: controller.content.current.map { type(of: $0) })) highlights=\(textView.map { SearchHighlight.countHighlights(in: $0) } ?? -2)")
                     }
                     let view = window.contentView!.superview ?? window.contentView!
@@ -90,6 +141,7 @@ enum Snapshot {
                     view.cacheDisplay(in: view.bounds, to: rep)
                     try? rep.representation(using: .png, properties: [:])?.write(to: output)
                     controller.content.flush()
+                    controller.stopNeovim()
                     controller.git.commitBeforeQuit()
                     exit(0)
                 }

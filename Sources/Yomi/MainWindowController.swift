@@ -82,6 +82,14 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     }
 
     private func show(_ url: URL, line: Int? = nil) {
+        if content.isShowingNeovim {
+            if NeovimController.canEdit(url) {
+                editInNeovim(url, line: line)
+                return
+            }
+            // Not a text file: save Neovim's buffers and show it here instead.
+            neovim?.session.saveAll {}
+        }
         let previous = content.current?.fileURL
         content.open(url)
         // Leaving a note: commit its edits now rather than after the delay.
@@ -120,6 +128,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     }
 
     @objc private func workspaceDidChange() {
+        neovimCheckTime()
         if let url = pendingSelection, workspace.entry(for: url) != nil {
             pendingSelection = nil
             sidebar.select(url)
@@ -128,7 +137,127 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         updateTitle()
     }
 
+    // MARK: Neovim
+
+    /// Created on first use; kept (with its buffers) while the folder stays open.
+    private(set) var neovim: NeovimController?
+    private var checkTimeScheduled = false
+
+    private func makeNeovim() -> NeovimController {
+        if let neovim { return neovim }
+        let session = NeovimSession()
+        if ProcessInfo.processInfo.environment["YOMI_SNAPSHOT"] != nil {
+            // Tests mustn't load the user's config or write swap files.
+            session.extraArguments = ["--clean", "-n"]
+        }
+        let controller = NeovimController(session: session)
+        session.onExit = { [weak self] in self?.neovimExited() }
+        neovim = controller
+        return controller
+    }
+
+    /// ⌘E: edit the open note in Neovim, or go back to Yomi's own view.
+    @objc func toggleNeovim(_ sender: Any?) {
+        if content.isShowingNeovim { leaveNeovim() } else { enterNeovim() }
+    }
+
+    private func enterNeovim() {
+        guard let root = workspace.root else { return }
+        content.flush()
+        let url = content.isShowingResults ? content.fileBeforeResults : content.current?.fileURL
+        // Read before the editor is swapped out: Neovim opens at the same spot.
+        let caret = content.isShowingResults ? nil : content.current?.caret
+        let controller = makeNeovim()
+        content.showNeovim(controller)
+        if let url, NeovimController.canEdit(url) {
+            editInNeovim(url, line: nil, caret: caret)
+        } else if !controller.session.isRunning {
+            controller.session.start(in: root, file: nil)
+        }
+        controller.focus()
+        updateTitle()
+    }
+
+    private func editInNeovim(_ url: URL, line: Int?, caret: TextCaret? = nil) {
+        guard let root = workspace.root else { return }
+        let controller = makeNeovim()
+        let previous = controller.fileURL
+        controller.fileURL = url
+        controller.session.edit(url, in: root, cursor: caret)
+        let terms = sidebar.terms
+        // With a caret to keep, search terms set Neovim's pattern without jumping.
+        if line != nil || !terms.isEmpty {
+            controller.reveal(line: line, terms: terms, scroll: caret == nil)
+        }
+        if previous != nil, previous != url { git.commitNow() }
+        updateTitle()
+    }
+
+    /// Saves Neovim's buffers, then shows whatever file Neovim was on.
+    private func leaveNeovim() {
+        guard let controller = neovim else { return }
+        controller.session.saveAll { [weak self] in
+            controller.session.currentFile { file in
+                NeovimSession.debug("leaving: nvim file=\(String(describing: file?.path)) last=\(String(describing: controller.fileURL?.path)) showing=\(String(describing: self?.content.isShowingNeovim)) inside=\(String(describing: (file ?? controller.fileURL).map { self?.isInsideRoot($0) }))")
+                guard let self, self.content.isShowingNeovim else { return }
+                if let target = file ?? controller.fileURL, self.isInsideRoot(target) {
+                    self.openInYomi(target)
+                } else {
+                    self.content.close()
+                    self.updateTitle()
+                }
+                self.git.commitNow()
+            }
+        }
+    }
+
+    private func neovimExited() {
+        guard content.isShowingNeovim else { return }
+        if let target = neovim?.fileURL, FileManager.default.fileExists(atPath: target.path) {
+            openInYomi(target)
+        } else {
+            content.close()
+            updateTitle()
+        }
+        git.commitNow()
+    }
+
+    /// Shows a file in Yomi's own view, leaving Neovim mode (plain `open`
+    /// would hand it to Neovim while that's showing).
+    private func openInYomi(_ url: URL) {
+        // Neovim may spell the path differently (/private/tmp vs /tmp).
+        let url = workspace.entry(for: url)?.url ?? url
+        content.open(url)
+        if !sidebar.terms.isEmpty { content.current?.reveal(line: nil, terms: sidebar.terms, scroll: false) }
+        sidebar.select(url)
+        updateTitle()
+    }
+
+    /// Saves and quits Neovim (on quit, or when another folder opens).
+    func stopNeovim() {
+        neovim?.session.stop()
+    }
+
+    /// Files changed on disk (Yomi's saves, git, Finder): Neovim reloads
+    /// buffers it hasn't modified.
+    private func neovimCheckTime() {
+        guard let session = neovim?.session, session.isRunning, !checkTimeScheduled else { return }
+        checkTimeScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            self?.checkTimeScheduled = false
+            session.checkTime()
+        }
+    }
+
+    private func isInsideRoot(_ url: URL) -> Bool {
+        guard let root = workspace.root else { return false }
+        let rootPath = FileWatcher.canonical(root.standardizedFileURL.resolvingSymlinksInPath().path)
+        let path = FileWatcher.canonical(url.standardizedFileURL.resolvingSymlinksInPath().path)
+        return path.hasPrefix(rootPath + "/")
+    }
+
     func rootDidChange() {
+        stopNeovim()
         content.close()
         sidebar.select(nil)
         updateTitle()
@@ -224,6 +353,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
+        case #selector(toggleNeovim(_:)):
+            item.state = content.isShowingNeovim ? .on : .off
+            return workspace.root != nil
         case #selector(commitChangesNow(_:)):
             return git.isRepository && git.isEnabled
         case #selector(toggleAutoCommit(_:)):
