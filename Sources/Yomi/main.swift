@@ -91,6 +91,38 @@ enum Snapshot {
                     NSLog("Yomi: clicked \(click[0]): \(button != nil)")
                 }
             }
+            if env["YOMI_CMD_E"] != nil {
+                // ⌘E with the editor focused, routed as AppKit does: the window's views, then the menu.
+                after(Double(paths.count) * 0.5 + 0.6) {
+                    if let view = controller.content.current?.view, let textView = SearchHighlight.findTextView(in: view) {
+                        window.makeFirstResponder(textView)
+                    }
+                    guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                                                       timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                                       context: nil, characters: "e", charactersIgnoringModifiers: "e",
+                                                       isARepeat: false, keyCode: 14) else { return }
+                    let byViews = window.performKeyEquivalent(with: event)
+                    let byMenu = byViews ? false : (NSApp.mainMenu?.performKeyEquivalent(with: event) ?? false)
+                    NSLog("Yomi: editor ⌘E handled by views=\(byViews) menu=\(byMenu) neovim=\(controller.content.isShowingNeovim)")
+                    // Shortcuts used by more than one menu item.
+                    func items(_ menu: NSMenu) -> [NSMenuItem] { menu.items.flatMap { [$0] + ($0.submenu.map(items) ?? []) } }
+                    var seen: [String: String] = [:]
+                    for item in items(NSApp.mainMenu!) where !item.keyEquivalent.isEmpty {
+                        let key = "\(item.keyEquivalentModifierMask.rawValue)-\(item.keyEquivalent)"
+                        if let other = seen[key] { NSLog("Yomi: duplicate shortcut \(item.keyEquivalent) on \(other) and \(item.title)") }
+                        seen[key] = item.title
+                    }
+                    NSLog("Yomi: menu shortcuts checked: \(seen.count)")
+                    let owners = items(NSApp.mainMenu!).filter { $0.keyEquivalent == "e" && $0.keyEquivalentModifierMask == .command }
+                    NSLog("Yomi: ⌘E belongs to \(owners.map(\.title))")
+                    // Deliver that item's action the way the responder chain would reach the window controller.
+                    if let item = owners.first, let action = item.action {
+                        let enabled = controller.validateMenuItem(item)
+                        _ = controller.perform(action, with: item)
+                        NSLog("Yomi: after sending \(item.title) (enabled=\(enabled)): neovim=\(controller.content.isShowingNeovim)")
+                    }
+                }
+            }
             if let caret = env["YOMI_CARET"]?.split(separator: ":").compactMap({ Int($0) }), caret.count == 2 {
                 after(Double(paths.count) * 0.5 + 0.3) {
                     guard let view = controller.content.current?.view,

@@ -115,7 +115,8 @@ enum MainMenu {
         find.addItem(findItem("Find…", "f", .showFindInterface))
         find.addItem(findItem("Find Next", "g", .nextMatch))
         find.addItem(findItem("Find Previous", "G", .previousMatch))
-        find.addItem(findItem("Use Selection for Find", "e", .setSearchString))
+        // No ⌘E (its usual shortcut): ⌘E toggles Neovim mode.
+        find.addItem(findItem("Use Selection for Find", "", .setSearchString))
         find.addItem(.separator())
         find.addItem(item("Search All Notes", #selector(MainWindowController.searchAllNotes(_:)), "f", [.command, .option]))
         find.addItem(item("Show All Matches", #selector(MainWindowController.showSearchResults(_:)), "f", [.command, .shift]))
