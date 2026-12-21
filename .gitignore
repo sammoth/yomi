@@ -11,3 +11,6 @@ xcuserdata/
 # Claude Code local state
 .claude/settings.local.json
 .claude/.cc-writes/
+
+# Example notes library (local test data, not part of the app)
+Samples/
