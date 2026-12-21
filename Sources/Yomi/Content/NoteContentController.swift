@@ -23,6 +23,9 @@ protocol NoteContentController: NSViewController {
     func whenReady(_ ready: @escaping @MainActor () -> Void)
     /// The pane put this controller's view on screen, or hid it.
     func visibilityChanged(_ visible: Bool)
+    /// Puts the caret at `caret` with its line at `fraction` of the visible
+    /// height (coming back from Neovim to the same spot).
+    func placeCaret(_ caret: TextCaret, atFraction fraction: Double)
 }
 
 extension NoteContentController {
@@ -32,6 +35,7 @@ extension NoteContentController {
     /// Views that load synchronously are ready straight away.
     func whenReady(_ ready: @escaping @MainActor () -> Void) { ready() }
     func visibilityChanged(_ visible: Bool) {}
+    func placeCaret(_ caret: TextCaret, atFraction fraction: Double) {}
 }
 
 struct TextCaret: Equatable {
@@ -51,6 +55,23 @@ struct TextCaret: Equatable {
                                  options: [.byLines, .substringNotRequired]) { _, _, _, _ in line += 1 }
         let prefix = text.substring(with: NSRange(location: lineRange.location, length: location - lineRange.location))
         return TextCaret(line: line, byteColumn: prefix.utf8.count)
+    }
+
+    /// The UTF-16 offset in `text` of this line and byte column, clamped to
+    /// the line (and the text).
+    func location(in text: NSString) -> Int {
+        let start = SearchHighlight.lineStart(line, in: text)
+        guard start < text.length else { return text.length }
+        let lineRange = text.lineRange(for: NSRange(location: start, length: 0))
+        let lineText = text.substring(with: lineRange).trimmingCharacters(in: .newlines)
+        var bytes = 0
+        var offset = 0
+        for char in lineText {
+            if bytes >= byteColumn { break }
+            bytes += String(char).utf8.count
+            offset += String(char).utf16.count
+        }
+        return start + offset
     }
 }
 

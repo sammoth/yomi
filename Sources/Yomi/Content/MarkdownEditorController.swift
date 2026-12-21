@@ -181,6 +181,14 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
         SearchHighlight.redraw(textView)
     }
 
+    /// Once the note's text is in the editor (as for search jumps).
+    func placeCaret(_ caret: TextCaret, atFraction fraction: Double) {
+        whenReady { [weak self] in
+            guard let self, let textView = SearchHighlight.findTextView(in: self.view) else { return }
+            SearchHighlight.place(caret, in: textView, atFraction: fraction)
+        }
+    }
+
     var caret: TextCaret? {
         SearchHighlight.findTextView(in: view).map { TextCaret.of($0) }
     }

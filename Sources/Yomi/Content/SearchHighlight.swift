@@ -57,6 +57,13 @@ enum SearchHighlight {
     /// Scrolls so the range's line sits mid-window. TextKit 2 lays text out
     /// lazily, so lay out up to the range first to get its real position.
     private static func center(_ range: NSRange, in textView: NSTextView) -> Bool {
+        scroll(range, in: textView, toFraction: 0.5)
+    }
+
+    /// Scrolls so the range's line sits at `fraction` of the visible height
+    /// (0 top, 0.5 middle). False if the text view isn't TextKit 2.
+    @discardableResult
+    static func scroll(_ range: NSRange, in textView: NSTextView, toFraction fraction: Double) -> Bool {
         guard let layout = textView.textLayoutManager, let content = layout.textContentManager,
               let textRange = textRange(range, in: content),
               let scrollView = textView.enclosingScrollView, let document = scrollView.documentView else { return false }
@@ -64,12 +71,35 @@ enum SearchHighlight {
         guard let fragment = layout.textLayoutFragment(for: textRange.location) else { return false }
         let origin = textView.textContainerOrigin
         let rect = fragment.layoutFragmentFrame.offsetBy(dx: origin.x, dy: origin.y)
+        // TextKit 2 grows a plain text view only as it lays text out, so
+        // right after loading it's about a screen tall and the scroll would
+        // be clamped to the top. (The markdown editor sizes its own document.)
+        if document === textView, rect.maxY + scrollView.contentView.bounds.height > textView.frame.height {
+            textView.sizeToFit()
+        }
         let inDocument = textView.convert(rect, to: document)
         let clip = scrollView.contentView
-        let y = max(0, min(inDocument.midY - clip.bounds.height / 2, document.frame.height - clip.bounds.height))
+        let y = max(0, min(inDocument.midY - clip.bounds.height * fraction, document.frame.height - clip.bounds.height))
         clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: y))
         scrollView.reflectScrolledClipView(clip)
         return true
+    }
+
+    /// Puts the caret at `caret` (line plus UTF-8 byte column, as Neovim
+    /// counts) and scrolls its line to `fraction` of the visible height.
+    static func place(_ caret: TextCaret, in textView: NSTextView, atFraction fraction: Double) {
+        let text = textView.string as NSString
+        let location = caret.location(in: text)
+        textView.setSelectedRange(NSRange(location: location, length: 0))
+        // Redraw first: laying out the viewport afterwards would scroll back.
+        redraw(textView)
+        let scrolled = scroll(NSRange(location: location, length: 0), in: textView, toFraction: fraction)
+        if !scrolled {
+            textView.scrollRangeToVisible(NSRange(location: location, length: 0))
+        }
+        if ProcessInfo.processInfo.environment["YOMI_DEBUG"] != nil {
+            NSLog("Yomi: placed caret at \(location) fraction=\(fraction) scrolled=\(scrolled) origin.y=\(textView.enclosingScrollView?.contentView.bounds.origin.y ?? -1) hidden=\(textView.isHiddenOrHasHiddenAncestor) clipHeight=\(textView.enclosingScrollView?.contentView.bounds.height ?? -1)")
+        }
     }
 
     /// How many highlight runs the text view is currently drawing (debugging).
@@ -96,7 +126,7 @@ enum SearchHighlight {
         mark(textView)
     }
 
-    static func lineStart(_ line: Int, in string: NSString) -> Int {
+    nonisolated static func lineStart(_ line: Int, in string: NSString) -> Int {
         var location = 0
         var current = 0
         while current < line, location < string.length {

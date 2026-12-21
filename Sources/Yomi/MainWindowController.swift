@@ -200,13 +200,22 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             controller.session.currentFile { file in
                 NeovimSession.debug("leaving: nvim file=\(String(describing: file?.path)) last=\(String(describing: controller.fileURL?.path)) showing=\(String(describing: self?.content.isShowingNeovim)) inside=\(String(describing: (file ?? controller.fileURL).map { self?.isInsideRoot($0) }))")
                 guard let self, self.content.isShowingNeovim else { return }
-                if let target = file ?? controller.fileURL, self.isInsideRoot(target) {
-                    self.openInYomi(target)
-                } else {
+                guard let target = file ?? controller.fileURL, self.isInsideRoot(target) else {
                     self.content.close()
                     self.updateTitle()
+                    self.git.commitNow()
+                    return
                 }
-                self.git.commitNow()
+                // Same spot as in Neovim: caret on its cursor, line at the
+                // same height in the window.
+                controller.session.cursor { position in
+                    guard self.content.isShowingNeovim else { return }
+                    self.openInYomi(target)
+                    if let position, file != nil {
+                        self.content.current?.placeCaret(position.caret, atFraction: position.fraction)
+                    }
+                    self.git.commitNow()
+                }
             }
         }
     }

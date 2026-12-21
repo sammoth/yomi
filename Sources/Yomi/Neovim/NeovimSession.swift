@@ -147,6 +147,20 @@ final class NeovimSession: NSObject {
         }
     }
 
+    /// The cursor (line, byte column) and how far down the window it is
+    /// (0 top ... 1 bottom), for putting Yomi's caret in the same place.
+    func cursor(_ completion: @escaping @MainActor ((caret: TextCaret, fraction: Double)?) -> Void) {
+        guard isRunning else { completion(nil); return }
+        send("join([line('.'), col('.'), winline(), winheight(0)], ',')") { output in
+            let numbers = (output ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                .split(separator: ",").compactMap { Int($0) }
+            guard numbers.count == 4, numbers[3] > 0 else { completion(nil); return }
+            let caret = TextCaret(line: max(0, numbers[0] - 1), byteColumn: max(0, numbers[1] - 1))
+            let fraction = Double(numbers[2] - 1) / Double(max(1, numbers[3] - 1))
+            completion((caret, min(1, max(0, fraction))))
+        }
+    }
+
     /// Reloads buffers whose files changed on disk (unmodified ones silently).
     func checkTime() {
         guard isRunning else { return }

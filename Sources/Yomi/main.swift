@@ -186,6 +186,10 @@ enum Snapshot {
                         if let scroll = controller.content.current.flatMap({ c in views(c.view).compactMap { $0 as? NSScrollView }.first }) {
                             NSLog("Yomi: scroll inset.top=\(scroll.contentInsets.top) origin.y=\(scroll.contentView.bounds.origin.y)")
                         }
+                        if let tv = controller.content.current.flatMap({ SearchHighlight.findTextView(in: $0.view) }), let scroll = tv.enclosingScrollView {
+                            let caret = TextCaret.of(tv)
+                            NSLog("Yomi: editor caret line=\(caret.line + 1) byteCol=\(caret.byteColumn + 1) capture origin.y=\(scroll.contentView.bounds.origin.y)")
+                        }
                         NSLog("Yomi: at capture: \(String(describing: controller.content.current.map { type(of: $0) })) highlights=\(textView.map { SearchHighlight.countHighlights(in: $0) } ?? -2)")
                     }
                     let view = window.contentView!.superview ?? window.contentView!
