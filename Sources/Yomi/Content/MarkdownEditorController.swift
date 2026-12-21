@@ -145,4 +145,77 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
     func load(_ url: URL) { model.load(url) }
     func flush() { model.flush() }
     func fileMayHaveChanged() { model.fileMayHaveChanged() }
+
+    private var revealGeneration = 0
+    /// Terms currently highlighted, re-applied whenever the text changes.
+    private var highlightTerms: [String] = []
+    private weak var observedStorage: NSTextStorage?
+    private var rehighlightPending = false
+    /// The last jump, repeated if the engine replaces the text (and resets
+    /// the scroll position) right after it.
+    private var lastJump: (line: Int?, at: Date)?
+    /// A scroll still waiting for the note's text to arrive.
+    private var pendingScroll: (line: Int?, active: Bool) = (nil, false)
+
+    /// The engine applies new text on its next SwiftUI update, so wait (up
+    /// to a second) until the text view holds this note before highlighting.
+    /// A highlight-only refresh (the search updating) keeps a pending scroll.
+    func reveal(line: Int?, terms: [String], scroll: Bool) {
+        highlightTerms = terms
+        if scroll { pendingScroll = (line, true) }
+        revealGeneration += 1
+        attemptReveal(terms: terms, generation: revealGeneration, tries: 0)
+    }
+
+    /// The engine can replace the whole text after a switch (coming back from
+    /// an HTML or rich text file, for example), which drops highlights tied
+    /// to the old text. Re-apply them after any character edit, typing included.
+    private func observeEdits(of textView: NSTextView) {
+        guard let storage = textView.textStorage, storage !== observedStorage else { return }
+        if let old = observedStorage {
+            NotificationCenter.default.removeObserver(self, name: NSTextStorage.didProcessEditingNotification, object: old)
+        }
+        observedStorage = storage
+        NotificationCenter.default.addObserver(self, selector: #selector(storageEdited(_:)),
+                                               name: NSTextStorage.didProcessEditingNotification, object: storage)
+    }
+
+    @objc private func storageEdited(_ notification: Notification) {
+        guard let storage = notification.object as? NSTextStorage, storage.editedMask.contains(.editedCharacters),
+              !highlightTerms.isEmpty, !rehighlightPending else { return }
+        rehighlightPending = true
+        // After the edit (and the engine's restyle) has finished.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.rehighlightPending = false
+            guard let textView = SearchHighlight.findTextView(in: self.view) else { return }
+            if ProcessInfo.processInfo.environment["YOMI_DEBUG"] != nil { NSLog("Yomi: re-highlighting after an edit") }
+            if let jump = self.lastJump, Date().timeIntervalSince(jump.at) < 1.5 {
+                SearchHighlight.apply(self.highlightTerms, in: textView, line: jump.line, scroll: true)
+            } else {
+                self.lastJump = nil
+                SearchHighlight.apply(self.highlightTerms, in: textView, scroll: false)
+            }
+        }
+    }
+
+    private func attemptReveal(terms: [String], generation: Int, tries: Int) {
+        guard generation == revealGeneration else { return }
+        if let textView = SearchHighlight.findTextView(in: view) {
+            // Wiki-links display shorter than they're stored, but never span
+            // lines, so equal line counts mean this note's text has arrived.
+            func lines(_ s: String) -> Int { s.utf16.reduce(0) { $1 == 10 ? $0 + 1 : $0 } }
+            if lines(textView.string) == lines(model.text) || tries >= 20 {
+                let scroll = pendingScroll
+                pendingScroll = (nil, false)
+                observeEdits(of: textView)
+                if scroll.active { lastJump = (scroll.line, Date()) }
+                SearchHighlight.apply(terms, in: textView, line: scroll.line, scroll: scroll.active)
+                return
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            self?.attemptReveal(terms: terms, generation: generation, tries: tries + 1)
+        }
+    }
 }

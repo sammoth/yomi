@@ -25,6 +25,9 @@ final class ContentViewController: NSViewController {
     private(set) lazy var image = ImageController()
     private lazy var pdf = PDFController()
     private lazy var quickLook = QuickLookController()
+    private(set) lazy var results = SearchResultsController()
+    /// The file that was open before the search results replaced it.
+    private(set) var fileBeforeResults: URL?
 
     private let emptyLabel: NSTextField = {
         let label = NSTextField(labelWithString: "No note selected")
@@ -85,6 +88,17 @@ final class ContentViewController: NSViewController {
             next = quickLook
         }
         show(next)
+    }
+
+    var isShowingResults: Bool { current === results }
+
+    func showResults(hits: [NoteSearch.Hit], terms: [String]) {
+        if !isShowingResults {
+            current?.flush()
+            fileBeforeResults = current?.fileURL
+        }
+        results.show(hits: hits, terms: terms, snapshot: workspace.snapshot)
+        show(results)
     }
 
     func close() {

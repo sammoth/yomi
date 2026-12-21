@@ -4,8 +4,10 @@ import AppKit
 //
 // Snapshot mode, for checking rendering without a window on screen:
 //   YOMI_SNAPSHOT=out.png Yomi <folder>
-//   optional: YOMI_SELECT=<relative path>[|<relative path>…]  YOMI_WIDTH  YOMI_HEIGHT  YOMI_DARK=1
+//   optional: YOMI_SELECT=<relative path>[#<zero-based line>][|<relative path>…]  YOMI_WIDTH  YOMI_HEIGHT  YOMI_DARK=1
 //             YOMI_SIDEBAR=list|tree
+//             YOMI_SEARCH=<query>  (typed into the search field before selecting)
+//             YOMI_RESULTS=1       (then show all matches)
 //             YOMI_RENAME=<relative path>|<new name>  (after the append, before capture)
 //             YOMI_APPEND=<text>  (appended to the open note, to exercise autosave)
 // It renders the main window off-screen (no Dock icon, never activates),
@@ -55,10 +57,16 @@ enum Snapshot {
         }
 
         after(1.0) {
+            if let query = env["YOMI_SEARCH"] { controller.sidebar.setSearch(query) }
+            if env["YOMI_RESULTS"] != nil {
+                after(0.3) { controller.showSearchResults(nil) }
+            }
             // Several paths separated by | are opened in turn, 0.5 s apart.
             let paths = (env["YOMI_SELECT"] ?? "").split(separator: "|").map(String.init)
             for (i, path) in paths.enumerated() {
-                after(Double(i) * 0.5) { controller.open(workspace.root!.appendingPathComponent(path)) }
+                let parts = path.split(separator: "#", maxSplits: 1).map(String.init)
+                let line = parts.count > 1 ? Int(parts[1]) : nil
+                after(Double(i) * 0.5) { controller.open(workspace.root!.appendingPathComponent(parts[0]), line: line) }
             }
             after(2.0 + Double(max(0, paths.count - 1)) * 0.5) {
                 if let extra = env["YOMI_APPEND"] {
@@ -71,6 +79,10 @@ enum Snapshot {
                     }
                 }
                 after(2.0) {
+                    if env["YOMI_DEBUG"] != nil {
+                        let textView = controller.content.current.flatMap { SearchHighlight.findTextView(in: $0.view) }
+                        NSLog("Yomi: at capture: \(String(describing: controller.content.current.map { type(of: $0) })) highlights=\(textView.map { SearchHighlight.countHighlights(in: $0) } ?? -2)")
+                    }
                     let view = window.contentView!.superview ?? window.contentView!
                     view.layoutSubtreeIfNeeded()
                     let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!

@@ -12,6 +12,9 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
     weak var actions: FileActions?
     private(set) var selectedURL: URL?
     private var isSelectingProgrammatically = false
+    /// While searching: the matching notes by path, and the terms.
+    private var searchHits: [String: NoteSearch.Hit]?
+    private var terms: [String] = []
 
     init(workspace: Workspace) {
         self.workspace = workspace
@@ -62,10 +65,26 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
     func reload() {
         _ = view
         notes = (workspace.snapshot?.entries ?? [])
-            .filter { $0.kind.isNote }
+            .filter { $0.kind.isNote && (searchHits == nil || searchHits?[$0.relativePath] != nil) }
             .sorted { $0.modified > $1.modified }
         tableView.reloadData()
         restoreSelection()
+    }
+
+    /// Filter to search hits and highlight the terms; nil shows every note.
+    func applySearch(_ hits: [NoteSearch.Hit]?, terms: [String]) {
+        searchHits = hits.map { Dictionary($0.map { ($0.relativePath, $0) }, uniquingKeysWith: { a, _ in a }) }
+        self.terms = terms
+        reload()
+    }
+
+    /// ↓ from the search field: select the first note and move focus here.
+    func focusFirstRow() {
+        guard !notes.isEmpty else { return }
+        view.window?.makeFirstResponder(tableView)
+        if tableView.selectedRow < 0 {
+            tableView.selectRowIndexes([0], byExtendingSelection: false)
+        }
     }
 
     func select(_ url: URL?) {
@@ -94,13 +113,15 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let cell = tableView.makeView(withIdentifier: NoteCellView.identifier, owner: nil) as? NoteCellView ?? NoteCellView()
-        cell.configure(with: notes[row])
+        let entry = notes[row]
+        cell.configure(with: entry, snippet: searchHits?[entry.relativePath]?.snippet, terms: terms)
         return cell
     }
 
     /// Rows fit their preview: one or two lines at the current width.
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        NoteCellView.height(for: notes[row], width: tableView.bounds.width)
+        let entry = notes[row]
+        return NoteCellView.height(for: entry, snippet: searchHits?[entry.relativePath]?.snippet, width: tableView.bounds.width)
     }
 
     @objc private func widthChanged() {
@@ -234,26 +255,59 @@ final class NoteCellView: NSTableCellView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func configure(with entry: NoteEntry) {
-        title.stringValue = entry.title
-        preview.stringValue = Self.previewText(entry)
+    /// While searching, `snippet` replaces the preview and `terms` are highlighted.
+    func configure(with entry: NoteEntry, snippet: String? = nil, terms: [String] = []) {
+        shown = (entry, snippet, terms)
+        applyText()
         let folder = entry.folderPath
         let date = Self.format(entry.modified)
         meta.stringValue = folder.isEmpty ? date : "\(date)  ·  \(folder)"
         toolTip = entry.relativePath
     }
 
-    static func previewText(_ entry: NoteEntry) -> String {
-        entry.preview.isEmpty ? "No additional text" : entry.preview
+    private var shown: (entry: NoteEntry, snippet: String?, terms: [String])?
+
+    /// Attributed strings keep their colours on a selected row, so rebuild
+    /// them in white when the row is selected.
+    private func applyText() {
+        guard let shown else { return }
+        let selected = backgroundStyle == .emphasized
+        title.attributedStringValue = Self.highlighted(shown.entry.title, terms: shown.terms, font: Self.titleFont,
+                                                       color: selected ? .white : .labelColor)
+        preview.attributedStringValue = Self.highlighted(Self.previewText(shown.entry, snippet: shown.snippet), terms: shown.terms,
+                                                         font: Self.previewFont,
+                                                         color: selected ? NSColor.white.withAlphaComponent(0.85) : .secondaryLabelColor,
+                                                         wraps: true)
+    }
+
+    override var backgroundStyle: NSView.BackgroundStyle {
+        didSet { if backgroundStyle != oldValue { applyText() } }
+    }
+
+    static func previewText(_ entry: NoteEntry, snippet: String? = nil) -> String {
+        if let snippet { return snippet }
+        return entry.preview.isEmpty ? "No additional text" : entry.preview
+    }
+
+    /// Search terms on a find-highlight background, dark text so they stay
+    /// readable on a selected (blue) row.
+    static func highlighted(_ text: String, terms: [String], font: NSFont, color: NSColor, wraps: Bool = false) -> NSAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = wraps ? .byWordWrapping : .byTruncatingTail
+        let out = NSMutableAttributedString(string: text, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: paragraph])
+        for range in NoteSearch.ranges(of: terms, in: text) {
+            out.addAttributes([.backgroundColor: SearchHighlight.color, .foregroundColor: NSColor.black], range: range)
+        }
+        return out
     }
 
     /// Row height for an entry at a given row width: the preview takes one
     /// line or two, whichever it needs.
-    static func height(for entry: NoteEntry, width: CGFloat) -> CGFloat {
+    static func height(for entry: NoteEntry, snippet: String? = nil, width: CGFloat) -> CGFloat {
         // The source-list style indents rows; leave room for it.
         let textWidth = max(40, width - insets.left - insets.right - 20)
         let previewLine = ceil(previewFont.ascender - previewFont.descender + previewFont.leading) + 1
-        let measured = (previewText(entry) as NSString).boundingRect(
+        let measured = (previewText(entry, snippet: snippet) as NSString).boundingRect(
             with: NSSize(width: textWidth, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
             attributes: [.font: previewFont]).height

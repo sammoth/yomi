@@ -66,6 +66,10 @@ final class PlainTextController: NSViewController, NoteContentController, NSText
         textView.string = disk
         textView.selectedRanges = selection.filter { $0.rangeValue.upperBound <= (disk as NSString).length }
     }
+
+    func reveal(line: Int?, terms: [String], scroll: Bool) {
+        SearchHighlight.apply(terms, in: textView, line: line, scroll: scroll)
+    }
 }
 
 /// Anything else, through Quick Look: images, PDF, video, Office files.

@@ -110,6 +110,9 @@ enum MainMenu {
         find.addItem(findItem("Find Next", "g", .nextMatch))
         find.addItem(findItem("Find Previous", "G", .previousMatch))
         find.addItem(findItem("Use Selection for Find", "e", .setSearchString))
+        find.addItem(.separator())
+        find.addItem(item("Search All Notes", #selector(MainWindowController.searchAllNotes(_:)), "f", [.command, .option]))
+        find.addItem(item("Show All Matches", #selector(MainWindowController.showSearchResults(_:)), "f", [.command, .shift]))
 
         let view = submenu(in: main, title: "View")
         view.addItem(withTitle: "Notes as List", action: #selector(MainWindowController.showAsList(_:)), keyEquivalent: "1")

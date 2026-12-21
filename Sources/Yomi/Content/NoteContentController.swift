@@ -9,6 +9,13 @@ protocol NoteContentController: NSViewController {
     /// The file may have changed on disk: reload it unless there are
     /// unsaved edits, which win.
     func fileMayHaveChanged()
+    /// Highlight search terms (none clears them). With `scroll`, show
+    /// `line` (zero-based, in the file's text) or the first match.
+    func reveal(line: Int?, terms: [String], scroll: Bool)
+}
+
+extension NoteContentController {
+    func reveal(line: Int?, terms: [String], scroll: Bool) {}
 }
 
 /// Debounced save: `schedule()` on every edit, the save runs `delay`

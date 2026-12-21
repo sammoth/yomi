@@ -93,6 +93,10 @@ final class RichTextController: NSViewController, NoteContentController, NSTextV
         let length = textView.string.utf16.count
         textView.selectedRanges = selection.filter { $0.rangeValue.upperBound <= length }
     }
+
+    func reveal(line: Int?, terms: [String], scroll: Bool) {
+        SearchHighlight.apply(terms, in: textView, line: line, scroll: scroll)
+    }
 }
 
 // MARK: - HTML
@@ -106,6 +110,8 @@ final class WebController: NSViewController, NoteContentController, WKNavigation
     private let workspace: Workspace
     private var webView: WKWebView!
     private var loadedDate: Date?
+    /// A find to run once the page has loaded.
+    private var pendingFind: String?
     var onOpenFile: ((URL) -> Void)?
 
     init(workspace: Workspace) {
@@ -140,8 +146,26 @@ final class WebController: NSViewController, NoteContentController, WKNavigation
         webView.reload()
     }
 
+    /// WebKit's find shows the first match of the first term; lines don't
+    /// map onto a rendered page.
+    func reveal(line: Int?, terms: [String], scroll: Bool) {
+        guard scroll, let term = terms.first else { return }
+        if webView.isLoading { pendingFind = term } else { find(term) }
+    }
+
+    private func find(_ term: String) {
+        let config = WKFindConfiguration()
+        config.caseSensitive = false
+        config.wraps = true
+        webView.find(term, configuration: config) { _ in }
+    }
+
     /// With YOMI_DEBUG set, log what loaded: title, stylesheet and images.
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if let term = pendingFind {
+            pendingFind = nil
+            find(term)
+        }
         guard ProcessInfo.processInfo.environment["YOMI_DEBUG"] != nil else { return }
         let js = "[document.title, getComputedStyle(document.body).backgroundColor, Array.from(document.images).map(i => i.src.split('/').pop() + ':' + i.naturalWidth).join(',')].join(' | ')"
         webView.evaluateJavaScript(js) { result, error in
@@ -291,6 +315,7 @@ final class PDFController: NSViewController, NoteContentController {
         fileURL = url
         loadedDate = modificationDate(url)
         pdfView.document = PDFDocument(url: url)
+        pdfView.highlightedSelections = nil
         if ProcessInfo.processInfo.environment["YOMI_DEBUG"] != nil {
             NSLog("Yomi: pdf pages=\(pdfView.document?.pageCount ?? -1) frame=\(pdfView.frame)")
         }
@@ -303,5 +328,13 @@ final class PDFController: NSViewController, NoteContentController {
         let page = pdfView.currentPage.flatMap { pdfView.document?.index(for: $0) }
         load(fileURL)
         if let page, let restored = pdfView.document?.page(at: page) { pdfView.go(to: restored) }
+    }
+
+    func reveal(line: Int?, terms: [String], scroll: Bool) {
+        guard let document = pdfView.document else { return }
+        let selections = terms.flatMap { document.findString($0, withOptions: [.caseInsensitive, .diacriticInsensitive]) }
+        for selection in selections { selection.color = .findHighlightColor }
+        pdfView.highlightedSelections = selections.isEmpty ? nil : selections
+        if scroll, let first = selections.first { pdfView.go(to: first) }
     }
 }

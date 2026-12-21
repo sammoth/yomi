@@ -48,6 +48,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
         sidebar.onSelect = { [weak self] url in self?.show(url) }
         sidebar.actions = self
+        sidebar.onSearch = { [weak self] terms, hits in self?.searchChanged(terms, hits) }
+        sidebar.onShowAllResults = { [weak self] in self?.showSearchResults(nil) }
+        content.results.onOpen = { [weak self] url, line in self?.open(url, line: line) }
         content.onOpenNote = { [weak self] url in self?.open(url) }
         NotificationCenter.default.addObserver(self, selector: #selector(workspaceDidChange),
                                                name: Workspace.didChange, object: workspace)
@@ -58,16 +61,47 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     // MARK: Navigation
 
-    /// Open a file and select it in the sidebar.
-    func open(_ url: URL) {
-        show(url)
+    /// Open a file and select it in the sidebar. While searching, the
+    /// terms are highlighted and it scrolls to `line` or the first match.
+    func open(_ url: URL, line: Int? = nil) {
+        show(url, line: line)
         sidebar.select(url)
         if workspace.entry(for: url) == nil { pendingSelection = url }
     }
 
-    private func show(_ url: URL) {
+    private func show(_ url: URL, line: Int? = nil) {
         content.open(url)
+        if !sidebar.terms.isEmpty || line != nil {
+            content.current?.reveal(line: line, terms: sidebar.terms, scroll: true)
+        }
         updateTitle()
+    }
+
+    // MARK: Search
+
+    /// The search changed: refresh the results view, or the highlights in
+    /// the open note. Clearing it returns from the results to the note.
+    private func searchChanged(_ terms: [String], _ hits: [NoteSearch.Hit]) {
+        if content.isShowingResults {
+            if terms.isEmpty {
+                if let url = content.fileBeforeResults { open(url) } else { content.close() }
+            } else {
+                content.showResults(hits: hits, terms: terms)
+            }
+        } else {
+            content.current?.reveal(line: nil, terms: terms, scroll: false)
+        }
+        updateTitle()
+    }
+
+    @objc func showSearchResults(_ sender: Any?) {
+        guard !sidebar.terms.isEmpty else { sidebar.focusSearch(); return }
+        content.showResults(hits: sidebar.hits, terms: sidebar.terms)
+        updateTitle()
+    }
+
+    @objc func searchAllNotes(_ sender: Any?) {
+        sidebar.focusSearch()
     }
 
     @objc private func workspaceDidChange() {
@@ -88,7 +122,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     private func updateTitle() {
         guard let window else { return }
         window.title = workspace.root?.lastPathComponent ?? "Yomi"
-        if let url = content.current?.fileURL, let entry = workspace.entry(for: url) {
+        if content.isShowingResults {
+            window.subtitle = "Search results"
+        } else if let url = content.current?.fileURL, let entry = workspace.entry(for: url) {
             window.subtitle = entry.relativePath
         } else {
             window.subtitle = content.current?.fileURL?.lastPathComponent ?? ""
@@ -149,6 +185,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         case #selector(toggleRawSource(_:)):
             item.state = content.markdownModel.rawSource ? .on : .off
             return content.current is MarkdownEditorController
+        case #selector(showSearchResults(_:)):
+            return !sidebar.terms.isEmpty
         case #selector(renameCurrent(_:)), #selector(trashCurrent(_:)):
             return content.current?.fileURL != nil
         default:

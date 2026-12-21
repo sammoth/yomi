@@ -41,6 +41,11 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
     weak var actions: FileActions?
     private var selectedURL: URL?
     private var isSelectingProgrammatically = false
+    /// While searching: the matching files; folders show if they hold one.
+    private var searchPaths: Set<String>?
+    private var terms: [String] = []
+    /// Folders that were open before the search expanded everything.
+    private var expandedBeforeSearch: [String]?
 
     init(workspace: Workspace) {
         self.workspace = workspace
@@ -129,10 +134,58 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
             for n in list where n.isFolder { sort(&n.children) }
         }
         sort(&top)
+        if let searchPaths {
+            func prune(_ list: [TreeNode]) -> [TreeNode] {
+                list.compactMap { n in
+                    if n.isFolder {
+                        n.children = prune(n.children)
+                        return n.children.isEmpty ? nil : n
+                    }
+                    return searchPaths.contains(n.relativePath) ? n : nil
+                }
+            }
+            top = prune(top)
+        }
         nodes = fresh
         rootChildren = top
         outlineView.reloadData()
+        if searchPaths != nil { outlineView.expandItem(nil, expandChildren: true) }
         restoreSelection()
+    }
+
+    /// Show only matching files (and the folders above them), expanded.
+    /// nil ends the search and restores the folders that were open.
+    func applySearch(_ paths: Set<String>?, terms: [String]) {
+        _ = view
+        if paths != nil, expandedBeforeSearch == nil {
+            expandedBeforeSearch = (0..<outlineView.numberOfRows).compactMap {
+                let node = outlineView.item(atRow: $0) as? TreeNode
+                return node.map { outlineView.isItemExpanded($0) } == true ? node?.relativePath : nil
+            }
+        }
+        searchPaths = paths
+        self.terms = terms
+        reload()
+        if paths == nil, let expanded = expandedBeforeSearch {
+            expandedBeforeSearch = nil
+            outlineView.collapseItem(nil, collapseChildren: true)
+            for path in expanded.sorted(by: { $0.count < $1.count }) {
+                if let node = nodes[path] { outlineView.expandItem(node) }
+            }
+            restoreSelection()
+        }
+    }
+
+    /// ↓ from the search field: select the first file and move focus here.
+    func focusFirstFile() {
+        view.window?.makeFirstResponder(outlineView)
+        guard outlineView.selectedRow < 0 else { return }
+        for row in 0..<outlineView.numberOfRows {
+            if let node = outlineView.item(atRow: row) as? TreeNode, !node.isFolder {
+                outlineView.selectRowIndexes([row], byExtendingSelection: false)
+                return
+            }
+        }
     }
 
     // MARK: Selection
@@ -221,7 +274,7 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let node = item as? TreeNode else { return nil }
         let cell = outlineView.makeView(withIdentifier: TreeCellView.identifier, owner: nil) as? TreeCellView ?? TreeCellView()
-        cell.configure(with: node)
+        cell.configure(with: node, terms: terms)
         return cell
     }
 
@@ -338,10 +391,30 @@ final class TreeCellView: NSTableCellView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func configure(with node: TreeNode) {
-        textField?.stringValue = node.displayName
+    private var shown: (name: String, terms: [String])?
+
+    func configure(with node: TreeNode, terms: [String] = []) {
+        shown = (node.displayName, terms)
+        applyText()
         imageView?.image = Self.icon(for: node)
         toolTip = node.relativePath
+    }
+
+    /// Plain names follow the row's selection colours by themselves;
+    /// highlighted ones are rebuilt in white on a selected row.
+    private func applyText() {
+        guard let shown else { return }
+        if shown.terms.isEmpty {
+            textField?.stringValue = shown.name
+        } else {
+            textField?.attributedStringValue = NoteCellView.highlighted(
+                shown.name, terms: shown.terms, font: .systemFont(ofSize: NSFont.systemFontSize),
+                color: backgroundStyle == .emphasized ? .white : .labelColor)
+        }
+    }
+
+    override var backgroundStyle: NSView.BackgroundStyle {
+        didSet { if backgroundStyle != oldValue { applyText() } }
     }
 
     static func icon(for node: TreeNode) -> NSImage? {

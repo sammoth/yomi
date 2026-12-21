@@ -16,13 +16,24 @@ protocol FileActions: AnyObject {
 /// The sidebar: a list of notes or a folder tree, switched from its header
 /// or the View menu. Both show the same selection.
 @MainActor
-final class SidebarViewController: NSViewController {
+final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
     enum Mode: Int { case list, tree }
 
     let list: NoteListController
     let tree: FolderTreeController
     private let modeControl = NSSegmentedControl()
     private let container = NSView()
+    let searchField = NSSearchField()
+    private let workspace: Workspace
+    private var searchTask: Task<Void, Never>?
+
+    /// Current search; empty when not searching.
+    private(set) var terms: [String] = []
+    private(set) var hits: [NoteSearch.Hit] = []
+    /// After every search (and when it's cleared, with empty terms).
+    var onSearch: (([String], [NoteSearch.Hit]) -> Void)?
+    /// Return in the search field.
+    var onShowAllResults: (() -> Void)?
 
     /// The user picked a file.
     var onSelect: ((URL) -> Void)? {
@@ -35,9 +46,12 @@ final class SidebarViewController: NSViewController {
     private(set) var mode: Mode = Mode(rawValue: UserDefaults.standard.integer(forKey: "sidebarMode")) ?? .list
 
     init(workspace: Workspace) {
+        self.workspace = workspace
         list = NoteListController(workspace: workspace)
         tree = FolderTreeController(workspace: workspace)
         super.init(nibName: nil, bundle: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(workspaceDidChange),
+                                               name: Workspace.didChange, object: workspace)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -57,12 +71,24 @@ final class SidebarViewController: NSViewController {
         modeControl.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(modeControl)
 
+        searchField.placeholderString = "Search"
+        searchField.sendsSearchStringImmediately = true
+        searchField.sendsWholeSearchString = false
+        searchField.target = self
+        searchField.action = #selector(searchChanged)
+        searchField.delegate = self
+        searchField.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(searchField)
+
         container.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(container)
         NSLayoutConstraint.activate([
             modeControl.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: 8),
             modeControl.centerXAnchor.constraint(equalTo: root.centerXAnchor),
-            container.topAnchor.constraint(equalTo: modeControl.bottomAnchor, constant: 8),
+            searchField.topAnchor.constraint(equalTo: modeControl.bottomAnchor, constant: 8),
+            searchField.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
+            searchField.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
+            container.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 6),
             container.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             container.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             container.bottomAnchor.constraint(equalTo: root.bottomAnchor),
@@ -91,6 +117,77 @@ final class SidebarViewController: NSViewController {
     func select(_ url: URL?) {
         list.select(url)
         tree.select(url)
+    }
+
+    // MARK: Search
+
+    func focusSearch() {
+        view.window?.makeFirstResponder(searchField)
+        searchField.currentEditor()?.selectAll(nil)
+    }
+
+    /// ⌘F while the sidebar has focus searches notes.
+    @objc func performFindPanelAction(_ sender: Any?) { focusSearch() }
+
+    func setSearch(_ text: String) {
+        _ = view
+        searchField.stringValue = text
+        searchChanged()
+    }
+
+    @objc private func searchChanged() {
+        runSearch(NoteSearch.terms(searchField.stringValue))
+    }
+
+    @objc private func workspaceDidChange() {
+        if !terms.isEmpty { runSearch(terms) }
+    }
+
+    /// Searches off the main thread; a newer search cancels an older one.
+    private func runSearch(_ newTerms: [String]) {
+        searchTask?.cancel()
+        guard !newTerms.isEmpty, let snapshot = workspace.snapshot else {
+            let wasSearching = !terms.isEmpty
+            terms = []
+            hits = []
+            list.applySearch(nil, terms: [])
+            tree.applySearch(nil, terms: [])
+            if wasSearching { onSearch?([], []) }
+            return
+        }
+        let entries = snapshot.entries.sorted { $0.modified > $1.modified }
+        // Detached so cancelling it stops the search loop itself.
+        searchTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let found = NoteSearch.search(newTerms, entries: entries, texts: snapshot.texts)
+            guard !Task.isCancelled else { return }
+            await self?.finishSearch(newTerms, found)
+        }
+    }
+
+    private func finishSearch(_ newTerms: [String], _ found: [NoteSearch.Hit]) {
+        // A newer search, or a clear, may have started since.
+        guard newTerms == NoteSearch.terms(searchField.stringValue) else { return }
+        terms = newTerms
+        hits = found
+        list.applySearch(found, terms: newTerms)
+        tree.applySearch(Set(found.map(\.relativePath)), terms: newTerms)
+        onSearch?(newTerms, found)
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        switch selector {
+        case #selector(NSResponder.moveDown(_:)):
+            if mode == .list { list.focusFirstRow() } else { tree.focusFirstFile() }
+            return true
+        case #selector(NSResponder.insertNewline(_:)):
+            if !terms.isEmpty { onShowAllResults?() }
+            return true
+        case #selector(NSResponder.cancelOperation(_:)):
+            setSearch("")
+            return false
+        default:
+            return false
+        }
     }
 
     /// Where a new note or folder goes: the folder selected in the tree, or
