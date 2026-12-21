@@ -174,6 +174,13 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
         return shown == stored || normalized(shown) == normalized(stored)
     }
 
+    /// Shown again: redraw, so highlights and spelling marks applied while
+    /// hidden appear straight away.
+    func visibilityChanged(_ visible: Bool) {
+        guard visible, let textView = SearchHighlight.findTextView(in: view) else { return }
+        SearchHighlight.redraw(textView)
+    }
+
     var caret: TextCaret? {
         SearchHighlight.findTextView(in: view).map { TextCaret.of($0) }
     }

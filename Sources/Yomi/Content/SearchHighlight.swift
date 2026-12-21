@@ -31,6 +31,7 @@ enum SearchHighlight {
                 layout.addTemporaryAttribute(.backgroundColor, value: color, forCharacterRange: range)
             }
         }
+        redraw(textView)
 
         guard scroll else { return ranges.count }
         var target: NSRange?
@@ -80,6 +81,19 @@ enum SearchHighlight {
             return true
         }
         return count
+    }
+
+    /// Rendering attributes don't always redraw the text by themselves:
+    /// applied while the view was hidden, they showed only when something
+    /// else (the spell checker, a second later) redrew it. Mark the text
+    /// view and its TextKit 2 fragment views for display.
+    static func redraw(_ textView: NSTextView) {
+        textView.textLayoutManager?.textViewportLayoutController.layoutViewport()
+        func mark(_ view: NSView) {
+            view.needsDisplay = true
+            view.subviews.forEach(mark)
+        }
+        mark(textView)
     }
 
     static func lineStart(_ line: Int, in string: NSString) -> Int {
