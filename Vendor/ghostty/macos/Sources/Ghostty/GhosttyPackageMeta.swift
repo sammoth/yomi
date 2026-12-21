@@ -7,7 +7,7 @@ import os
 enum Ghostty {
     // The primary logger used by the GhosttyKit libraries.
     static let logger = Logger(
-        subsystem: Bundle.main.bundleIdentifier!,
+        subsystem: Bundle.main.bundleIdentifier ?? "com.mitchellh.ghostty", // Yomi: no bundle ID when run by swift run
         category: "ghostty"
     )
 

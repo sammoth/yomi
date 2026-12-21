@@ -1,3 +1,4 @@
+import AppKit // Yomi: Ghostty gets this from its bridging header
 import GhosttyKit
 
 extension FullscreenMode {

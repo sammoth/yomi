@@ -1,3 +1,4 @@
+import AppKit // Yomi: Ghostty gets this from its bridging header
 extension Array {
     subscript(safe index: Int) -> Element? {
         return indices.contains(index) ? self[index] : nil

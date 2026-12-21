@@ -1,3 +1,5 @@
+import Foundation // Yomi: Ghostty gets this from its bridging header
+
 // This file contains the configuration types for Ghostty so that alternate targets
 // can get typed information without depending on all the dependencies of GhosttyKit.
 

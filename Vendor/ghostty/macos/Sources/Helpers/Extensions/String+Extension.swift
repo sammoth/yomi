@@ -1,3 +1,4 @@
+import AppKit // Yomi: Ghostty gets this from its bridging header
 extension String {
     /// True when the first scalar is an ASCII control character (C0 or DEL).
     var startsWithASCIIControlCharacter: Bool {

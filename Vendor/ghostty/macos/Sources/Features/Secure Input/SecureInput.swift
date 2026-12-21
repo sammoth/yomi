@@ -16,7 +16,7 @@ class SecureInput: ObservableObject {
     static let shared = SecureInput()
 
     private static let logger = Logger(
-        subsystem: Bundle.main.bundleIdentifier!,
+        subsystem: Bundle.main.bundleIdentifier ?? "com.mitchellh.ghostty", // Yomi: no bundle ID when run by swift run
         category: String(describing: SecureInput.self)
     )
 

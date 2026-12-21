@@ -1,3 +1,5 @@
+import Foundation // Yomi: Ghostty gets this from its bridging header
+
 extension Ghostty {
     enum Shell {
         // Characters to escape in the shell.

@@ -1,3 +1,5 @@
+import Foundation // Yomi: Ghostty gets this from its bridging header
+
 extension Ghostty {
     /// Possible errors from internal Ghostty calls.
     enum Error: Swift.Error, CustomLocalizedStringResourceConvertible {

@@ -1,8 +1,11 @@
 import AppKit
+import GhosttyUI
 import YomiCore
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+/// Subclasses Ghostty's app delegate, so Ghostty's terminal code finds its
+/// shared app and config through `NSApp.delegate`.
+final class AppDelegate: GhosttyUI.AppDelegate {
     let workspace = Workspace()
     private(set) var windowController: MainWindowController?
     /// Folder from the command line, if any.

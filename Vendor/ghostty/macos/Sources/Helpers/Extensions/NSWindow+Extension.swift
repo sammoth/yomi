@@ -1,3 +1,4 @@
+import GhosttyObjC // Yomi: Ghostty gets this from its bridging header
 import AppKit
 
 extension NSWindow {

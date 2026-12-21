@@ -1,3 +1,4 @@
+import AppKit // Yomi: Ghostty gets this from its bridging header
 /// An UndoManager subclass that supports registering undo operations that automatically expire after a specified duration.
 ///
 /// This class extends the standard UndoManager to add time-based expiration for undo operations.
