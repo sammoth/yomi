@@ -9,6 +9,7 @@ import GhosttyUI
 //             YOMI_SIDEBAR=list|tree
 //             YOMI_SEARCH=<query>  (typed into the search field before selecting)
 //             YOMI_RESULTS=1       (then show all matches)
+//             YOMI_FOCUS=<n>       (focus the editor after the n-th selection, 1-based)
 //             YOMI_CARET=<line>:<column>  (zero-based, UTF-16; set in the editor first)
 //             YOMI_NVIM=1          (after selecting: switch to Neovim mode, with --clean)
 //             YOMI_NVIM_KEYS=<keys> (then type these; \e is Escape, \r is Return)
@@ -122,6 +123,13 @@ enum Snapshot {
                 let parts = path.split(separator: "#", maxSplits: 1).map(String.init)
                 let line = parts.count > 1 ? Int(parts[1]) : nil
                 after(Double(i) * 0.5) { controller.open(workspace.root!.appendingPathComponent(parts[0]), line: line) }
+                if env["YOMI_FOCUS"].flatMap({ Int($0) }) == i + 1 {
+                    after(Double(i) * 0.5 + 0.3) {
+                        if let view = controller.content.current?.view, let textView = SearchHighlight.findTextView(in: view) {
+                            window.makeFirstResponder(textView)
+                        }
+                    }
+                }
             }
             after(2.0 + Double(max(0, paths.count - 1)) * 0.5) {
                 if let extra = env["YOMI_APPEND"] {
@@ -138,6 +146,14 @@ enum Snapshot {
                         let textView = controller.content.current.flatMap { SearchHighlight.findTextView(in: $0.view) }
                         if let session = controller.neovim?.session {
                             NSLog("Yomi: nvim running=\(session.isRunning) socket=\(FileManager.default.fileExists(atPath: session.socketPath)) file=\(NeovimSession.remote("expand('%:p')", socket: session.socketPath) ?? "nil") lines=\(NeovimSession.remote("line('$')", socket: session.socketPath) ?? "nil") cursor=\(NeovimSession.remote("line('.')", socket: session.socketPath) ?? "nil"):\(NeovimSession.remote("col('.')", socket: session.socketPath) ?? "nil") at=\(NeovimSession.remote("getline('.')[col('.')-1:]", socket: session.socketPath) ?? "nil") search=\(NeovimSession.remote("@/", socket: session.socketPath) ?? "nil") term=\(NeovimSession.remote("$TERM", socket: session.socketPath) ?? "nil") buffers=\(NeovimSession.remote("len(getbufinfo({'buflisted':1}))", socket: session.socketPath) ?? "nil")")
+                        }
+                        func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
+                        let bars = views(window.contentView!.superview!).filter { (String(describing: type(of: $0)).contains("Inspector") || String(describing: type(of: $0)).contains("TextFormatting")) && !$0.isHiddenOrHasHiddenAncestor }
+                        NSLog("Yomi: inspector bars visible=\(bars.count) firstResponder=\(String(describing: window.firstResponder.map { type(of: $0) }))")
+                        if env["YOMI_LIST_VIEWS"] != nil {
+                            let names = Set(views(window.contentView!.superview!).filter { !$0.isHiddenOrHasHiddenAncestor }.map { String(describing: type(of: $0)) })
+                            NSLog("Yomi: views \(names.sorted())")
+                            NSLog("Yomi: accessories \(window.titlebarAccessoryViewControllers.map { "\(type(of: $0)) hidden=\($0.isHidden)" })")
                         }
                         NSLog("Yomi: at capture: \(String(describing: controller.content.current.map { type(of: $0) })) highlights=\(textView.map { SearchHighlight.countHighlights(in: $0) } ?? -2)")
                     }

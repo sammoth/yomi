@@ -31,7 +31,9 @@ final class RichTextController: NSViewController, NoteContentController, NSTextV
         textView.allowsUndo = true
         textView.usesFontPanel = true
         textView.usesRuler = true
-        textView.usesInspectorBar = true
+        // The formatting bar is turned on only while this view is shown
+        // (see visibilityChanged): AppKit keeps it in the window otherwise.
+        textView.usesInspectorBar = false
         textView.usesFindBar = true
         textView.textContainerInset = NSSize(width: 32, height: 24)
         textView.delegate = self
@@ -96,6 +98,11 @@ final class RichTextController: NSViewController, NoteContentController, NSTextV
 
     func reveal(line: Int?, terms: [String], scroll: Bool) {
         SearchHighlight.apply(terms, in: textView, line: line, scroll: scroll)
+    }
+
+    func visibilityChanged(_ visible: Bool) {
+        textView.usesInspectorBar = visible
+        if !visible { textView.usesRuler = false; textView.isRulerVisible = false } else { textView.usesRuler = true }
     }
 }
 

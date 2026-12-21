@@ -156,9 +156,20 @@ final class ContentViewController: NSViewController {
         if ProcessInfo.processInfo.environment["YOMI_DEBUG"] != nil {
             NSLog("Yomi: display \(controller.map { String(describing: type(of: $0)) } ?? "nothing") \(controller?.fileURL?.lastPathComponent ?? "")")
         }
-        if displayed !== controller { displayed?.view.isHidden = true }
+        if let outgoing = displayed, outgoing !== controller {
+            // Hidden views keep keyboard focus (removing them used to end
+            // it), so typing would go to a note that's no longer visible.
+            if let window = view.window, let responder = window.firstResponder as? NSView,
+               responder.isDescendant(of: outgoing.view) {
+                window.makeFirstResponder(nil)
+            }
+            outgoing.view.isHidden = true
+            outgoing.visibilityChanged(false)
+        }
+        let appearing = displayed !== controller
         displayed = controller
         controller?.view.isHidden = false
+        if appearing { controller?.visibilityChanged(true) }
         emptyLabel.isHidden = controller != nil
     }
 

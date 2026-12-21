@@ -19,6 +19,8 @@ protocol NoteContentController: NSViewController {
     /// load asynchronously). The pane keeps the previous view on screen
     /// until then, so switching never flashes stale content.
     func whenReady(_ ready: @escaping @MainActor () -> Void)
+    /// The pane put this controller's view on screen, or hid it.
+    func visibilityChanged(_ visible: Bool)
 }
 
 extension NoteContentController {
@@ -26,6 +28,7 @@ extension NoteContentController {
     var caret: TextCaret? { nil }
     /// Views that load synchronously are ready straight away.
     func whenReady(_ ready: @escaping @MainActor () -> Void) { ready() }
+    func visibilityChanged(_ visible: Bool) {}
 }
 
 struct TextCaret: Equatable {
