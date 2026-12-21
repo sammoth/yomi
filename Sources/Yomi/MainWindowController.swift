@@ -199,6 +199,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     private func leaveNeovim() {
         guard let controller = neovim else { return }
         NeovimSession.debug("leave: start")
+        // If Neovim had keyboard focus, the editor takes it over, so typing
+        // carries on at the same place.
+        let terminalHadFocus = (window?.firstResponder as? NSView)?.isDescendant(of: controller.view) ?? false
         controller.session.saveAll { [weak self] in
             NeovimSession.debug("leave: saved")
             controller.session.currentFile { file in
@@ -219,6 +222,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
                     if let position, file != nil {
                         self.content.current?.placeCaret(position.caret, atFraction: position.fraction)
                     }
+                    if terminalHadFocus { self.content.focusCurrentEditor() }
                     self.git.commitNow()
                 }
             }

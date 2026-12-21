@@ -189,6 +189,10 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
         }
     }
 
+    func focusEditor() {
+        if let textView = SearchHighlight.findTextView(in: view) { view.window?.makeFirstResponder(textView) }
+    }
+
     var caret: TextCaret? {
         SearchHighlight.findTextView(in: view).map { TextCaret.of($0) }
     }

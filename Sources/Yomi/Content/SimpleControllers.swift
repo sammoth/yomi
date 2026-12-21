@@ -77,6 +77,10 @@ final class PlainTextController: NSViewController, NoteContentController, NSText
     func placeCaret(_ caret: TextCaret, atFraction fraction: Double) {
         SearchHighlight.place(caret, in: textView, atFraction: fraction)
     }
+
+    func focusEditor() {
+        view.window?.makeFirstResponder(textView)
+    }
 }
 
 /// Anything else, through Quick Look: images, PDF, video, Office files.

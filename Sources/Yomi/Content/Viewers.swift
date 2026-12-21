@@ -124,6 +124,10 @@ final class RichTextController: NSViewController, NoteContentController, NSTextV
     func reveal(line: Int?, terms: [String], scroll: Bool) {
         SearchHighlight.apply(terms, in: textView, line: line, scroll: scroll)
     }
+
+    func focusEditor() {
+        view.window?.makeFirstResponder(textView)
+    }
 }
 
 // MARK: - HTML

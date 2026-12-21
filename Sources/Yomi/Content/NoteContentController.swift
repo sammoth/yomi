@@ -26,6 +26,8 @@ protocol NoteContentController: NSViewController {
     /// Puts the caret at `caret` with its line at `fraction` of the visible
     /// height (coming back from Neovim to the same spot).
     func placeCaret(_ caret: TextCaret, atFraction fraction: Double)
+    /// Gives the editor keyboard focus (called once the view is on screen).
+    func focusEditor()
 }
 
 extension NoteContentController {
@@ -36,6 +38,7 @@ extension NoteContentController {
     func whenReady(_ ready: @escaping @MainActor () -> Void) { ready() }
     func visibilityChanged(_ visible: Bool) {}
     func placeCaret(_ caret: TextCaret, atFraction fraction: Double) {}
+    func focusEditor() {}
 }
 
 struct TextCaret: Equatable {

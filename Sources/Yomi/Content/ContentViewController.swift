@@ -22,6 +22,18 @@ final class ContentViewController: NSViewController {
     private var displayed: NoteContentController?
     /// Ignores ready calls from loads that were superseded.
     private var displayGeneration = 0
+    /// Give the current editor keyboard focus once it's on screen.
+    private var focusWhenDisplayed = false
+
+    /// Focuses the current editor now if it's on screen, else when it is
+    /// (a hidden view can't take focus). Opening anything else cancels it.
+    func focusCurrentEditor() {
+        if let current, current === displayed {
+            current.focusEditor()
+        } else {
+            focusWhenDisplayed = true
+        }
+    }
     var onOpenNote: ((URL) -> Void)?
 
     private lazy var markdown: MarkdownEditorController = {
@@ -124,6 +136,7 @@ final class ContentViewController: NSViewController {
     /// has loaded. A controller already on screen updates in place.
     private func show(_ controller: NoteContentController?) {
         current = controller
+        focusWhenDisplayed = false
         displayGeneration += 1
         let generation = displayGeneration
         guard let controller else {
@@ -180,6 +193,10 @@ final class ContentViewController: NSViewController {
             }
         }
         if appearing { controller?.visibilityChanged(true) }
+        if focusWhenDisplayed, let controller, controller === current {
+            focusWhenDisplayed = false
+            controller.focusEditor()
+        }
         emptyLabel.isHidden = controller != nil
     }
 
