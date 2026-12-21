@@ -10,6 +10,7 @@ import GhosttyUI
 //             YOMI_SEARCH=<query>  (typed into the search field before selecting)
 //             YOMI_RESULTS=1       (then show all matches)
 //             YOMI_FOCUS=<n>       (focus the editor after the n-th selection, 1-based)
+//             YOMI_CLICK=<tooltip>:<chars>  (select the first <chars> characters, then click the button with that tooltip)
 //             YOMI_CARET=<line>:<column>  (zero-based, UTF-16; set in the editor first)
 //             YOMI_NVIM=1          (after selecting: switch to Neovim mode, with --clean)
 //             YOMI_NVIM_KEYS=<keys> (then type these; \e is Escape, \r is Return)
@@ -77,6 +78,17 @@ enum Snapshot {
             }
             // Several paths separated by | are opened in turn, 0.5 s apart.
             let paths = (env["YOMI_SELECT"] ?? "").split(separator: "|").map(String.init)
+            if let click = env["YOMI_CLICK"]?.split(separator: ":"), click.count == 2, let chars = Int(click[1]) {
+                after(Double(paths.count) * 0.5 + 0.6) {
+                    guard let view = controller.content.current?.view, let textView = SearchHighlight.findTextView(in: view) else { return }
+                    window.makeFirstResponder(textView)
+                    textView.setSelectedRange(NSRange(location: 0, length: chars))
+                    func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
+                    let button = views(view).compactMap { $0 as? NSButton }.first { $0.toolTip == String(click[0]) }
+                    button?.performClick(nil)
+                    NSLog("Yomi: clicked \(click[0]): \(button != nil)")
+                }
+            }
             if let caret = env["YOMI_CARET"]?.split(separator: ":").compactMap({ Int($0) }), caret.count == 2 {
                 after(Double(paths.count) * 0.5 + 0.3) {
                     guard let view = controller.content.current?.view,

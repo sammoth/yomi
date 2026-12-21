@@ -11,13 +11,15 @@ private func modificationDate(_ url: URL) -> Date? {
 
 // MARK: - Rich text
 
-/// RTF and RTFD in the same text view TextEdit uses, with its formatting
-/// bar. Saved automatically. Word, ODT and .doc files open read-only,
+/// RTF and RTFD in the same text view TextEdit uses, with a formatting bar
+/// above it (part of this view, so nothing else moves when it shows).
+/// Saved automatically. Word, ODT and .doc files open read-only,
 /// because saving through `NSAttributedString` would lose their formatting.
 @MainActor
 final class RichTextController: NSViewController, NoteContentController, NSTextViewDelegate {
     private(set) var fileURL: URL?
     private var textView: NSTextView!
+    private let formattingBar = FormattingBar()
     private var isDirty = false
     private var loadedDate: Date?
     private lazy var autosaver = Autosaver { [weak self] in self?.save() }
@@ -31,13 +33,33 @@ final class RichTextController: NSViewController, NoteContentController, NSTextV
         textView.allowsUndo = true
         textView.usesFontPanel = true
         textView.usesRuler = true
-        // The formatting bar is turned on only while this view is shown
-        // (see visibilityChanged): AppKit keeps it in the window otherwise.
+        // Not AppKit's bar: it's a title-bar accessory that shifts the
+        // window's content when it comes and goes. FormattingBar replaces it.
         textView.usesInspectorBar = false
         textView.usesFindBar = true
         textView.textContainerInset = NSSize(width: 32, height: 24)
         textView.delegate = self
-        view = scroll
+        formattingBar.textView = textView
+
+        let container = NSView()
+        let stack = NSStackView(views: [formattingBar, scroll])
+        stack.orientation = .vertical
+        stack.spacing = 0
+        stack.alignment = .width
+        stack.detachesHiddenViews = true
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: container.safeAreaLayoutGuide.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+        ])
+        view = container
+    }
+
+    func textViewDidChangeSelection(_ notification: Notification) {
+        formattingBar.refresh()
     }
 
     static func isEditable(_ url: URL) -> Bool {
@@ -59,6 +81,9 @@ final class RichTextController: NSViewController, NoteContentController, NSTextV
             ?? NSAttributedString(string: "This file couldn't be read.")
         textView.textStorage?.setAttributedString(text)
         textView.isEditable = Self.isEditable(fileURL)
+        // Word and other read-only formats get no formatting bar.
+        formattingBar.isHidden = !textView.isEditable
+        formattingBar.refresh()
         isDirty = false
         loadedDate = modificationDate(fileURL)
     }
@@ -98,11 +123,6 @@ final class RichTextController: NSViewController, NoteContentController, NSTextV
 
     func reveal(line: Int?, terms: [String], scroll: Bool) {
         SearchHighlight.apply(terms, in: textView, line: line, scroll: scroll)
-    }
-
-    func visibilityChanged(_ visible: Bool) {
-        textView.usesInspectorBar = visible
-        if !visible { textView.usesRuler = false; textView.isRulerVisible = false } else { textView.usesRuler = true }
     }
 }
 
