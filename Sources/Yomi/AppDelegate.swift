@@ -1,0 +1,152 @@
+import AppKit
+import YomiCore
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    let workspace = Workspace()
+    private(set) var windowController: MainWindowController?
+    /// Folder from the command line, if any.
+    var initialRoot: URL?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // An SwiftPM executable isn't an app bundle; ask to be a regular app.
+        NSApp.setActivationPolicy(.regular)
+        NSApp.mainMenu = MainMenu.build()
+
+        let controller = MainWindowController(workspace: workspace)
+        windowController = controller
+        controller.showWindow(nil)
+        NSApp.activate()
+
+        if let root = initialRoot ?? Workspace.lastRoot {
+            workspace.open(root: root)
+        } else {
+            openFolder(nil)
+        }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func applicationWillResignActive(_ notification: Notification) {
+        windowController?.content.flush()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        windowController?.content.flush()
+    }
+
+    // MARK: Folder
+
+    @objc func openFolder(_ sender: Any?) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Open Folder"
+        panel.message = "Choose the folder that holds your notes."
+        panel.directoryURL = workspace.root
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        open(root: url)
+    }
+
+    func open(root: URL) {
+        windowController?.content.flush()
+        windowController?.rootDidChange()
+        workspace.open(root: root)
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let url = urls.first else { return }
+        var isDir: ObjCBool = false
+        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
+            open(root: url)
+        }
+    }
+}
+
+/// The menu bar, built in code. Actions with no target go up the responder
+/// chain to the focused text view, the window controller, then here.
+@MainActor
+enum MainMenu {
+    static func build() -> NSMenu {
+        let main = NSMenu()
+
+        let app = submenu(in: main, title: "Yomi")
+        app.addItem(withTitle: "About Yomi", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(.separator())
+        let services = NSMenu()
+        app.addItem(withTitle: "Services", action: nil, keyEquivalent: "").submenu = services
+        NSApp.servicesMenu = services
+        app.addItem(.separator())
+        app.addItem(withTitle: "Hide Yomi", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]))
+        app.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        app.addItem(.separator())
+        app.addItem(withTitle: "Quit Yomi", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+
+        let file = submenu(in: main, title: "File")
+        file.addItem(withTitle: "New Note", action: #selector(MainWindowController.newNote(_:)), keyEquivalent: "n")
+        file.addItem(item("New Folder", #selector(MainWindowController.newFolder(_:)), "n", [.command, .shift]))
+        file.addItem(withTitle: "Open Folder…", action: #selector(AppDelegate.openFolder(_:)), keyEquivalent: "o")
+        file.addItem(.separator())
+        file.addItem(withTitle: "Rename…", action: #selector(MainWindowController.renameCurrent(_:)), keyEquivalent: "")
+        file.addItem(withTitle: "Move to Trash", action: #selector(MainWindowController.trashCurrent(_:)), keyEquivalent: "")
+        file.addItem(item("Show in Finder", #selector(MainWindowController.revealInFinder(_:)), "r", [.command, .shift]))
+        file.addItem(.separator())
+        file.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+
+        let edit = submenu(in: main, title: "Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(item("Redo", Selector(("redo:")), "z", [.command, .shift]))
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        edit.addItem(.separator())
+        let find = NSMenu(title: "Find")
+        edit.addItem(withTitle: "Find", action: nil, keyEquivalent: "").submenu = find
+        find.addItem(findItem("Find…", "f", .showFindInterface))
+        find.addItem(findItem("Find Next", "g", .nextMatch))
+        find.addItem(findItem("Find Previous", "G", .previousMatch))
+        find.addItem(findItem("Use Selection for Find", "e", .setSearchString))
+
+        let view = submenu(in: main, title: "View")
+        view.addItem(withTitle: "Notes as List", action: #selector(MainWindowController.showAsList(_:)), keyEquivalent: "1")
+        view.addItem(withTitle: "Notes as Folders", action: #selector(MainWindowController.showAsFolders(_:)), keyEquivalent: "2")
+        view.addItem(.separator())
+        view.addItem(item("Show Markdown Source", #selector(MainWindowController.toggleRawSource(_:)), "m", [.command, .shift]))
+        view.addItem(.separator())
+        view.addItem(withTitle: "Actual Size", action: #selector(MainWindowController.makeTextStandardSize(_:)), keyEquivalent: "0")
+        view.addItem(withTitle: "Zoom In", action: #selector(MainWindowController.makeTextLarger(_:)), keyEquivalent: "+")
+        view.addItem(withTitle: "Zoom Out", action: #selector(MainWindowController.makeTextSmaller(_:)), keyEquivalent: "-")
+        view.addItem(.separator())
+        view.addItem(item("Toggle Sidebar", #selector(NSSplitViewController.toggleSidebar(_:)), "s", [.command, .control]))
+        view.addItem(item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]))
+
+        let window = submenu(in: main, title: "Window")
+        window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        window.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        NSApp.windowsMenu = window
+
+        return main
+    }
+
+    private static func submenu(in main: NSMenu, title: String) -> NSMenu {
+        let menu = NSMenu(title: title)
+        main.addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = menu
+        return menu
+    }
+
+    private static func item(_ title: String, _ action: Selector, _ key: String, _ mask: NSEvent.ModifierFlags) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        item.keyEquivalentModifierMask = mask
+        return item
+    }
+
+    private static func findItem(_ title: String, _ key: String, _ action: NSTextFinder.Action) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: #selector(NSTextView.performFindPanelAction(_:)), keyEquivalent: key)
+        item.tag = action.rawValue
+        return item
+    }
+}

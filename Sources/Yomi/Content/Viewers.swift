@@ -1,0 +1,307 @@
+import AppKit
+import PDFKit
+import WebKit
+import YomiCore
+
+/// Modification date, for noticing changes made by other apps to files
+/// that can't be compared as text.
+private func modificationDate(_ url: URL) -> Date? {
+    (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+}
+
+// MARK: - Rich text
+
+/// RTF and RTFD in the same text view TextEdit uses, with its formatting
+/// bar. Saved automatically. Word, ODT and .doc files open read-only,
+/// because saving through `NSAttributedString` would lose their formatting.
+@MainActor
+final class RichTextController: NSViewController, NoteContentController, NSTextViewDelegate {
+    private(set) var fileURL: URL?
+    private var textView: NSTextView!
+    private var isDirty = false
+    private var loadedDate: Date?
+    private lazy var autosaver = Autosaver { [weak self] in self?.save() }
+
+    override func loadView() {
+        let scroll = NSTextView.scrollableTextView()
+        textView = scroll.documentView as? NSTextView
+        textView.isRichText = true
+        textView.importsGraphics = true
+        textView.allowsImageEditing = true
+        textView.allowsUndo = true
+        textView.usesFontPanel = true
+        textView.usesRuler = true
+        textView.usesInspectorBar = true
+        textView.usesFindBar = true
+        textView.textContainerInset = NSSize(width: 32, height: 24)
+        textView.delegate = self
+        view = scroll
+    }
+
+    static func isEditable(_ url: URL) -> Bool {
+        ["rtf", "rtfd"].contains(url.pathExtension.lowercased())
+    }
+
+    func load(_ url: URL) {
+        _ = view
+        autosaver.flush()
+        fileURL = url
+        reload()
+        textView.undoManager?.removeAllActions()
+        textView.scrollToBeginningOfDocument(nil)
+    }
+
+    private func reload() {
+        guard let fileURL else { return }
+        let text = (try? NSAttributedString(url: fileURL, options: [:], documentAttributes: nil))
+            ?? NSAttributedString(string: "This file couldn't be read.")
+        textView.textStorage?.setAttributedString(text)
+        textView.isEditable = Self.isEditable(fileURL)
+        isDirty = false
+        loadedDate = modificationDate(fileURL)
+    }
+
+    func textDidChange(_ notification: Notification) {
+        isDirty = true
+        autosaver.schedule()
+    }
+
+    private func save() {
+        guard let fileURL, isDirty, Self.isEditable(fileURL), let storage = textView.textStorage else { return }
+        let range = NSRange(location: 0, length: storage.length)
+        do {
+            if fileURL.pathExtension.lowercased() == "rtfd" {
+                let wrapper = try storage.fileWrapper(from: range, documentAttributes: [.documentType: NSAttributedString.DocumentType.rtfd])
+                try wrapper.write(to: fileURL, options: .atomic, originalContentsURL: fileURL)
+            } else {
+                let data = try storage.data(from: range, documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf])
+                try data.write(to: fileURL, options: .atomic)
+            }
+            isDirty = false
+            loadedDate = modificationDate(fileURL)
+        } catch {
+            NSLog("Yomi: saving \(fileURL.path) failed: \(error)")
+        }
+    }
+
+    func flush() { autosaver.flush() }
+
+    func fileMayHaveChanged() {
+        guard let fileURL, !isDirty, modificationDate(fileURL) != loadedDate else { return }
+        let selection = textView.selectedRanges
+        reload()
+        let length = textView.string.utf16.count
+        textView.selectedRanges = selection.filter { $0.rangeValue.upperBound <= length }
+    }
+}
+
+// MARK: - HTML
+
+/// HTML in a web view, read-only. Pages can load anything under the notes
+/// folder (stylesheets, images). Links to files in the folder open in
+/// Yomi; web links open in the browser.
+@MainActor
+final class WebController: NSViewController, NoteContentController, WKNavigationDelegate {
+    private(set) var fileURL: URL?
+    private let workspace: Workspace
+    private var webView: WKWebView!
+    private var loadedDate: Date?
+    var onOpenFile: ((URL) -> Void)?
+
+    init(workspace: Workspace) {
+        self.workspace = workspace
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func loadView() {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        webView = WKWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = self
+        webView.allowsMagnification = true
+        webView.setValue(false, forKey: "drawsBackground")
+        view = webView
+    }
+
+    func load(_ url: URL) {
+        _ = view
+        fileURL = url
+        loadedDate = modificationDate(url)
+        webView.loadFileURL(url, allowingReadAccessTo: workspace.root ?? url.deletingLastPathComponent())
+    }
+
+    func flush() {}
+
+    func fileMayHaveChanged() {
+        guard let fileURL, modificationDate(fileURL) != loadedDate else { return }
+        loadedDate = modificationDate(fileURL)
+        webView.reload()
+    }
+
+    /// With YOMI_DEBUG set, log what loaded: title, stylesheet and images.
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard ProcessInfo.processInfo.environment["YOMI_DEBUG"] != nil else { return }
+        let js = "[document.title, getComputedStyle(document.body).backgroundColor, Array.from(document.images).map(i => i.src.split('/').pop() + ':' + i.naturalWidth).join(',')].join(' | ')"
+        webView.evaluateJavaScript(js) { result, error in
+            NSLog("Yomi: web loaded: \(result ?? "nil") \(error.map { "\($0)" } ?? "")")
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        NSLog("Yomi: web load failed: \(error)")
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        NSLog("Yomi: web load failed: \(error)")
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
+        guard action.navigationType == .linkActivated, let target = action.request.url else {
+            decisionHandler(.allow)
+            return
+        }
+        if target.isFileURL {
+            // Same page, different anchor: let the web view scroll.
+            if let fileURL, target.path == fileURL.path {
+                decisionHandler(.allow)
+                return
+            }
+            decisionHandler(.cancel)
+            if FileManager.default.fileExists(atPath: target.path) { onOpenFile?(target) }
+        } else {
+            decisionHandler(.cancel)
+            NSWorkspace.shared.open(target)
+        }
+    }
+}
+
+// MARK: - Images
+
+/// One image, fitted to the window until you zoom (pinch, or ⌘+/⌘−).
+/// Animated GIFs play.
+@MainActor
+final class ImageController: NSViewController, NoteContentController {
+    private(set) var fileURL: URL?
+    private var scrollView: NSScrollView!
+    private let imageView = NSImageView()
+    private var fitsWindow = true
+    private var loadedDate: Date?
+
+    override func loadView() {
+        scrollView = NSScrollView()
+        scrollView.contentView = CenteringClipView()
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.allowsMagnification = true
+        scrollView.minMagnification = 0.05
+        scrollView.maxMagnification = 16
+        scrollView.backgroundColor = .textBackgroundColor
+        imageView.imageScaling = .scaleProportionallyUpOrDown
+        imageView.animates = true
+        imageView.imageFrameStyle = .none
+        scrollView.documentView = imageView
+        NotificationCenter.default.addObserver(self, selector: #selector(userMagnified),
+                                               name: NSScrollView.willStartLiveMagnifyNotification, object: scrollView)
+        view = scrollView
+    }
+
+    /// Whether AppKit can draw this file; Quick Look handles the rest.
+    static func canShow(_ url: URL) -> Bool {
+        NSImage(contentsOf: url)?.isValid ?? false
+    }
+
+    func load(_ url: URL) {
+        _ = view
+        fileURL = url
+        loadedDate = modificationDate(url)
+        let image = NSImage(contentsOf: url) ?? NSImage()
+        imageView.image = image
+        // Pixel size, so a 2x screenshot shows at its real size.
+        let rep = image.representations.first
+        let size = (rep.map { NSSize(width: $0.pixelsWide, height: $0.pixelsHigh) }).flatMap { $0.width > 0 ? $0 : nil } ?? image.size
+        let scale = view.window?.backingScaleFactor ?? 2
+        imageView.frame = NSRect(origin: .zero, size: NSSize(width: size.width / scale, height: size.height / scale))
+        fitsWindow = true
+        fit()
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        if fitsWindow { fit() }
+    }
+
+    /// Fit inside the window without enlarging past actual size.
+    private func fit() {
+        let image = imageView.frame.size
+        let space = scrollView.contentSize
+        guard image.width > 0, image.height > 0, space.width > 0 else { return }
+        let scale = min(1, min(space.width / image.width, space.height / image.height))
+        scrollView.magnification = scale
+    }
+
+    @objc private func userMagnified() { fitsWindow = false }
+
+    func zoomIn() { fitsWindow = false; scrollView.magnification *= 1.25 }
+    func zoomOut() { fitsWindow = false; scrollView.magnification /= 1.25 }
+    func zoomToFit() { fitsWindow = true; fit() }
+
+    func flush() {}
+
+    func fileMayHaveChanged() {
+        guard let fileURL, modificationDate(fileURL) != loadedDate else { return }
+        load(fileURL)
+    }
+}
+
+/// Keeps a smaller-than-window document centred instead of pinned to the
+/// bottom-left corner.
+final class CenteringClipView: NSClipView {
+    override func constrainBoundsRect(_ proposedBounds: NSRect) -> NSRect {
+        var rect = super.constrainBoundsRect(proposedBounds)
+        guard let document = documentView else { return rect }
+        if rect.width > document.frame.width { rect.origin.x = (document.frame.width - rect.width) / 2 }
+        if rect.height > document.frame.height { rect.origin.y = (document.frame.height - rect.height) / 2 }
+        return rect
+    }
+}
+
+// MARK: - PDF
+
+@MainActor
+final class PDFController: NSViewController, NoteContentController {
+    private(set) var fileURL: URL?
+    private var pdfView: PDFView!
+    private var loadedDate: Date?
+
+    override func loadView() {
+        pdfView = PDFView()
+        pdfView.autoScales = true
+        pdfView.displayMode = .singlePageContinuous
+        pdfView.displaysPageBreaks = true
+        pdfView.backgroundColor = .windowBackgroundColor
+        view = pdfView
+    }
+
+    func load(_ url: URL) {
+        _ = view
+        fileURL = url
+        loadedDate = modificationDate(url)
+        pdfView.document = PDFDocument(url: url)
+        if ProcessInfo.processInfo.environment["YOMI_DEBUG"] != nil {
+            NSLog("Yomi: pdf pages=\(pdfView.document?.pageCount ?? -1) frame=\(pdfView.frame)")
+        }
+    }
+
+    func flush() {}
+
+    func fileMayHaveChanged() {
+        guard let fileURL, modificationDate(fileURL) != loadedDate else { return }
+        let page = pdfView.currentPage.flatMap { pdfView.document?.index(for: $0) }
+        load(fileURL)
+        if let page, let restored = pdfView.document?.page(at: page) { pdfView.go(to: restored) }
+    }
+}

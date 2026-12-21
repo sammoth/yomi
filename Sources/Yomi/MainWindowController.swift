@@ -1,0 +1,295 @@
+import AppKit
+import YomiCore
+
+/// The single window: note list on the left, open note on the right.
+@MainActor
+final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindowDelegate, FileActions, NSMenuItemValidation {
+    let workspace: Workspace
+    let sidebar: SidebarViewController
+    let content: ContentViewController
+    private let split = NSSplitViewController()
+    /// A note to select once the next scan includes it (e.g. a new note).
+    private var pendingSelection: URL?
+
+    init(workspace: Workspace, window: NSWindow? = nil) {
+        self.workspace = workspace
+        sidebar = SidebarViewController(workspace: workspace)
+        content = ContentViewController(workspace: workspace)
+
+        let isNormalWindow = window == nil
+        let window = window ?? NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1100, height: 760),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered, defer: false)
+        super.init(window: window)
+
+        let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
+        sidebarItem.minimumThickness = 220
+        sidebarItem.maximumThickness = 420
+        sidebarItem.preferredThicknessFraction = 0.26
+        split.addSplitViewItem(sidebarItem)
+        let contentItem = NSSplitViewItem(viewController: content)
+        contentItem.minimumThickness = 400
+        split.addSplitViewItem(contentItem)
+        if isNormalWindow { split.splitView.autosaveName = "YomiSplit" }
+
+        window.contentViewController = split
+        window.delegate = self
+        window.titlebarAppearsTransparent = false
+        window.toolbarStyle = .unified
+        let toolbar = NSToolbar(identifier: "YomiToolbar")
+        toolbar.delegate = self
+        toolbar.displayMode = .iconOnly
+        window.toolbar = toolbar
+        if isNormalWindow {
+            window.setFrameAutosaveName("YomiMain")
+            if window.frame.width < 600 { window.setContentSize(NSSize(width: 1100, height: 760)); window.center() }
+        }
+
+        sidebar.onSelect = { [weak self] url in self?.show(url) }
+        sidebar.actions = self
+        content.onOpenNote = { [weak self] url in self?.open(url) }
+        NotificationCenter.default.addObserver(self, selector: #selector(workspaceDidChange),
+                                               name: Workspace.didChange, object: workspace)
+        updateTitle()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    // MARK: Navigation
+
+    /// Open a file and select it in the sidebar.
+    func open(_ url: URL) {
+        show(url)
+        sidebar.select(url)
+        if workspace.entry(for: url) == nil { pendingSelection = url }
+    }
+
+    private func show(_ url: URL) {
+        content.open(url)
+        updateTitle()
+    }
+
+    @objc private func workspaceDidChange() {
+        if let url = pendingSelection, workspace.entry(for: url) != nil {
+            pendingSelection = nil
+            sidebar.select(url)
+        }
+        if content.current == nil { sidebar.select(nil) }
+        updateTitle()
+    }
+
+    func rootDidChange() {
+        content.close()
+        sidebar.select(nil)
+        updateTitle()
+    }
+
+    private func updateTitle() {
+        guard let window else { return }
+        window.title = workspace.root?.lastPathComponent ?? "Yomi"
+        if let url = content.current?.fileURL, let entry = workspace.entry(for: url) {
+            window.subtitle = entry.relativePath
+        } else {
+            window.subtitle = content.current?.fileURL?.lastPathComponent ?? ""
+        }
+    }
+
+    // MARK: Menu and toolbar actions
+
+    @objc func newNote(_ sender: Any?) {
+        newNote(in: sidebar.folderForNewItems ?? content.current?.fileURL?.deletingLastPathComponent())
+    }
+
+    @objc func newFolder(_ sender: Any?) {
+        newFolder(in: sidebar.folderForNewItems)
+    }
+
+    @objc func renameCurrent(_ sender: Any?) {
+        if let url = content.current?.fileURL { rename(url) }
+    }
+
+    @objc func trashCurrent(_ sender: Any?) {
+        if let url = content.current?.fileURL { trash([url]) }
+    }
+
+    @objc func revealInFinder(_ sender: Any?) {
+        if let url = content.current?.fileURL ?? workspace.root { reveal(url) }
+    }
+
+    @objc func showAsList(_ sender: Any?) { sidebar.show(.list) }
+    @objc func showAsFolders(_ sender: Any?) { sidebar.show(.tree) }
+
+    @objc func toggleRawSource(_ sender: Any?) {
+        content.markdownModel.rawSource.toggle()
+    }
+
+    /// Zoom applies to whatever is showing: images zoom, notes change text size.
+    @objc func makeTextLarger(_ sender: Any?) {
+        if content.current === content.image { content.image.zoomIn(); return }
+        content.markdownModel.fontSize = min(28, content.markdownModel.fontSize + 1)
+    }
+
+    @objc func makeTextSmaller(_ sender: Any?) {
+        if content.current === content.image { content.image.zoomOut(); return }
+        content.markdownModel.fontSize = max(11, content.markdownModel.fontSize - 1)
+    }
+
+    @objc func makeTextStandardSize(_ sender: Any?) {
+        if content.current === content.image { content.image.zoomToFit(); return }
+        content.markdownModel.fontSize = EdmundTypography.fontSize
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(showAsList(_:)):
+            item.state = sidebar.mode == .list ? .on : .off
+        case #selector(showAsFolders(_:)):
+            item.state = sidebar.mode == .tree ? .on : .off
+        case #selector(toggleRawSource(_:)):
+            item.state = content.markdownModel.rawSource ? .on : .off
+            return content.current is MarkdownEditorController
+        case #selector(renameCurrent(_:)), #selector(trashCurrent(_:)):
+            return content.current?.fileURL != nil
+        default:
+            break
+        }
+        return workspace.root != nil
+    }
+
+    // MARK: File actions
+
+    func newNote(in folder: URL?) {
+        perform {
+            let url = try workspace.createNote(in: folder)
+            open(url)
+        }
+    }
+
+    func newFolder(in folder: URL?) {
+        askForName(title: "New Folder", message: "Name for the new folder:", initial: "New Folder") { [weak self] name in
+            guard let self else { return }
+            self.perform {
+                let url = try self.workspace.createFolder(in: folder, named: name)
+                self.sidebar.show(.tree)
+                self.sidebar.tree.select(url)
+            }
+        }
+    }
+
+    func rename(_ url: URL) {
+        // Folders show their whole name; files (and .rtfd packages) drop the
+        // extension, which the rename keeps.
+        let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+        let isFolder = (values?.isDirectory ?? false) && !(values?.isPackage ?? false)
+        let initial = isFolder ? url.lastPathComponent : url.deletingPathExtension().lastPathComponent
+        askForName(title: "Rename \u{201C}\(url.lastPathComponent)\u{201D}", message: "New name:", initial: initial) { [weak self] name in
+            self?.rename(url, to: name)
+        }
+    }
+
+    /// Saves the open note first, then renames, then follows it if it moved.
+    func rename(_ url: URL, to name: String) {
+        perform {
+            content.flush()
+            let renamed = try workspace.rename(url, to: name)
+            followMove(from: url, to: renamed)
+        }
+    }
+
+    func trash(_ urls: [URL]) {
+        perform {
+            content.flush()
+            let open = content.current?.fileURL?.standardizedFileURL.path
+            try workspace.trash(urls)
+            if let open, urls.contains(where: { open == $0.standardizedFileURL.path || open.hasPrefix($0.standardizedFileURL.path + "/") }) {
+                content.close()
+                sidebar.select(nil)
+                updateTitle()
+            }
+        }
+    }
+
+    func reveal(_ url: URL) {
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    func transfer(_ urls: [URL], into folder: URL, copy: Bool) {
+        perform {
+            content.flush()
+            for url in urls {
+                let moved = try workspace.transfer(url, into: folder, copy: copy)
+                if !copy { followMove(from: url, to: moved) }
+            }
+        }
+    }
+
+    /// The open file (or the folder holding it) moved: reopen it at its new
+    /// path so later saves don't recreate the old file.
+    private func followMove(from old: URL, to new: URL) {
+        guard let open = content.current?.fileURL?.standardizedFileURL.path else { return }
+        let oldPath = old.standardizedFileURL.path
+        let target: URL
+        if open == oldPath {
+            target = new
+        } else if open.hasPrefix(oldPath + "/") {
+            target = URL(fileURLWithPath: new.standardizedFileURL.path + open.dropFirst(oldPath.count))
+        } else {
+            return
+        }
+        content.open(target)
+        sidebar.select(target)
+        pendingSelection = target
+        updateTitle()
+    }
+
+    /// Runs a file operation, showing any error as a sheet.
+    private func perform(_ body: () throws -> Void) {
+        do { try body() } catch {
+            if let window { NSAlert(error: error).beginSheetModal(for: window) }
+        }
+    }
+
+    private func askForName(title: String, message: String, initial: String, completion: @escaping (String) -> Void) {
+        guard let window else { return }
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Cancel")
+        let field = NSTextField(string: initial)
+        field.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.beginSheetModal(for: window) { response in
+            guard response == .alertFirstButtonReturn else { return }
+            let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !name.isEmpty { completion(name) }
+        }
+    }
+
+    func windowDidResignKey(_ notification: Notification) { content.flush() }
+
+    // MARK: Toolbar
+
+    private static let newNoteItem = NSToolbarItem.Identifier("newNote")
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        [.toggleSidebar, .sidebarTrackingSeparator, .flexibleSpace, Self.newNoteItem]
+    }
+
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        toolbarDefaultItemIdentifiers(toolbar)
+    }
+
+    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        guard id == Self.newNoteItem else { return nil }
+        let item = NSToolbarItem(itemIdentifier: id)
+        item.label = "New Note"
+        item.toolTip = "New Note"
+        item.image = NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: "New Note")
+        item.action = #selector(newNote(_:))
+        item.target = self
+        return item
+    }
+}

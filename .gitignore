@@ -1,0 +1,13 @@
+# SwiftPM and Xcode build output
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+*.xcodeproj/project.xcworkspace/
+
+# macOS
+.DS_Store
+
+# Claude Code local state
+.claude/settings.local.json
+.claude/.cc-writes/

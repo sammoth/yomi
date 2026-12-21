@@ -1,0 +1,364 @@
+import AppKit
+import YomiCore
+
+/// One row of the tree. Nodes are reused across rescans (looked up by
+/// path), so the outline view keeps folders expanded and rows selected.
+final class TreeNode: NSObject {
+    let relativePath: String
+    let url: URL
+    let isFolder: Bool
+    var kind: NoteKind?
+    var children: [TreeNode] = []
+
+    init(relativePath: String, url: URL, isFolder: Bool) {
+        self.relativePath = relativePath
+        self.url = url
+        self.isFolder = isFolder
+    }
+
+    var name: String { (relativePath as NSString).lastPathComponent }
+
+    /// Markdown notes drop their extension, like titles; other files keep it.
+    var displayName: String {
+        kind == .markdown ? (name as NSString).deletingPathExtension : name
+    }
+
+    override func isEqual(_ object: Any?) -> Bool {
+        (object as? TreeNode)?.relativePath == relativePath
+    }
+
+    override var hash: Int { relativePath.hashValue }
+}
+
+/// Folders first, then files, each sorted the way Finder sorts names.
+@MainActor
+final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
+    private let workspace: Workspace
+    private var nodes: [String: TreeNode] = [:]
+    private var rootChildren: [TreeNode] = []
+    private(set) var outlineView: SidebarOutlineView!
+    var onSelect: ((URL) -> Void)?
+    weak var actions: FileActions?
+    private var selectedURL: URL?
+    private var isSelectingProgrammatically = false
+
+    init(workspace: Workspace) {
+        self.workspace = workspace
+        super.init(nibName: nil, bundle: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(workspaceDidChange),
+                                               name: Workspace.didChange, object: workspace)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func loadView() {
+        outlineView = SidebarOutlineView()
+        outlineView.style = .sourceList
+        outlineView.headerView = nil
+        outlineView.rowSizeStyle = .default
+        outlineView.floatsGroupRows = false
+        outlineView.indentationPerLevel = 14
+        outlineView.allowsMultipleSelection = true
+        // Off-screen snapshots mustn't overwrite the real app's saved state.
+        outlineView.autosaveExpandedItems = ProcessInfo.processInfo.environment["YOMI_SNAPSHOT"] == nil
+        outlineView.autosaveName = "YomiTree"
+        let column = NSTableColumn(identifier: .init("name"))
+        column.resizingMask = .autoresizingMask
+        outlineView.addTableColumn(column)
+        outlineView.outlineTableColumn = column
+        outlineView.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        outlineView.dataSource = self
+        outlineView.delegate = self
+        outlineView.registerForDraggedTypes([.fileURL])
+        outlineView.setDraggingSourceOperationMask(.move, forLocal: true)
+        outlineView.setDraggingSourceOperationMask(.copy, forLocal: false)
+        outlineView.target = self
+        outlineView.doubleAction = #selector(doubleClicked)
+        outlineView.onTrash = { [weak self] in
+            guard let self else { return }
+            let urls = self.outlineView.selectedRowIndexes.compactMap { (self.outlineView.item(atRow: $0) as? TreeNode)?.url }
+            if !urls.isEmpty { self.actions?.trash(urls) }
+        }
+
+        let menu = NSMenu()
+        menu.delegate = self
+        outlineView.menu = menu
+
+        let scroll = NSScrollView()
+        scroll.documentView = outlineView
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
+        scroll.automaticallyAdjustsContentInsets = false
+        view = scroll
+    }
+
+    // MARK: Building the tree
+
+    @objc private func workspaceDidChange() { reload() }
+
+    func reload() {
+        _ = view
+        guard let snapshot = workspace.snapshot else {
+            rootChildren = []
+            outlineView.reloadData()
+            return
+        }
+        let root = snapshot.root
+        var fresh: [String: TreeNode] = [:]
+        func node(_ path: String, isFolder: Bool) -> TreeNode {
+            let existing = nodes[path]
+            let n = (existing?.isFolder == isFolder ? existing : nil)
+                ?? TreeNode(relativePath: path, url: root.appendingPathComponent(path, isDirectory: isFolder), isFolder: isFolder)
+            n.children = []
+            fresh[path] = n
+            return n
+        }
+        for folder in snapshot.folders { _ = node(folder, isFolder: true) }
+        for entry in snapshot.entries { node(entry.relativePath, isFolder: false).kind = entry.kind }
+
+        var top: [TreeNode] = []
+        for (path, n) in fresh {
+            let parent = (path as NSString).deletingLastPathComponent
+            if parent.isEmpty { top.append(n) } else { fresh[parent]?.children.append(n) }
+        }
+        func sort(_ list: inout [TreeNode]) {
+            list.sort { a, b in
+                if a.isFolder != b.isFolder { return a.isFolder }
+                return a.name.localizedStandardCompare(b.name) == .orderedAscending
+            }
+            for n in list where n.isFolder { sort(&n.children) }
+        }
+        sort(&top)
+        nodes = fresh
+        rootChildren = top
+        outlineView.reloadData()
+        restoreSelection()
+    }
+
+    // MARK: Selection
+
+    func select(_ url: URL?) {
+        selectedURL = url
+        restoreSelection()
+    }
+
+    private func restoreSelection() {
+        guard isViewLoaded, let root = workspace.root else { return }
+        isSelectingProgrammatically = true
+        defer { isSelectingProgrammatically = false }
+        guard let url = selectedURL, let path = relativePath(of: url, in: root), let target = nodes[path] else {
+            return
+        }
+        // Expand the folders above it so the row exists.
+        var ancestors: [TreeNode] = []
+        var parent = (path as NSString).deletingLastPathComponent
+        while !parent.isEmpty, let n = nodes[parent] {
+            ancestors.insert(n, at: 0)
+            parent = (parent as NSString).deletingLastPathComponent
+        }
+        for n in ancestors { outlineView.expandItem(n) }
+        let row = outlineView.row(forItem: target)
+        if row >= 0 {
+            if !outlineView.selectedRowIndexes.contains(row) {
+                outlineView.selectRowIndexes([row], byExtendingSelection: false)
+            }
+            outlineView.scrollRowToVisible(row)
+        }
+    }
+
+    private func relativePath(of url: URL, in root: URL) -> String? {
+        let rootPath = root.path.hasSuffix("/") ? root.path : root.path + "/"
+        let path = url.standardizedFileURL.resolvingSymlinksInPath().path
+        return path.hasPrefix(rootPath) ? String(path.dropFirst(rootPath.count)) : nil
+    }
+
+    private var selectedNode: TreeNode? {
+        outlineView.item(atRow: outlineView.selectedRow) as? TreeNode
+    }
+
+    /// The selected folder, or the selected file's folder.
+    var selectedFolder: URL? {
+        guard let node = selectedNode else { return nil }
+        return node.isFolder ? node.url : node.url.deletingLastPathComponent()
+    }
+
+    func outlineViewSelectionDidChange(_ notification: Notification) {
+        guard !isSelectingProgrammatically, outlineView.selectedRowIndexes.count == 1,
+              let node = selectedNode, !node.isFolder else { return }
+        selectedURL = node.url
+        onSelect?(node.url)
+    }
+
+    @objc private func doubleClicked() {
+        guard let node = outlineView.item(atRow: outlineView.clickedRow) as? TreeNode, node.isFolder else { return }
+        if outlineView.isItemExpanded(node) { outlineView.collapseItem(node) } else { outlineView.expandItem(node) }
+    }
+
+    // MARK: Data source
+
+    func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
+        (item as? TreeNode)?.children.count ?? rootChildren.count
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
+        (item as? TreeNode)?.children[index] ?? rootChildren[index]
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
+        // Empty folders show without a disclosure triangle.
+        guard let node = item as? TreeNode else { return false }
+        return node.isFolder && !node.children.isEmpty
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, persistentObjectForItem item: Any?) -> Any? {
+        (item as? TreeNode)?.relativePath
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, itemForPersistentObject object: Any) -> Any? {
+        (object as? String).flatMap { nodes[$0] }
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
+        guard let node = item as? TreeNode else { return nil }
+        let cell = outlineView.makeView(withIdentifier: TreeCellView.identifier, owner: nil) as? TreeCellView ?? TreeCellView()
+        cell.configure(with: node)
+        return cell
+    }
+
+    // MARK: Drag and drop
+
+    func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
+        (item as? TreeNode)?.url as NSURL?
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem item: Any?, proposedChildIndex index: Int) -> NSDragOperation {
+        // Drops land in a folder: a file row stands for its folder.
+        var folder = item as? TreeNode
+        if let node = folder, !node.isFolder {
+            let parent = (node.relativePath as NSString).deletingLastPathComponent
+            folder = parent.isEmpty ? nil : nodes[parent]
+        }
+        outlineView.setDropItem(folder, dropChildIndex: NSOutlineViewDropOnItemIndex)
+
+        let targetPath = folder?.url.standardizedFileURL.path ?? workspace.root?.standardizedFileURL.path ?? ""
+        for url in draggedURLs(info) {
+            let path = url.standardizedFileURL.path
+            // Not into itself, its own folder, or anything inside it.
+            if targetPath == path || targetPath.hasPrefix(path + "/") { return [] }
+        }
+        return isFromInsideRoot(info) ? .move : .copy
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, acceptDrop info: NSDraggingInfo, item: Any?, childIndex index: Int) -> Bool {
+        guard let root = workspace.root else { return false }
+        let folder = (item as? TreeNode)?.url ?? root
+        let urls = draggedURLs(info)
+        guard !urls.isEmpty else { return false }
+        actions?.transfer(urls, into: folder, copy: !isFromInsideRoot(info))
+        return true
+    }
+
+    private func draggedURLs(_ info: NSDraggingInfo) -> [URL] {
+        info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+    }
+
+    /// Files from inside the notes folder move; files from elsewhere copy in.
+    private func isFromInsideRoot(_ info: NSDraggingInfo) -> Bool {
+        guard let root = workspace.root?.standardizedFileURL.resolvingSymlinksInPath().path else { return false }
+        return draggedURLs(info).allSatisfy {
+            $0.standardizedFileURL.resolvingSymlinksInPath().path.hasPrefix(root + "/")
+        }
+    }
+
+    // MARK: Context menu
+
+    private var clickedNode: TreeNode? {
+        outlineView.item(atRow: outlineView.clickedRow) as? TreeNode
+    }
+
+    /// The clicked folder, the clicked file's folder, or nil (the root) for empty space.
+    private var clickedFolder: URL? {
+        guard let node = clickedNode else { return nil }
+        return node.isFolder ? node.url : node.url.deletingLastPathComponent()
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        menu.addItem(withTitle: "New Note", action: #selector(newNoteClicked), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "New Folder", action: #selector(newFolderClicked), keyEquivalent: "").target = self
+        guard clickedNode != nil else { return }
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Rename…", action: #selector(renameClicked), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Show in Finder", action: #selector(revealClicked), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Move to Trash", action: #selector(trashClicked), keyEquivalent: "").target = self
+    }
+
+    @objc private func newNoteClicked() { actions?.newNote(in: clickedFolder) }
+    @objc private func newFolderClicked() { actions?.newFolder(in: clickedFolder) }
+    @objc private func renameClicked() { if let node = clickedNode { actions?.rename(node.url) } }
+    @objc private func revealClicked() { if let node = clickedNode { actions?.reveal(node.url) } }
+
+    @objc private func trashClicked() {
+        guard let node = clickedNode else { return }
+        // Right-clicking inside a multiple selection acts on all of it.
+        let row = outlineView.clickedRow
+        let rows = outlineView.selectedRowIndexes.contains(row) ? outlineView.selectedRowIndexes : [row]
+        let urls = rows.compactMap { (outlineView.item(atRow: $0) as? TreeNode)?.url }
+        actions?.trash(urls.isEmpty ? [node.url] : urls)
+    }
+}
+
+final class TreeCellView: NSTableCellView {
+    static let identifier = NSUserInterfaceItemIdentifier("TreeCell")
+
+    init() {
+        super.init(frame: .zero)
+        identifier = Self.identifier
+        let icon = NSImageView()
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        icon.imageScaling = .scaleProportionallyDown
+        let label = NSTextField(labelWithString: "")
+        label.lineBreakMode = .byTruncatingMiddle
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(icon)
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
+            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 16),
+            icon.heightAnchor.constraint(equalToConstant: 16),
+            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        imageView = icon
+        textField = label
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(with node: TreeNode) {
+        textField?.stringValue = node.displayName
+        imageView?.image = Self.icon(for: node)
+        toolTip = node.relativePath
+    }
+
+    static func icon(for node: TreeNode) -> NSImage? {
+        let symbol: String
+        if node.isFolder {
+            symbol = "folder"
+        } else {
+            switch node.kind ?? .other {
+            case .markdown: symbol = "doc.text"
+            case .plainText: symbol = "doc.plaintext"
+            case .richText: symbol = "doc.richtext"
+            case .html: symbol = "globe"
+            case .image: symbol = "photo"
+            case .pdf: symbol = "doc.on.doc"
+            case .other: return NSWorkspace.shared.icon(forFile: node.url.path)
+            }
+        }
+        return NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+    }
+}

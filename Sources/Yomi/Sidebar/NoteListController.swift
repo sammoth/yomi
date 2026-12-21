@@ -1,0 +1,277 @@
+import AppKit
+import YomiCore
+
+/// The flat note list: every note under the root, newest first, each row a
+/// title, up to two lines of preview, and the date and folder.
+@MainActor
+final class NoteListController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
+    private let workspace: Workspace
+    private var notes: [NoteEntry] = []
+    private(set) var tableView: SidebarTableView!
+    var onSelect: ((URL) -> Void)?
+    weak var actions: FileActions?
+    private(set) var selectedURL: URL?
+    private var isSelectingProgrammatically = false
+
+    init(workspace: Workspace) {
+        self.workspace = workspace
+        super.init(nibName: nil, bundle: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(workspaceDidChange),
+                                               name: Workspace.didChange, object: workspace)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func loadView() {
+        tableView = SidebarTableView()
+        tableView.style = .sourceList
+        tableView.headerView = nil
+        tableView.intercellSpacing = NSSize(width: 0, height: 2)
+        tableView.allowsEmptySelection = true
+        let column = NSTableColumn(identifier: .init("note"))
+        column.resizingMask = .autoresizingMask
+        tableView.addTableColumn(column)
+        tableView.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.setDraggingSourceOperationMask(.copy, forLocal: false)
+        tableView.onTrash = { [weak self] in
+            guard let self, let entry = self.selectedEntry else { return }
+            self.actions?.trash([entry.url])
+        }
+
+        let menu = NSMenu()
+        menu.delegate = self
+        tableView.menu = menu
+
+        let scroll = NSScrollView()
+        scroll.documentView = tableView
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
+        scroll.automaticallyAdjustsContentInsets = false
+        view = scroll
+        NotificationCenter.default.addObserver(self, selector: #selector(widthChanged),
+                                               name: NSView.frameDidChangeNotification, object: scroll)
+        scroll.postsFrameChangedNotifications = true
+    }
+
+    // MARK: Data
+
+    @objc private func workspaceDidChange() { reload() }
+
+    func reload() {
+        _ = view
+        notes = (workspace.snapshot?.entries ?? [])
+            .filter { $0.kind.isNote }
+            .sorted { $0.modified > $1.modified }
+        tableView.reloadData()
+        restoreSelection()
+    }
+
+    func select(_ url: URL?) {
+        selectedURL = url
+        restoreSelection()
+    }
+
+    private func restoreSelection() {
+        guard isViewLoaded else { return }
+        isSelectingProgrammatically = true
+        defer { isSelectingProgrammatically = false }
+        if let selectedURL, let row = notes.firstIndex(where: { $0.url.path == selectedURL.path }) {
+            tableView.selectRowIndexes([row], byExtendingSelection: false)
+            tableView.scrollRowToVisible(row)
+        } else {
+            tableView.deselectAll(nil)
+        }
+    }
+
+    var selectedEntry: NoteEntry? {
+        let row = tableView.selectedRow
+        return row >= 0 && row < notes.count ? notes[row] : nil
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int { notes.count }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let cell = tableView.makeView(withIdentifier: NoteCellView.identifier, owner: nil) as? NoteCellView ?? NoteCellView()
+        cell.configure(with: notes[row])
+        return cell
+    }
+
+    /// Rows fit their preview: one or two lines at the current width.
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        NoteCellView.height(for: notes[row], width: tableView.bounds.width)
+    }
+
+    @objc private func widthChanged() {
+        guard !notes.isEmpty else { return }
+        tableView.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<notes.count))
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        guard !isSelectingProgrammatically, let entry = selectedEntry else { return }
+        selectedURL = entry.url
+        onSelect?(entry.url)
+    }
+
+    /// Notes can be dragged out, to Finder or into the tree's folders.
+    func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
+        notes[row].url as NSURL
+    }
+
+    // MARK: Context menu
+
+    private var clickedEntry: NoteEntry? {
+        let row = tableView.clickedRow
+        return row >= 0 && row < notes.count ? notes[row] : nil
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        guard let entry = clickedEntry else {
+            menu.addItem(withTitle: "New Note", action: #selector(newNoteClicked), keyEquivalent: "").target = self
+            return
+        }
+        menu.addItem(withTitle: "New Note in \u{201C}\(entry.folderPath.isEmpty ? workspace.root?.lastPathComponent ?? "Notes" : entry.folderPath)\u{201D}", action: #selector(newNoteClicked), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Rename…", action: #selector(renameClicked), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Show in Finder", action: #selector(revealClicked), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Move to Trash", action: #selector(trashClicked), keyEquivalent: "").target = self
+    }
+
+    @objc private func newNoteClicked() {
+        actions?.newNote(in: clickedEntry?.url.deletingLastPathComponent())
+    }
+
+    @objc private func renameClicked() {
+        if let entry = clickedEntry { actions?.rename(entry.url) }
+    }
+
+    @objc private func revealClicked() {
+        if let entry = clickedEntry { actions?.reveal(entry.url) }
+    }
+
+    @objc private func trashClicked() {
+        if let entry = clickedEntry { actions?.trash([entry.url]) }
+    }
+}
+
+/// ⌘⌫ moves the selection to the Trash, like Finder. Handled here rather
+/// than as a menu shortcut so it doesn't steal ⌘⌫ from text editing.
+final class SidebarTableView: NSTableView {
+    var onTrash: (() -> Void)?
+
+    override func keyDown(with event: NSEvent) {
+        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+           event.keyCode == 51 /* delete */ {
+            onTrash?()
+        } else {
+            super.keyDown(with: event)
+        }
+    }
+}
+
+final class SidebarOutlineView: NSOutlineView {
+    var onTrash: (() -> Void)?
+
+    override func keyDown(with event: NSEvent) {
+        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+           event.keyCode == 51 /* delete */ {
+            onTrash?()
+        } else {
+            super.keyDown(with: event)
+        }
+    }
+}
+
+/// Title, one or two lines of preview, then date and folder.
+final class NoteCellView: NSTableCellView {
+    static let identifier = NSUserInterfaceItemIdentifier("NoteCell")
+
+    static let titleFont = NSFont.systemFont(ofSize: 13, weight: .semibold)
+    static let previewFont = NSFont.systemFont(ofSize: 12)
+    static let metaFont = NSFont.systemFont(ofSize: 11)
+    static let insets = NSEdgeInsets(top: 6, left: 6, bottom: 7, right: 6)
+    static let spacing: CGFloat = 1
+
+    private let title = NSTextField(labelWithString: "")
+    private let preview = NSTextField(wrappingLabelWithString: "")
+    private let meta = NSTextField(labelWithString: "")
+
+    init() {
+        super.init(frame: .zero)
+        identifier = Self.identifier
+
+        title.font = Self.titleFont
+        title.lineBreakMode = .byTruncatingTail
+        preview.font = Self.previewFont
+        preview.textColor = .secondaryLabelColor
+        preview.maximumNumberOfLines = 2
+        preview.lineBreakMode = .byWordWrapping
+        preview.cell?.truncatesLastVisibleLine = true
+        meta.font = Self.metaFont
+        meta.textColor = .tertiaryLabelColor
+        meta.lineBreakMode = .byTruncatingTail
+
+        let stack = NSStackView(views: [title, preview, meta])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = Self.spacing
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        for field in [title, preview, meta] {
+            field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            field.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.insets.left),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.insets.right),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: Self.insets.top),
+        ])
+        textField = title
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func configure(with entry: NoteEntry) {
+        title.stringValue = entry.title
+        preview.stringValue = Self.previewText(entry)
+        let folder = entry.folderPath
+        let date = Self.format(entry.modified)
+        meta.stringValue = folder.isEmpty ? date : "\(date)  ·  \(folder)"
+        toolTip = entry.relativePath
+    }
+
+    static func previewText(_ entry: NoteEntry) -> String {
+        entry.preview.isEmpty ? "No additional text" : entry.preview
+    }
+
+    /// Row height for an entry at a given row width: the preview takes one
+    /// line or two, whichever it needs.
+    static func height(for entry: NoteEntry, width: CGFloat) -> CGFloat {
+        // The source-list style indents rows; leave room for it.
+        let textWidth = max(40, width - insets.left - insets.right - 20)
+        let previewLine = ceil(previewFont.ascender - previewFont.descender + previewFont.leading) + 1
+        let measured = (previewText(entry) as NSString).boundingRect(
+            with: NSSize(width: textWidth, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: previewFont]).height
+        let lines = min(2, max(1, Int((measured / previewLine).rounded(.up))))
+        func line(_ font: NSFont) -> CGFloat { ceil(font.ascender - font.descender + font.leading) + 1 }
+        return insets.top + line(titleFont) + spacing + CGFloat(lines) * previewLine + spacing + line(metaFont) + insets.bottom
+    }
+
+    /// Apple Notes style: time today, "Yesterday", weekday this week, else a date.
+    static func format(_ date: Date) -> String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) {
+            return date.formatted(date: .omitted, time: .shortened)
+        }
+        if calendar.isDateInYesterday(date) { return "Yesterday" }
+        if let days = calendar.dateComponents([.day], from: date, to: .now).day, days < 7 {
+            return date.formatted(.dateTime.weekday(.wide))
+        }
+        return date.formatted(date: .numeric, time: .omitted)
+    }
+}
