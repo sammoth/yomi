@@ -77,28 +77,19 @@ final class ContentViewController: NSViewController {
 
         let next: NoteContentController
         switch NoteKind(url: url) {
-        case .markdown:
-            markdown.load(url)
-            next = markdown
-        case .plainText:
-            plainText.load(url)
-            next = plainText
-        case .richText:
-            richText.load(url)
-            next = richText
-        case .html:
-            web.load(url)
-            next = web
-        case .image where ImageController.canShow(url):
-            image.load(url)
-            next = image
-        case .pdf:
-            pdf.load(url)
-            next = pdf
-        default:
-            quickLook.load(url)
-            next = quickLook
+        case .markdown: next = markdown
+        case .plainText: next = plainText
+        case .richText: next = richText
+        case .html: next = web
+        case .image where ImageController.canShow(url): next = image
+        case .pdf: next = pdf
+        default: next = quickLook
         }
+        // In the pane and laid out at full size before loading, so loading
+        // and any jump to a search match happen at the real geometry while
+        // the view is still hidden.
+        attach(next)
+        next.load(url)
         show(next)
     }
 
@@ -150,6 +141,7 @@ final class ContentViewController: NSViewController {
         addChild(controller)
         controller.view.isHidden = true
         pin(controller.view, to: view)
+        view.layoutSubtreeIfNeeded()
     }
 
     private func display(_ controller: NoteContentController?) {
@@ -169,6 +161,13 @@ final class ContentViewController: NSViewController {
         let appearing = displayed !== controller
         displayed = controller
         controller?.view.isHidden = false
+        if ProcessInfo.processInfo.environment["YOMI_DEBUG"] != nil, let controller {
+            func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
+            if let scroll = views(controller.view).compactMap({ $0 as? NSScrollView }).first {
+                let gap = (view.window?.contentView?.bounds.height ?? 0) - scroll.convert(scroll.bounds, to: nil).maxY
+                NSLog("Yomi: shown with inset.top=\(scroll.contentInsets.top) origin.y=\(scroll.contentView.bounds.origin.y) gapBelowWindowTop=\(gap)")
+            }
+        }
         if appearing { controller?.visibilityChanged(true) }
         emptyLabel.isHidden = controller != nil
     }

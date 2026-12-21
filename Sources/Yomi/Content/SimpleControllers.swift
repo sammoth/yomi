@@ -29,7 +29,7 @@ final class PlainTextController: NSViewController, NoteContentController, NSText
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.delegate = self
-        view = scroll
+        view = belowTitleBar(scroll)
     }
 
     func load(_ url: URL) {
@@ -40,14 +40,7 @@ final class PlainTextController: NSViewController, NoteContentController, NSText
         textView.string = savedText
         textView.undoManager?.removeAllActions()
         textView.setSelectedRange(NSRange(location: 0, length: 0))
-        openAtTop.request(scrollView)
-    }
-
-    private let openAtTop = PendingScrollToTop()
-    private var scrollView: NSScrollView { view as! NSScrollView }
-
-    func visibilityChanged(_ visible: Bool) {
-        if visible { openAtTop.shown(scrollView) }
+        textView.scrollToBeginningOfDocument(nil)
     }
 
     func textDidChange(_ notification: Notification) { autosaver.schedule() }

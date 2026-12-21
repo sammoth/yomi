@@ -29,7 +29,7 @@ final class SearchResultsController: NSViewController, NoteContentController, NS
         textView.delegate = self
         // Lines are links for clicking, but shouldn't look like links.
         textView.linkTextAttributes = [.cursor: NSCursor.pointingHand]
-        view = scroll
+        view = belowTitleBar(scroll)
     }
 
     func flush() {}
@@ -101,13 +101,7 @@ final class SearchResultsController: NSViewController, NoteContentController, NS
         }
 
         textView.textStorage?.setAttributedString(out)
-        openAtTop.request(view as! NSScrollView)
-    }
-
-    private let openAtTop = PendingScrollToTop()
-
-    func visibilityChanged(_ visible: Bool) {
-        if visible { openAtTop.shown(view as! NSScrollView) }
+        textView.scrollToBeginningOfDocument(nil)
     }
 
     /// Matching lines widened by the context, with overlapping windows merged.
