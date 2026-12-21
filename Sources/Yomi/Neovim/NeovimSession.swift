@@ -115,7 +115,9 @@ final class NeovimSession: NSObject {
         while FileManager.default.fileExists(atPath: socketPath), Date() < deadline {
             RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         }
-        if FileManager.default.fileExists(atPath: socketPath) { terminal?.close() }
+        // Close the terminal either way: a hidden one isn't told about the
+        // exit and would sit at Ghostty's "Process exited" prompt.
+        terminal?.close()
         isRunning = false
     }
 

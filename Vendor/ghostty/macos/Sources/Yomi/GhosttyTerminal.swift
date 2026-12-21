@@ -1,5 +1,6 @@
 // Yomi additions to the vendored Ghostty (not part of upstream).
 import AppKit
+import Combine
 import SwiftUI
 import GhosttyKit
 
@@ -19,6 +20,7 @@ public final class GhosttyTerminal {
 
     let surfaceView: Ghostty.SurfaceView
     private var closeObserver: NSObjectProtocol?
+    private var exitWatcher: AnyCancellable?
 
     /// Starts `command` (run by Ghostty through a login shell, as its
     /// `command` config does) in `workingDirectory`, with extra environment
@@ -44,6 +46,17 @@ public final class GhosttyTerminal {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.onClose?() }
         }
+
+        // Ghostty keeps a terminal open after its `command` exits ("Process
+        // exited. Press any key..."), since it treats embedder commands as
+        // scripts. Yomi's terminals end with their program: once Ghostty
+        // reports the exit, close it (immediate, as nothing is running).
+        exitWatcher = surfaceView.$childExitedMessage
+            .compactMap { $0 }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated { self?.close() }
+            }
     }
 
     deinit {

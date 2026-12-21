@@ -64,9 +64,6 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         outlineView.floatsGroupRows = false
         outlineView.indentationPerLevel = 14
         outlineView.allowsMultipleSelection = true
-        // Off-screen snapshots mustn't overwrite the real app's saved state.
-        outlineView.autosaveExpandedItems = ProcessInfo.processInfo.environment["YOMI_SNAPSHOT"] == nil
-        outlineView.autosaveName = "YomiTree"
         let column = NSTableColumn(identifier: .init("name"))
         column.resizingMask = .autoresizingMask
         outlineView.addTableColumn(column)
@@ -74,6 +71,10 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         outlineView.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         outlineView.dataSource = self
         outlineView.delegate = self
+        // After the data source: restoring expanded folders asks it for items.
+        // Off-screen snapshots mustn't overwrite the real app's saved state.
+        outlineView.autosaveExpandedItems = ProcessInfo.processInfo.environment["YOMI_SNAPSHOT"] == nil
+        outlineView.autosaveName = "YomiTree"
         outlineView.registerForDraggedTypes([.fileURL])
         outlineView.setDraggingSourceOperationMask(.move, forLocal: true)
         outlineView.setDraggingSourceOperationMask(.copy, forLocal: false)

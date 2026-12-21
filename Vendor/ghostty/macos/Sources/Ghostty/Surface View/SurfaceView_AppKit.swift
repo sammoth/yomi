@@ -431,7 +431,10 @@ extension Ghostty {
 
             // Remove any notifications associated with this surface
             let identifiers = Array(self.notificationIdentifiers)
-            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: identifiers)
+            // Yomi: UNUserNotificationCenter throws when the app isn't bundled (swift run).
+            if Bundle.main.bundleIdentifier != nil {
+                UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: identifiers)
+            }
 
             // Cancel progress report timer
             progressReportTimer?.invalidate()
@@ -1793,6 +1796,8 @@ extension Ghostty {
 
         /// Show a user notification and associate it with this surface
         func showUserNotification(title: String, body: String, requireFocus: Bool = true) {
+            // Yomi: UNUserNotificationCenter throws when the app isn't bundled (swift run).
+            guard Bundle.main.bundleIdentifier != nil else { return }
             let content = UNMutableNotificationContent()
             content.title = title
             content.subtitle = self.title
