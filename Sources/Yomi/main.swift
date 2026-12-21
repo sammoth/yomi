@@ -54,6 +54,8 @@ enum Snapshot {
             ? [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView] : [.borderless]
         let window = OffscreenWindow(contentRect: frame, styleMask: style, backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: env["YOMI_DARK"] != nil ? .darkAqua : .aqua)
+        // Web views follow the app's appearance, not the window's.
+        app.appearance = window.appearance
         let workspace = Workspace()
         let controller = MainWindowController(workspace: workspace, window: window)
         window.setFrame(frame, display: true)

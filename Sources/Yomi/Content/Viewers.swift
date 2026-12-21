@@ -124,6 +124,22 @@ final class WebController: NSViewController, NoteContentController, WKNavigation
     override func loadView() {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
+        // The view draws no background of its own (so pages sit on the
+        // window's), which leaves unstyled pages as black text on a dark
+        // window in dark mode. Declaring that pages support both schemes
+        // makes WebKit's default text and controls follow the appearance.
+        // A page's own color-scheme or colours still win: this rule comes
+        // first and has the lowest specificity.
+        let colorScheme = WKUserScript(
+            source: """
+            (function () {
+              var style = document.createElement('style');
+              style.textContent = ':where(:root) { color-scheme: light dark; }';
+              (document.head || document.documentElement).prepend(style);
+            })();
+            """,
+            injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        config.userContentController.addUserScript(colorScheme)
         webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = self
         webView.allowsMagnification = true
@@ -167,7 +183,7 @@ final class WebController: NSViewController, NoteContentController, WKNavigation
             find(term)
         }
         guard ProcessInfo.processInfo.environment["YOMI_DEBUG"] != nil else { return }
-        let js = "[document.title, getComputedStyle(document.body).backgroundColor, Array.from(document.images).map(i => i.src.split('/').pop() + ':' + i.naturalWidth).join(',')].join(' | ')"
+        let js = "[document.title, getComputedStyle(document.body).backgroundColor, 'text ' + getComputedStyle(document.body).color, Array.from(document.images).map(i => i.src.split('/').pop() + ':' + i.naturalWidth).join(',')].join(' | ')"
         webView.evaluateJavaScript(js) { result, error in
             NSLog("Yomi: web loaded: \(result ?? "nil") \(error.map { "\($0)" } ?? "")")
         }
