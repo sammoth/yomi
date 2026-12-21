@@ -39,7 +39,15 @@ final class PlainTextController: NSViewController, NoteContentController, NSText
         savedText = readText(url) ?? ""
         textView.string = savedText
         textView.undoManager?.removeAllActions()
-        textView.scrollToBeginningOfDocument(nil)
+        textView.setSelectedRange(NSRange(location: 0, length: 0))
+        openAtTop.request(scrollView)
+    }
+
+    private let openAtTop = PendingScrollToTop()
+    private var scrollView: NSScrollView { view as! NSScrollView }
+
+    func visibilityChanged(_ visible: Bool) {
+        if visible { openAtTop.shown(scrollView) }
     }
 
     func textDidChange(_ notification: Notification) { autosaver.schedule() }

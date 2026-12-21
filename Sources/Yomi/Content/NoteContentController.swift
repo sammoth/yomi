@@ -93,6 +93,47 @@ func readText(_ url: URL) -> String? {
     return String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1)
 }
 
+/// Scrolls a scroll view to its top, below the title bar. Content runs
+/// under the translucent title bar, so the top is at minus the top inset,
+/// which is only known once the view is laid out in a visible window;
+/// before that, "the top" is under the bar and the first scroll snaps it.
+@MainActor
+func scrollToTop(_ scrollView: NSScrollView) {
+    scrollView.layoutSubtreeIfNeeded()
+    scrollView.contentView.scroll(to: NSPoint(x: 0, y: -scrollView.contentInsets.top))
+    scrollView.reflectScrolledClipView(scrollView.contentView)
+}
+
+/// Remembers that a newly loaded file should open at the top, and does it
+/// as soon as its view is on screen.
+@MainActor
+final class PendingScrollToTop {
+    private var pending = false
+
+    /// After loading: scroll now if visible, else when shown.
+    func request(_ scrollView: NSScrollView) {
+        if scrollView.window != nil, !scrollView.isHiddenOrHasHiddenAncestor {
+            scrollToTop(scrollView)
+            pending = false
+        } else {
+            pending = true
+        }
+    }
+
+    /// When the view is shown. Again on the next turn, in case the title
+    /// bar inset only arrives with the layout pass after unhiding.
+    func shown(_ scrollView: NSScrollView) {
+        guard pending else { return }
+        pending = false
+        scrollToTop(scrollView)
+        DispatchQueue.main.async { [weak scrollView] in
+            MainActor.assumeIsolated {
+                if let scrollView { scrollToTop(scrollView) }
+            }
+        }
+    }
+}
+
 func pin(_ child: NSView, to parent: NSView) {
     child.translatesAutoresizingMaskIntoConstraints = false
     parent.addSubview(child)

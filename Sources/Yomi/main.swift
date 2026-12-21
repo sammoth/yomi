@@ -167,6 +167,9 @@ enum Snapshot {
                             NSLog("Yomi: views \(names.sorted())")
                             NSLog("Yomi: accessories \(window.titlebarAccessoryViewControllers.map { "\(type(of: $0)) hidden=\($0.isHidden)" })")
                         }
+                        if let scroll = controller.content.current.flatMap({ c in views(c.view).compactMap { $0 as? NSScrollView }.first }) {
+                            NSLog("Yomi: scroll inset.top=\(scroll.contentInsets.top) origin.y=\(scroll.contentView.bounds.origin.y)")
+                        }
                         NSLog("Yomi: at capture: \(String(describing: controller.content.current.map { type(of: $0) })) highlights=\(textView.map { SearchHighlight.countHighlights(in: $0) } ?? -2)")
                     }
                     let view = window.contentView!.superview ?? window.contentView!

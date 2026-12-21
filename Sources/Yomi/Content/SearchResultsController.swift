@@ -101,7 +101,13 @@ final class SearchResultsController: NSViewController, NoteContentController, NS
         }
 
         textView.textStorage?.setAttributedString(out)
-        textView.scrollToBeginningOfDocument(nil)
+        openAtTop.request(view as! NSScrollView)
+    }
+
+    private let openAtTop = PendingScrollToTop()
+
+    func visibilityChanged(_ visible: Bool) {
+        if visible { openAtTop.shown(view as! NSScrollView) }
     }
 
     /// Matching lines widened by the context, with overlapping windows merged.
