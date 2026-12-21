@@ -40,7 +40,17 @@ public final class GhosttyTerminal {
 
         let wrapper = Ghostty.SurfaceWrapper(surfaceView: surfaceView)
             .environmentObject(delegate.ghostty)
-        view = NSHostingView(rootView: wrapper)
+        let container = MenuFirstView()
+        let hosting = NSHostingView(rootView: wrapper)
+        hosting.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(hosting)
+        NSLayoutConstraint.activate([
+            hosting.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            hosting.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            hosting.topAnchor.constraint(equalTo: container.topAnchor),
+            hosting.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+        ])
+        view = container
 
         closeObserver = NotificationCenter.default.addObserver(
             forName: Ghostty.Notification.ghosttyCloseSurface, object: surfaceView, queue: .main
@@ -136,6 +146,24 @@ public final class GhosttyTerminal {
     public func close() {
         guard let surface = surfaceView.surface else { return }
         ghostty_surface_request_close(surface)
+    }
+
+    /// Offers Cmd shortcuts to the app's menu bar before the terminal sees
+    /// them. Ghostty declines an unbound Cmd key once and expects the menu to
+    /// try it, but types it into the terminal if asked again for the same key
+    /// press, and the SwiftUI hosting view asks twice: so Cmd-E (Neovim mode)
+    /// went to Neovim. Keys no enabled menu item takes still reach Ghostty.
+    final class MenuFirstView: NSView {
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            if event.type == .keyDown, event.modifierFlags.contains(.command),
+               NSApp.mainMenu?.performKeyEquivalent(with: event) == true {
+                if ProcessInfo.processInfo.environment["YOMI_DEBUG"] != nil {
+                    NSLog("Yomi: terminal passed \(event.charactersIgnoringModifiers ?? "") to the menu")
+                }
+                return true
+            }
+            return super.performKeyEquivalent(with: event)
+        }
     }
 
     // MARK: Startup

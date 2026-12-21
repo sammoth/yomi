@@ -148,7 +148,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         let session = NeovimSession()
         if ProcessInfo.processInfo.environment["YOMI_SNAPSHOT"] != nil {
             // Tests mustn't load the user's config or write swap files.
-            session.extraArguments = ["--clean", "-n"]
+            // YOMI_NVIM_USER_CONFIG loads the config (still no swap or shada).
+            session.extraArguments = ProcessInfo.processInfo.environment["YOMI_NVIM_USER_CONFIG"] != nil
+                ? ["-n", "-i", "NONE"] : ["--clean", "-n"]
         }
         let controller = NeovimController(session: session)
         session.onExit = { [weak self] in self?.neovimExited() }
@@ -196,7 +198,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     /// Saves Neovim's buffers, then shows whatever file Neovim was on.
     private func leaveNeovim() {
         guard let controller = neovim else { return }
+        NeovimSession.debug("leave: start")
         controller.session.saveAll { [weak self] in
+            NeovimSession.debug("leave: saved")
             controller.session.currentFile { file in
                 NeovimSession.debug("leaving: nvim file=\(String(describing: file?.path)) last=\(String(describing: controller.fileURL?.path)) showing=\(String(describing: self?.content.isShowingNeovim)) inside=\(String(describing: (file ?? controller.fileURL).map { self?.isInsideRoot($0) }))")
                 guard let self, self.content.isShowingNeovim else { return }
@@ -209,6 +213,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
                 // Same spot as in Neovim: caret on its cursor, line at the
                 // same height in the window.
                 controller.session.cursor { position in
+                    NeovimSession.debug("leave: got cursor")
                     guard self.content.isShowingNeovim else { return }
                     self.openInYomi(target)
                     if let position, file != nil {
