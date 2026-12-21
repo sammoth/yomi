@@ -15,11 +15,17 @@ protocol NoteContentController: NSViewController {
     /// Where the caret is, for opening Neovim at the same spot: a zero-based
     /// line and a zero-based UTF-8 byte column (Neovim counts bytes).
     var caret: TextCaret? { get }
+    /// Calls `ready` once the view shows the file last loaded (some views
+    /// load asynchronously). The pane keeps the previous view on screen
+    /// until then, so switching never flashes stale content.
+    func whenReady(_ ready: @escaping @MainActor () -> Void)
 }
 
 extension NoteContentController {
     func reveal(line: Int?, terms: [String], scroll: Bool) {}
     var caret: TextCaret? { nil }
+    /// Views that load synchronously are ready straight away.
+    func whenReady(_ ready: @escaping @MainActor () -> Void) { ready() }
 }
 
 struct TextCaret: Equatable {

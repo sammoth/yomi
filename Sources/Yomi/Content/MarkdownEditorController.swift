@@ -146,6 +146,34 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
     func flush() { model.flush() }
     func fileMayHaveChanged() { model.fileMayHaveChanged() }
 
+    /// Ready once the engine's text view holds this note. The engine applies
+    /// new text on its next SwiftUI update; wait for it (half a second at
+    /// most). Wiki-links show shorter than they're stored (`[[Name]]` for
+    /// `[[Name|path]]`), so the part after `|` is ignored when comparing.
+    func whenReady(_ ready: @escaping @MainActor () -> Void) {
+        attemptReady(ready, tries: 0)
+    }
+
+    private func attemptReady(_ ready: @escaping @MainActor () -> Void, tries: Int) {
+        if tries >= 25 || SearchHighlight.findTextView(in: view).map({ Self.sameNote($0.string, model.text) }) == true {
+            if ProcessInfo.processInfo.environment["YOMI_DEBUG"] != nil {
+                NSLog("Yomi: markdown ready after \(tries) tries")
+            }
+            ready()
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
+            MainActor.assumeIsolated { self?.attemptReady(ready, tries: tries + 1) }
+        }
+    }
+
+    private static func sameNote(_ shown: String, _ stored: String) -> Bool {
+        func normalized(_ s: String) -> String {
+            s.replacingOccurrences(of: #"\|[^\]\n]*\]\]"#, with: "]]", options: .regularExpression)
+        }
+        return shown == stored || normalized(shown) == normalized(stored)
+    }
+
     var caret: TextCaret? {
         SearchHighlight.findTextView(in: view).map { TextCaret.of($0) }
     }

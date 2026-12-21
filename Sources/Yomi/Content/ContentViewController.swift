@@ -4,10 +4,21 @@ import YomiCore
 /// The main pane: shows the open file with the controller for its kind.
 /// Controllers are created once and reused, so the markdown editor keeps
 /// its per-note undo and scroll state across switches.
+///
+/// Switching is atomic on screen: every controller's view stays in the
+/// window (hidden when not shown), a file loads into its view while that
+/// view is hidden, and the pane swaps views only once it's ready. Until
+/// then the previous file stays visible.
 @MainActor
 final class ContentViewController: NSViewController {
     private let workspace: Workspace
+    /// The controller for the open file. Changes as soon as a file opens,
+    /// so saving, titles and search act on the new file straight away.
     private(set) var current: NoteContentController?
+    /// The controller on screen; catches up with `current` when it's ready.
+    private var displayed: NoteContentController?
+    /// Ignores ready calls from loads that were superseded.
+    private var displayGeneration = 0
     var onOpenNote: ((URL) -> Void)?
 
     private lazy var markdown: MarkdownEditorController = {
@@ -115,18 +126,40 @@ final class ContentViewController: NSViewController {
 
     func flush() { current?.flush() }
 
+    /// Makes `controller` current, then puts it on screen once its file
+    /// has loaded. A controller already on screen updates in place.
     private func show(_ controller: NoteContentController?) {
-        guard controller !== current else { return }
-        if let current {
-            current.view.removeFromSuperview()
-            current.removeFromParent()
-        }
         current = controller
-        emptyLabel.isHidden = controller != nil
-        if let controller {
-            addChild(controller)
-            pin(controller.view, to: view)
+        displayGeneration += 1
+        let generation = displayGeneration
+        guard let controller else {
+            display(nil)
+            return
         }
+        attach(controller)
+        if controller === displayed { return }
+        controller.whenReady { [weak self] in
+            guard let self, generation == self.displayGeneration else { return }
+            self.display(controller)
+        }
+    }
+
+    /// Adds a controller's view to the pane, hidden, the first time it's used.
+    private func attach(_ controller: NoteContentController) {
+        guard controller.parent !== self else { return }
+        addChild(controller)
+        controller.view.isHidden = true
+        pin(controller.view, to: view)
+    }
+
+    private func display(_ controller: NoteContentController?) {
+        if ProcessInfo.processInfo.environment["YOMI_DEBUG"] != nil {
+            NSLog("Yomi: display \(controller.map { String(describing: type(of: $0)) } ?? "nothing") \(controller?.fileURL?.lastPathComponent ?? "")")
+        }
+        if displayed !== controller { displayed?.view.isHidden = true }
+        displayed = controller
+        controller?.view.isHidden = false
+        emptyLabel.isHidden = controller != nil
     }
 
     @objc private func workspaceDidChange() {

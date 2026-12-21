@@ -112,6 +112,9 @@ final class WebController: NSViewController, NoteContentController, WKNavigation
     private var loadedDate: Date?
     /// A find to run once the page has loaded.
     private var pendingFind: String?
+    /// While a page loads: callbacks waiting for it (see `whenReady`).
+    private var isLoadingPage = false
+    private var readyCallbacks: [@MainActor () -> Void] = []
     var onOpenFile: ((URL) -> Void)?
 
     init(workspace: Workspace) {
@@ -151,7 +154,25 @@ final class WebController: NSViewController, NoteContentController, WKNavigation
         _ = view
         fileURL = url
         loadedDate = modificationDate(url)
+        isLoadingPage = true
         webView.loadFileURL(url, allowingReadAccessTo: workspace.root ?? url.deletingLastPathComponent())
+    }
+
+    /// Ready when the page has loaded (or failed); after a second at most,
+    /// so a slow page shows progressively instead of not at all.
+    func whenReady(_ ready: @escaping @MainActor () -> Void) {
+        guard isLoadingPage else { ready(); return }
+        readyCallbacks.append(ready)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            MainActor.assumeIsolated { self?.pageLoaded() }
+        }
+    }
+
+    private func pageLoaded() {
+        isLoadingPage = false
+        let callbacks = readyCallbacks
+        readyCallbacks = []
+        for callback in callbacks { callback() }
     }
 
     func flush() {}
@@ -178,6 +199,7 @@ final class WebController: NSViewController, NoteContentController, WKNavigation
 
     /// With YOMI_DEBUG set, log what loaded: title, stylesheet and images.
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        pageLoaded()
         if let term = pendingFind {
             pendingFind = nil
             find(term)
@@ -190,10 +212,12 @@ final class WebController: NSViewController, NoteContentController, WKNavigation
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        pageLoaded()
         NSLog("Yomi: web load failed: \(error)")
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        pageLoaded()
         NSLog("Yomi: web load failed: \(error)")
     }
 
