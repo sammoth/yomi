@@ -264,6 +264,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     }
 
     private func updateTitle() {
+        updateNeovimToolbarItem()
         guard let window else { return }
         window.title = workspace.root?.lastPathComponent ?? "Yomi"
         if content.isShowingResults {
@@ -494,9 +495,21 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     // MARK: Toolbar
 
     private static let newNoteItem = NSToolbarItem.Identifier("newNote")
+    private static let neovimItem = NSToolbarItem.Identifier("neovim")
+    private weak var neovimToolbarItem: NSToolbarItem?
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .sidebarTrackingSeparator, .flexibleSpace, Self.newNoteItem]
+        [.toggleSidebar, .sidebarTrackingSeparator, .flexibleSpace, Self.neovimItem, Self.newNoteItem]
+    }
+
+    /// Filled while Neovim mode is on; the tooltip says what a click does.
+    private func updateNeovimToolbarItem() {
+        guard let item = neovimToolbarItem else { return }
+        let on = content.isShowingNeovim
+        let title = on ? "Back to Editor" : "Edit in Neovim"
+        item.image = NSImage(systemSymbolName: on ? "terminal.fill" : "terminal", accessibilityDescription: title)
+        item.label = title
+        item.toolTip = "\(title) (⌘E)"
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -504,6 +517,14 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        if id == Self.neovimItem {
+            let item = NSToolbarItem(itemIdentifier: id)
+            item.action = #selector(toggleNeovim(_:))
+            item.target = self
+            neovimToolbarItem = item
+            updateNeovimToolbarItem()
+            return item
+        }
         guard id == Self.newNoteItem else { return nil }
         let item = NSToolbarItem(itemIdentifier: id)
         item.label = "New Note"

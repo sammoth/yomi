@@ -16,6 +16,7 @@ import GhosttyUI
 //             YOMI_NVIM_KEYS=<keys> (then type these; \e is Escape, \r is Return)
 //             YOMI_NVIM_OPEN=<relative path> (then pick this file in the sidebar)
 //             YOMI_NVIM_EXIT=1     (then switch back to Yomi's view)
+//             YOMI_NVIM_CMD_E=1    (then press ⌘E with the terminal focused, as AppKit routes it)
 //             YOMI_NVIM_REENTER=<line>:<column> (then set the caret there and switch to Neovim again)
 //             YOMI_WAIT=<seconds>  (extra wait before capture, e.g. for a timed commit)
 //             YOMI_RENAME=<relative path>|<new name>  (after the append, before capture)
@@ -47,6 +48,7 @@ enum Snapshot {
         // Ghostty's terminal code finds its app and config through the delegate.
         let ghosttyDelegate = GhosttyUI.AppDelegate()
         app.delegate = ghosttyDelegate
+        app.mainMenu = MainMenu.build()
 
         let env = ProcessInfo.processInfo.environment
         let width = Double(env["YOMI_WIDTH"] ?? "") ?? 1100
@@ -119,6 +121,20 @@ enum Snapshot {
                 }
                 if env["YOMI_NVIM_EXIT"] != nil {
                     after(start + 3.5) { controller.toggleNeovim(nil) }
+                }
+                if env["YOMI_NVIM_CMD_E"] != nil {
+                    after(start + 3.5) {
+                        controller.neovim?.focus()
+                        NSLog("Yomi: before ⌘E first responder=\(String(describing: window.firstResponder.map { type(of: $0) })) neovim=\(controller.content.isShowingNeovim)")
+                        guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                                                           timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                                           context: nil, characters: "e", charactersIgnoringModifiers: "e",
+                                                           isARepeat: false, keyCode: 14) else { return }
+                        // AppKit's order for key equivalents: the window's views, then the menu.
+                        let byViews = window.performKeyEquivalent(with: event)
+                        let byMenu = byViews ? false : (NSApp.mainMenu?.performKeyEquivalent(with: event) ?? false)
+                        NSLog("Yomi: ⌘E handled by views=\(byViews) menu=\(byMenu)")
+                    }
                 }
                 if let again = env["YOMI_NVIM_REENTER"]?.split(separator: ":").compactMap({ Int($0) }), again.count == 2 {
                     after(start + 5.5) {
