@@ -305,6 +305,44 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         } else {
             window.subtitle = content.current?.fileURL?.lastPathComponent ?? ""
         }
+        titleView.set(title: window.title, subtitle: window.subtitle)
+    }
+
+    /// The window's title and subtitle, as a toolbar item after the sidebar
+    /// button (the real title is hidden so the toolbar can start at the
+    /// traffic lights).
+    private let titleView = TitleView()
+
+    final class TitleView: NSStackView {
+        private let title = NSTextField(labelWithString: "")
+        private let subtitle = NSTextField(labelWithString: "")
+
+        init() {
+            super.init(frame: .zero)
+            orientation = .vertical
+            alignment = .leading
+            spacing = 0
+            edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 0)
+            title.font = .systemFont(ofSize: 13, weight: .semibold)
+            title.textColor = .labelColor
+            subtitle.font = .systemFont(ofSize: 11)
+            subtitle.textColor = .secondaryLabelColor
+            for label in [title, subtitle] {
+                label.lineBreakMode = .byTruncatingMiddle
+                label.cell?.usesSingleLineMode = true
+                label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+                addArrangedSubview(label)
+            }
+            widthAnchor.constraint(lessThanOrEqualToConstant: 420).isActive = true
+        }
+
+        required init?(coder: NSCoder) { fatalError() }
+
+        func set(title: String, subtitle: String) {
+            self.title.stringValue = title
+            self.subtitle.stringValue = subtitle
+            self.subtitle.isHidden = subtitle.isEmpty
+        }
     }
 
     // MARK: Menu and toolbar actions
@@ -535,11 +573,12 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     private static let newNoteItem = NSToolbarItem.Identifier("newNote")
     private static let sidebarModeItem = NSToolbarItem.Identifier("sidebarMode")
     private static let sidebarToggleItem = NSToolbarItem.Identifier("sidebarToggle")
+    private static let titleItem = NSToolbarItem.Identifier("title")
     private static let neovimItem = NSToolbarItem.Identifier("neovim")
     private weak var neovimToolbarItem: NSToolbarItem?
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [Self.sidebarModeItem, Self.sidebarToggleItem, .flexibleSpace, Self.neovimItem, Self.newNoteItem]
+        [Self.sidebarModeItem, Self.sidebarToggleItem, Self.titleItem, .flexibleSpace, Self.neovimItem, Self.newNoteItem]
     }
 
     /// Filled while Neovim mode is on; the tooltip says what a click does.
@@ -564,6 +603,14 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             item.view = sidebar.modeControl
             item.label = "View"
             item.toolTip = "Notes as a list or as folders"
+            return item
+        }
+        if id == Self.titleItem {
+            let item = NSToolbarItem(itemIdentifier: id)
+            item.view = titleView
+            item.label = "Title"
+            // Plain text, not a button with a background.
+            item.isBordered = false
             return item
         }
         if id == Self.sidebarToggleItem {
