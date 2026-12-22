@@ -13,20 +13,22 @@ import Testing
                 == "Update 2 files\n\n- Add a.md\n- Delete b.md")
     }
 
-    /// A throwaway repository with the notes in a subfolder, so the tests also
-    /// cover path handling relative to the top level.
+    /// A throwaway repository whose root is the notes folder.
     final class Sandbox {
         let repo: URL
-        let notes: URL
+        var notes: URL { repo }
 
         init() throws {
             repo = FileManager.default.temporaryDirectory.appendingPathComponent("yomi-git-\(UUID().uuidString)")
-            notes = repo.appendingPathComponent("notes")
-            try FileManager.default.createDirectory(at: notes, withIntermediateDirectories: true)
-            git("init", "-q")
-            git("config", "user.name", "Yomi Tests")
-            git("config", "user.email", "tests@example.invalid")
-            git("config", "commit.gpgsign", "false")
+            try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+            Self.initRepo(repo)
+        }
+
+        static func initRepo(_ url: URL) {
+            for args in [["init", "-q"], ["config", "user.name", "Yomi Tests"], ["config", "user.email", "tests@example.invalid"],
+                         ["config", "commit.gpgsign", "false"]] {
+                _ = GitRepository.run(args, in: url)
+            }
         }
 
         @discardableResult
@@ -34,14 +36,15 @@ import Testing
             GitRepository.run(Array(args), in: repo).output
         }
 
-        func write(_ text: String, _ path: String, inRepoRoot: Bool = false) throws {
-            let url = (inRepoRoot ? repo : notes).appendingPathComponent(path)
+        func write(_ text: String, _ path: String) throws {
+            let url = repo.appendingPathComponent(path)
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try text.write(to: url, atomically: true, encoding: .utf8)
         }
 
         var lastMessage: String { git("log", "-1", "--format=%B").trimmingCharacters(in: .whitespacesAndNewlines) }
         var commitCount: Int { Int(git("rev-list", "--count", "HEAD").trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0 }
+        var committedPaths: String { git("ls-tree", "-r", "--name-only", "HEAD") }
 
         deinit { try? FileManager.default.removeItem(at: repo) }
     }
@@ -51,6 +54,13 @@ import Testing
         try? FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: plain) }
         #expect(GitRepository.find(for: plain) == nil)
+    }
+
+    @Test func onlyTheRepositoryRootCounts() throws {
+        let box = try Sandbox()
+        try box.write("x", "Sub/note.md")
+        #expect(GitRepository.find(for: box.repo) != nil)
+        #expect(GitRepository.find(for: box.repo.appendingPathComponent("Sub")) == nil)
     }
 
     @Test func commitsAddsEditsRenamesAndDeletes() throws {
@@ -75,25 +85,43 @@ import Testing
         #expect(box.commitCount == 4)
     }
 
-    @Test func anIgnoredNotesFolderIsNotARepository() throws {
-        let box = try Sandbox()
-        try box.write("notes/\n", ".gitignore", inRepoRoot: true)
-        #expect(GitRepository.find(for: box.notes) == nil)
-        #expect(GitRepository.find(for: box.repo) != nil)
-    }
-
-    @Test func leavesChangesOutsideTheNotesFolderAlone() throws {
+    @Test func nestedRepositoriesAreLeftAlone() throws {
         let box = try Sandbox()
         let repo = try #require(GitRepository.find(for: box.notes))
-        try box.write("code", "outside.txt", inRepoRoot: true)
-        box.git("add", "outside.txt")
+        // A repository of its own inside the notes folder, deeper than one level.
+        let nested = box.repo.appendingPathComponent("Shared/Team")
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        Sandbox.initRepo(nested)
+        try box.write("inner", "Shared/Team/inner.md")
         try box.write("# Note", "note.md")
 
+        #expect(repo.nestedRepositories() == ["Shared/Team"])
         #expect(try repo.commitChanges() == .committed(message: "Add note.md"))
-        // Still staged, not committed.
-        let status = box.git("status", "--porcelain")
-        #expect(status.contains("A  outside.txt"))
-        #expect(!box.git("show", "--name-only", "--format=", "HEAD").contains("outside.txt"))
+        #expect(!box.committedPaths.contains("Shared"))
+
+        try box.write("inner edited", "Shared/Team/inner.md")
+        #expect(try repo.commitChanges() == .nothingToCommit)
+    }
+
+    @Test func anExistingGitlinkIsNotUpdated() throws {
+        let box = try Sandbox()
+        let nested = box.repo.appendingPathComponent("Shared")
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        Sandbox.initRepo(nested)
+        try box.write("v1", "Shared/inner.md")
+        _ = GitRepository.run(["add", "-A"], in: nested)
+        _ = GitRepository.run(["commit", "-q", "-m", "v1"], in: nested)
+        // Someone recorded it in the outer repository as a gitlink.
+        box.git("add", "Shared")
+        box.git("commit", "-q", "-m", "Add Shared")
+        let before = box.git("ls-tree", "HEAD", "Shared")
+
+        try box.write("v2", "Shared/inner.md")
+        _ = GitRepository.run(["commit", "-q", "-am", "v2"], in: nested)
+        let repo = try #require(GitRepository.find(for: box.notes))
+        #expect(repo.nestedRepositories() == ["Shared"])
+        #expect(try repo.commitChanges() == .nothingToCommit)
+        #expect(box.git("ls-tree", "HEAD", "Shared") == before)
     }
 }
 

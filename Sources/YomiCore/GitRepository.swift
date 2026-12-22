@@ -1,10 +1,12 @@
 import Foundation
 
-/// The git repository a notes folder lives in, driven through the `git`
-/// command line so the user's config, signing and hooks all apply.
+/// The git repository at a notes folder, driven through the `git` command
+/// line so the user's config, signing and hooks all apply.
 ///
-/// Commits cover the notes folder only: everything under it is staged and
-/// committed, and nothing staged elsewhere in the repository is touched.
+/// Only a repository whose top level is the notes folder itself counts: a
+/// notes folder inside some larger repository isn't committed. Repositories
+/// nested inside the notes folder are left alone: their files aren't staged
+/// and no gitlinks are added or updated for them.
 public struct GitRepository: Sendable {
     /// The notes folder (may be a subfolder of the repository).
     public let notesRoot: URL
@@ -36,30 +38,61 @@ public struct GitRepository: Sendable {
         }
     }
 
-    /// The repository containing `folder`, or nil if it isn't in one, the
-    /// repository ignores it (like a test folder inside a code repository),
-    /// or git isn't installed.
+    /// The repository whose top level is exactly `folder`; nil if the
+    /// folder isn't a repository's root (even if it's inside one), or git
+    /// isn't installed.
     public static func find(for folder: URL) -> GitRepository? {
         let result = run(["rev-parse", "--show-toplevel"], in: folder)
         guard result.status == 0 else { return nil }
-        // `check-ignore` exits 0 when the path is ignored.
-        if run(["check-ignore", "-q", "."], in: folder).status == 0 { return nil }
         let path = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !path.isEmpty else { return nil }
-        return GitRepository(notesRoot: folder, topLevel: URL(fileURLWithPath: path, isDirectory: true))
+        let topLevel = URL(fileURLWithPath: path, isDirectory: true)
+        guard canonicalPath(topLevel) == canonicalPath(folder) else { return nil }
+        return GitRepository(notesRoot: folder, topLevel: topLevel)
+    }
+
+    /// Compares paths through symlinks and the /private prefix (/tmp, /var).
+    static func canonicalPath(_ url: URL) -> String {
+        FileWatcher.canonical(url.standardizedFileURL.resolvingSymlinksInPath().path)
+    }
+
+    /// Folders under the notes folder that are repositories of their own:
+    /// untracked ones (git lists each as one `folder/` entry rather than its
+    /// files) and ones already recorded as gitlinks.
+    func nestedRepositories() -> [String] {
+        var nested = Set<String>()
+        let status = run(["-c", "core.quotepath=off", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", "."])
+        if status.status == 0 {
+            for entry in status.output.split(separator: "\0") where entry.hasPrefix("?? ") && entry.hasSuffix("/") {
+                nested.insert(String(entry.dropFirst(3).dropLast()))
+            }
+        }
+        let tracked = run(["ls-files", "-s", "-z", "--", "."])
+        if tracked.status == 0 {
+            for entry in tracked.output.split(separator: "\0") where entry.hasPrefix("160000 ") {
+                if let tab = entry.firstIndex(of: "\t") { nested.insert(String(entry[entry.index(after: tab)...])) }
+            }
+        }
+        return nested.sorted()
+    }
+
+    /// "." minus the nested repositories, as git pathspecs.
+    private func pathspecs() -> [String] {
+        ["."] + nestedRepositories().map { ":(exclude)\($0)" }
     }
 
     /// Stages everything under the notes folder and commits it, with a
     /// message that names what changed. Blocking: call off the main thread.
     public func commitChanges() throws -> Outcome {
-        try check(run(["add", "-A", "--", "."]), "add")
-        let staged = try check(run(["-c", "core.quotepath=off", "diff", "--cached", "--name-status", "-M", "-z", "--", "."]), "diff")
+        let paths = pathspecs()
+        try check(run(["add", "-A", "--"] + paths), "add")
+        let staged = try check(run(["-c", "core.quotepath=off", "diff", "--cached", "--name-status", "-M", "-z", "--"] + paths), "diff")
         let changes = parseNameStatus(staged)
         guard !changes.isEmpty else { return .nothingToCommit }
         let message = Self.message(for: changes)
-        // A pathspec makes this commit only the notes folder, even if other
-        // paths in the repository are staged.
-        try check(run(["commit", "-q", "-m", message, "--", "."]), "commit")
+        // The pathspecs keep nested repositories out of the commit, even if
+        // something about them is staged.
+        try check(run(["commit", "-q", "-m", message, "--"] + paths), "commit")
         return .committed(message: message)
     }
 
