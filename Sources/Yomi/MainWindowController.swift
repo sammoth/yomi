@@ -294,16 +294,23 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         updateTitle()
     }
 
+    /// File name (with extension) on the first line, then its folder
+    /// relative to the notes folder (the notes folder's name at the top
+    /// level). The window's own title follows, for the Window menu.
     private func updateTitle() {
         updateNeovimToolbarItem()
         guard let window else { return }
-        window.title = workspace.root?.lastPathComponent ?? "Yomi"
+        let rootName = workspace.root?.lastPathComponent ?? "Yomi"
         if content.isShowingResults {
-            window.subtitle = "Search results"
-        } else if let url = content.current?.fileURL, let entry = workspace.entry(for: url) {
-            window.subtitle = entry.relativePath
+            window.title = "Search results"
+            window.subtitle = rootName
+        } else if let url = content.current?.fileURL {
+            window.title = url.lastPathComponent
+            let folder = workspace.entry(for: url)?.folderPath ?? ""
+            window.subtitle = folder.isEmpty ? rootName : folder
         } else {
-            window.subtitle = content.current?.fileURL?.lastPathComponent ?? ""
+            window.title = rootName
+            window.subtitle = ""
         }
         titleView.set(title: window.title, subtitle: window.subtitle)
         if ProcessInfo.processInfo.environment["YOMI_DEBUG"] != nil {
