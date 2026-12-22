@@ -10,6 +10,13 @@ enum Theme {
     static let selection = NSColor(white: 1, alpha: 0.14)
     /// Selected rows while the list doesn't have keyboard focus.
     static let selectionInactive = NSColor(white: 1, alpha: 0.08)
+
+    /// Markdown editor text: a little brighter than the system's dark-mode
+    /// label colours (85%, 55% and 25% white).
+    static let text = NSColor(white: 1, alpha: 0.93)
+    static let mutedText = NSColor(white: 1, alpha: 0.62)
+    static let faintText = NSColor(white: 1, alpha: 0.32)
+    static let markerText = NSColor(white: 1, alpha: 0.60)
 }
 
 /// A table or outline row: full-width rectangular selection, and an

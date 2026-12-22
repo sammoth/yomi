@@ -101,6 +101,11 @@ final class MarkdownEditorModel: ObservableObject {
         config.directives = [FontDirective(), ColorDirective()]
         config.rawSourceMode = rawSource
         EdmundTypography.apply(to: &config, fontSize: fontSize, fontName: Settings.fontStyle.fontName)
+        config.theme.bodyText = Theme.text
+        config.theme.strikethroughColor = Theme.text
+        config.theme.mutedText = Theme.mutedText
+        config.theme.disabledText = Theme.faintText
+        config.theme.headingMarker = Theme.markerText
         // The engine's centred reading column (content such as wide tables
         // can still extend past it).
         config.readingWidth = Settings.columnWidth
