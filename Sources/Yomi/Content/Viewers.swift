@@ -78,8 +78,14 @@ final class RichTextController: NSViewController, NoteContentController, NSTextV
 
     private func reload() {
         guard let fileURL else { return }
-        let text = (try? NSAttributedString(url: fileURL, options: [:], documentAttributes: nil))
-            ?? NSAttributedString(string: "This file couldn't be read.")
+        let text = NSMutableAttributedString(attributedString: (try? NSAttributedString(url: fileURL, options: [:], documentAttributes: nil))
+            ?? NSAttributedString(string: "This file couldn't be read."))
+        // Text with no colour would draw black, invisible on the black
+        // background: give it the standard text colour (other apps read
+        // that back as plain black).
+        text.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: text.length)) { color, range, _ in
+            if color == nil { text.addAttribute(.foregroundColor, value: NSColor.textColor, range: range) }
+        }
         textView.textStorage?.setAttributedString(text)
         if text.length == 0 {
             // A new, empty note: start with a readable font, not AppKit's

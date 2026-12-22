@@ -96,12 +96,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     private func show(_ url: URL, line: Int? = nil) {
         if content.isShowingNeovim {
-            if NeovimController.canEdit(url) {
-                editInNeovim(url, line: line)
-                return
-            }
-            // Not a text file: save Neovim's buffers and show it here instead.
-            neovim?.session.saveAll {}
+            editInNeovim(url, line: line)
+            return
         }
         let previous = content.current?.fileURL
         content.open(url)
@@ -184,7 +180,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         let caret = content.isShowingResults ? nil : content.current?.caret
         let controller = makeNeovim()
         content.showNeovim(controller)
-        if let url, NeovimController.canEdit(url) {
+        if let url {
             editInNeovim(url, line: nil, caret: caret)
         } else if !controller.session.isRunning {
             controller.session.start(in: root, file: nil)
@@ -198,7 +194,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         let controller = makeNeovim()
         let previous = controller.fileURL
         controller.fileURL = url
-        controller.session.edit(url, in: root, cursor: caret)
+        controller.session.edit(NeovimController.editableFile(for: url), in: root, cursor: caret)
         let terms = sidebar.terms
         // With a caret to keep, search terms set Neovim's pattern without jumping.
         if line != nil || !terms.isEmpty {
@@ -220,7 +216,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             controller.session.currentFile { file in
                 NeovimSession.debug("leaving: nvim file=\(String(describing: file?.path)) last=\(String(describing: controller.fileURL?.path)) showing=\(String(describing: self?.content.isShowingNeovim)) inside=\(String(describing: (file ?? controller.fileURL).map { self?.isInsideRoot($0) }))")
                 guard let self, self.content.isShowingNeovim else { return }
-                guard let target = file ?? controller.fileURL, self.isInsideRoot(target) else {
+                guard let target = file.map(NeovimController.note(for:)) ?? controller.fileURL, self.isInsideRoot(target) else {
                     self.content.close()
                     self.updateTitle()
                     self.git.commitNow()

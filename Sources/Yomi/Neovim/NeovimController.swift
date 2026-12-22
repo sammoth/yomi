@@ -17,17 +17,23 @@ final class NeovimController: NSViewController, NoteContentController {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    /// Text files open in Neovim; images, PDFs and rich text stay in Yomi.
-    static func canEdit(_ url: URL) -> Bool {
-        switch NoteKind(url: url) {
-        case .markdown, .plainText, .html: return true
-        case .richText, .image, .pdf: return false
-        case .other:
-            // Text-like files (csv, json, code): readable as UTF-8 and not huge.
-            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
-            guard size < 5_000_000, let data = try? Data(contentsOf: url) else { return false }
-            return String(data: data, encoding: .utf8) != nil
+    /// The file Neovim edits for a note: the note itself, except an RTFD
+    /// bundle (a folder), whose text is the RTF file inside it.
+    static func editableFile(for url: URL) -> URL {
+        guard url.pathExtension.lowercased() == "rtfd" else { return url }
+        let inside = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)) ?? []
+        return inside.first { $0.pathExtension.lowercased() == "rtf" } ?? url.appendingPathComponent("TXT.rtf")
+    }
+
+    /// The note a file Neovim is on belongs to: a file inside an RTFD
+    /// bundle belongs to the bundle.
+    static func note(for file: URL) -> URL {
+        var url = file
+        while url.pathComponents.count > 1 {
+            url.deleteLastPathComponent()
+            if url.pathExtension.lowercased() == "rtfd" { return url }
         }
+        return file
     }
 
     override func loadView() {
