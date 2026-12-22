@@ -99,8 +99,41 @@ final class MarkdownEditorModel: ObservableObject {
         config.directives = [FontDirective(), ColorDirective()]
         config.rawSourceMode = rawSource
         EdmundTypography.apply(to: &config, fontSize: fontSize)
-        config.readingWidth = EdmundTypography.readingWidth()
+        // Centred: the engine's reading column. Left-aligned and full width:
+        // no column (the controller sizes the view instead) and a margin.
+        switch Settings.columnLayout {
+        case .centered:
+            config.readingWidth = Settings.columnWidth
+        case .left, .full:
+            config.readingWidth = nil
+            config.textInsets = TextInsets(horizontal: Self.margin, vertical: config.textInsets.vertical)
+        }
         configuration = config
+    }
+
+    static let margin: CGFloat = 32
+
+    /// The engine reads `readingWidth` only when it creates its view, so a
+    /// change in the centred column rebuilds the editor (SwiftUI `.id`).
+    @Published private(set) var viewIdentity = MarkdownEditorModel.identity()
+    private var identityWork: DispatchWorkItem?
+
+    private static func identity() -> String {
+        Settings.columnLayout == .centered ? "centered-\(Int(Settings.columnWidth))" : "no-column"
+    }
+
+    /// Settings changed: new configuration now; a rebuild (if needed) once
+    /// the slider has rested for a moment, not on every step.
+    func settingsChanged() {
+        rebuildConfiguration()
+        identityWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            let identity = Self.identity()
+            if identity != self.viewIdentity { self.viewIdentity = identity }
+        }
+        identityWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
     }
 }
 
@@ -123,6 +156,7 @@ struct MarkdownEditorView: View {
             documentId: model.documentId,
             onLinkClick: { link in model.onOpenLink?(link) }
         )
+        .id(model.viewIdentity)
     }
 }
 
@@ -137,8 +171,57 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    private var hosting: NSHostingView<MarkdownEditorView>!
+    private var fillWidth: NSLayoutConstraint!
+    private var columnWidth: NSLayoutConstraint!
+
     override func loadView() {
-        view = NSHostingView(rootView: MarkdownEditorView(model: model))
+        let container = ScrollForwardingView()
+        hosting = NSHostingView(rootView: MarkdownEditorView(model: model))
+        hosting.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(hosting)
+        container.target = { [weak self] in self?.hosting.subviews.isEmpty == false ? self?.editorScrollView : nil }
+        fillWidth = hosting.trailingAnchor.constraint(equalTo: container.trailingAnchor)
+        columnWidth = hosting.widthAnchor.constraint(equalToConstant: 0)
+        let atMost = hosting.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor)
+        NSLayoutConstraint.activate([
+            hosting.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            hosting.topAnchor.constraint(equalTo: container.topAnchor),
+            hosting.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            atMost,
+        ])
+        view = container
+        applyLayout()
+        NotificationCenter.default.addObserver(self, selector: #selector(settingsChanged),
+                                               name: Settings.didChange, object: nil)
+    }
+
+    /// Centred and full width: the editor fills the pane. Left-aligned: the
+    /// editor itself is the column (text width plus margins), pinned left.
+    private func applyLayout() {
+        let left = Settings.columnLayout == .left
+        fillWidth.isActive = !left
+        columnWidth.constant = Settings.columnWidth + 2 * MarkdownEditorModel.margin
+        columnWidth.priority = .defaultHigh
+        columnWidth.isActive = left
+    }
+
+    @objc private func settingsChanged() {
+        applyLayout()
+        model.settingsChanged()
+    }
+
+    private var editorScrollView: NSScrollView? {
+        SearchHighlight.findTextView(in: hosting)?.enclosingScrollView
+    }
+
+    /// Passes scrolling over the empty space beside a left-aligned column
+    /// on to the editor.
+    final class ScrollForwardingView: NSView {
+        var target: (() -> NSScrollView?)?
+        override func scrollWheel(with event: NSEvent) {
+            if let scrollView = target?() { scrollView.scrollWheel(with: event) } else { super.scrollWheel(with: event) }
+        }
     }
 
     var fileURL: URL? { model.url }

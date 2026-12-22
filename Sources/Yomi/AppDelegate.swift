@@ -43,6 +43,10 @@ final class AppDelegate: GhosttyUI.AppDelegate {
         windowController?.git.commitBeforeQuit()
     }
 
+    @objc func showSettings(_ sender: Any?) {
+        SettingsWindowController.shared.showWindow(nil)
+    }
+
     // MARK: Folder
 
     @objc func openFolder(_ sender: Any?) {
@@ -81,6 +85,8 @@ enum MainMenu {
 
         let app = submenu(in: main, title: "Yomi")
         app.addItem(withTitle: "About Yomi", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(.separator())
+        app.addItem(withTitle: "Settings…", action: #selector(AppDelegate.showSettings(_:)), keyEquivalent: ",")
         app.addItem(.separator())
         let services = NSMenu()
         app.addItem(withTitle: "Services", action: nil, keyEquivalent: "").submenu = services
