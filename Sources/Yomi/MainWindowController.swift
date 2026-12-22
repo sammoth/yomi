@@ -306,6 +306,14 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             window.subtitle = content.current?.fileURL?.lastPathComponent ?? ""
         }
         titleView.set(title: window.title, subtitle: window.subtitle)
+        if ProcessInfo.processInfo.environment["YOMI_DEBUG"] != nil {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.titleView.window?.layoutIfNeeded()
+                let frame = self.titleView.convert(self.titleView.bounds, to: nil)
+                NSLog("Yomi: title view x=\(frame.minX) width=\(frame.width) for \(self.window?.subtitle ?? "")")
+            }
+        }
     }
 
     /// The window's title and subtitle, as a toolbar item after the sidebar
@@ -314,8 +322,17 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     private let titleView = TitleView()
 
     final class TitleView: NSStackView {
-        private let title = NSTextField(labelWithString: "")
-        private let subtitle = NSTextField(labelWithString: "")
+        /// Rounds its width up to whole points: a half-point width made the
+        /// toolbar place the title half a point over (a pixel on Retina).
+        final class Label: NSTextField {
+            override var intrinsicContentSize: NSSize {
+                let size = super.intrinsicContentSize
+                return NSSize(width: ceil(size.width), height: ceil(size.height))
+            }
+        }
+
+        private let title = Label(labelWithString: "")
+        private let subtitle = Label(labelWithString: "")
 
         init() {
             super.init(frame: .zero)
@@ -340,8 +357,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
         func set(title: String, subtitle: String) {
             self.title.stringValue = title
-            self.subtitle.stringValue = subtitle
-            self.subtitle.isHidden = subtitle.isEmpty
+            // Always two lines (a blank second one when there's no note), so the
+            // item's size, and so its position, doesn't change.
+            self.subtitle.stringValue = subtitle.isEmpty ? " " : subtitle
         }
     }
 
