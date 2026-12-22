@@ -1,0 +1,329 @@
+import AppKit
+import YomiCore
+
+/// The search results page: one section per note, a header that opens it,
+/// then its matching lines drawn the way the note looks (headings, code,
+/// lists, front matter) under the heading they belong to. Both layouts
+/// (`Settings.ResultsStyle`) share the markup; CSS tells them apart.
+@MainActor
+struct SearchResultsHTML {
+    let terms: [String]
+    /// Click targets: `yomi-result:<index>` → (file, zero-based line).
+    private(set) var targets: [(URL, Int)] = []
+
+    static let maxFiles = 200
+    static let maxLines = 3000
+
+    init(terms: [String]) {
+        self.terms = terms
+    }
+
+    /// The page body for `hits`.
+    mutating func body(hits: [NoteSearch.Hit], snapshot: FolderSnapshot?) -> String {
+        let entries = Dictionary((snapshot?.entries ?? []).map { ($0.relativePath, $0) }, uniquingKeysWith: { a, _ in a })
+        let quoted = terms.map { "\u{201C}\(Self.escape($0))\u{201D}" }.joined(separator: " ")
+        let total = hits.reduce(0) { $0 + $1.matchCount }
+        var out = hits.isEmpty
+            ? "<h1 class=\"summary\">No matches for \(quoted)</h1>"
+            : "<h1 class=\"summary\">\(total) \(total == 1 ? "match" : "matches") in \(hits.count) \(hits.count == 1 ? "note" : "notes") for \(quoted)</h1>"
+
+        var linesShown = 0
+        for hit in hits.prefix(Self.maxFiles) {
+            guard let entry = entries[hit.relativePath], linesShown < Self.maxLines else { break }
+            let text = snapshot?.texts[hit.relativePath] ?? ""
+            let markdown = entry.kind == .markdown
+            let numbered = entry.kind == .markdown || entry.kind == .plainText
+            let excerpt = SearchExcerpt.make(text: text, matchLines: hit.lines, terms: terms, markdown: markdown)
+            out += section(entry: entry, hit: hit, excerpt: excerpt, numbered: numbered)
+            linesShown += excerpt.groups.reduce(0) { $0 + $1.lines.count }
+        }
+        if hits.count > Self.maxFiles || linesShown >= Self.maxLines {
+            out += "<p class=\"more\">Showing the first results only.</p>"
+        }
+        return out
+    }
+
+    private mutating func section(entry: NoteEntry, hit: NoteSearch.Hit, excerpt: SearchExcerpt, numbered: Bool) -> String {
+        let first = hit.lines.first ?? 0
+        var count = "\(hit.matchCount) \(hit.matchCount == 1 ? "match" : "matches")"
+        if numbered, !hit.lines.isEmpty {
+            let shown = hit.lines.prefix(6).map { String($0 + 1) }.joined(separator: ", ")
+            count += " · \(hit.lines.count == 1 ? "line" : "lines") \(shown)\(hit.lines.count > 6 ? "…" : "")"
+        }
+        var chips = ""
+        if numbered {
+            for line in hit.lines.prefix(8) {
+                chips += "<a class=\"chip\" href=\"\(link(entry.url, line))\">\(line + 1)</a>"
+            }
+            if hit.lines.count > 8 { chips += "<span class=\"chip more\">+\(hit.lines.count - 8)</span>" }
+        }
+        let folder = (entry.relativePath as NSString).deletingLastPathComponent
+        var out = """
+        <section class="note">
+        <div class="hdr"><a class="open" href="\(link(entry.url, first))">\(Self.icon(entry.kind))\
+        <span class="title">\(highlighted(entry.title))</span>\
+        <span class="path"><span class="full">\(Self.escape(entry.relativePath))</span><span class="folder">\(Self.escape(folder))</span></span>\
+        <span class="count">\(count)</span></a>\
+        <span class="badge">\(Self.escape(entry.url.pathExtension.uppercased()))</span><span class="chips">\(chips)</span></div>
+        <div class="body \(entry.kind == .plainText ? "plain" : "prose")">
+        """
+        for group in excerpt.groups {
+            out += "<div class=\"group\">"
+            // The note's title heading repeats the header: skip it.
+            if let section = group.section, Self.stripMarkers(section.text, kind: section.kind) != entry.title {
+                out += "<a class=\"row sec\" href=\"\(link(entry.url, section.index))\"><span class=\"ln\">\(numbered ? String(section.index + 1) : "")</span>"
+                out += "<div class=\"t\">\(inline(Self.stripMarkers(section.text, kind: section.kind), markdown: true, highlight: false))</div></a>"
+            }
+            for (i, line) in group.lines.enumerated() {
+                out += row(line, url: entry.url, numbered: numbered, markdown: entry.kind == .markdown,
+                           previous: i > 0 ? group.lines[i - 1].kind : nil,
+                           next: i + 1 < group.lines.count ? group.lines[i + 1].kind : nil)
+            }
+            out += "</div>"
+        }
+        out += "</div></section>"
+        return out
+    }
+
+    private mutating func row(_ line: SearchExcerpt.Line, url: URL, numbered: Bool, markdown: Bool,
+                              previous: SearchExcerpt.Kind?, next: SearchExcerpt.Kind?) -> String {
+        var classes = ["row", line.isMatch ? "m" : "c"]
+        var body: String
+        switch line.kind {
+        case .heading(let level):
+            classes.append("h h\(min(level, 3))")
+            body = inline(Self.stripMarkers(line.text, kind: line.kind), markdown: true)
+        case .code, .frontMatter:
+            // Consecutive lines of one block draw as one box.
+            classes.append(line.kind == .frontMatter ? "box fm" : "box code")
+            if !Self.sameBox(previous, line.kind) { classes.append("first") }
+            if !Self.sameBox(next, line.kind) { classes.append("last") }
+            body = highlighted(line.text)
+        case .tableRow:
+            classes.append("table")
+            body = highlighted(line.text)
+        case .quote:
+            classes.append("quote")
+            body = inline(Self.stripMarkers(line.text, kind: line.kind), markdown: true)
+        case .listItem:
+            classes.append("li")
+            body = inline(Self.listMarker(line.text), markdown: true)
+        case .text:
+            body = inline(line.text, markdown: markdown)
+        }
+        if line.trimmedStart { body = "… " + body }
+        if line.trimmedEnd { body += " …" }
+        return "<a class=\"\(classes.joined(separator: " "))\" href=\"\(link(url, line.index))\">"
+            + "<span class=\"ln\">\(numbered ? String(line.index + 1) : "")</span><div class=\"t\">\(body)</div></a>"
+    }
+
+    private static func sameBox(_ other: SearchExcerpt.Kind?, _ kind: SearchExcerpt.Kind) -> Bool {
+        guard let other else { return false }
+        switch (other, kind) {
+        case (.code, .code), (.frontMatter, .frontMatter): return true
+        default: return false
+        }
+    }
+
+    // MARK: Text
+
+    private mutating func link(_ url: URL, _ line: Int) -> String {
+        targets.append((url, line))
+        return "yomi-result:\(targets.count - 1)"
+    }
+
+    /// Private-use characters mark matches through escaping and markdown.
+    private static let markStart = "\u{E000}", markEnd = "\u{E001}"
+
+    private func marked(_ text: String) -> String {
+        let ns = NSMutableString(string: text)
+        for range in NoteSearch.ranges(of: terms, in: text).reversed() {
+            ns.insert(Self.markEnd, at: range.upperBound)
+            ns.insert(Self.markStart, at: range.location)
+        }
+        return ns as String
+    }
+
+    private func highlighted(_ text: String) -> String {
+        Self.unmark(Self.escape(marked(text)))
+    }
+
+    /// Escaped text with matches highlighted and, for markdown, inline
+    /// formatting: code, bold, italics, strikethrough and links.
+    private func inline(_ text: String, markdown: Bool, highlight: Bool = true) -> String {
+        var html = Self.escape(highlight ? marked(text) : text)
+        if markdown {
+            for (pattern, template) in Self.inlineRules {
+                html = pattern.stringByReplacingMatches(in: html, range: NSRange(location: 0, length: (html as NSString).length), withTemplate: template)
+            }
+        }
+        return Self.unmark(html)
+    }
+
+    private static let inlineRules: [(NSRegularExpression, String)] = [
+        ("`([^`]+)`", "<code>$1</code>"),
+        ("!\\[\\[([^\\]|]+)(?:\\|[^\\]]*)?\\]\\]", "<span class=\"wl\">$1</span>"),
+        ("\\[\\[[^\\]|]+\\|([^\\]]+)\\]\\]", "<span class=\"wl\">$1</span>"),
+        ("\\[\\[([^\\]]+)\\]\\]", "<span class=\"wl\">$1</span>"),
+        ("!\\[([^\\]]*)\\]\\([^)]*\\)", "<span class=\"wl\">$1</span>"),
+        ("\\[([^\\]]+)\\]\\([^)]*\\)", "<span class=\"wl\">$1</span>"),
+        ("\\*\\*(.+?)\\*\\*", "<b>$1</b>"),
+        ("__(.+?)__", "<b>$1</b>"),
+        ("(?<![*\\w])\\*(?![\\s*])(.+?)(?<![\\s*])\\*(?![*\\w])", "<i>$1</i>"),
+        ("~~(.+?)~~", "<s>$1</s>"),
+    ].map { (try! NSRegularExpression(pattern: $0.0), $0.1) }
+
+    static func escape(_ s: String) -> String {
+        s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
+    }
+
+    private static func unmark(_ s: String) -> String {
+        s.replacingOccurrences(of: markStart, with: "<mark>").replacingOccurrences(of: markEnd, with: "</mark>")
+    }
+
+    /// Headings and quotes without their `#` / `>` markers.
+    private static func stripMarkers(_ text: String, kind: SearchExcerpt.Kind) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        switch kind {
+        case .heading:
+            return String(trimmed.drop(while: { $0 == "#" })).trimmingCharacters(in: .whitespaces)
+        case .quote:
+            return String(trimmed.drop(while: { $0 == ">" })).trimmingCharacters(in: .whitespaces)
+        default:
+            return text
+        }
+    }
+
+    /// `- item` → `• item`; numbered items keep their number.
+    private static func listMarker(_ text: String) -> String {
+        let indent = text.prefix(while: { $0 == " " || $0 == "\t" })
+        let rest = text.dropFirst(indent.count)
+        for marker in ["- [ ] ", "- [x] ", "- ", "* ", "+ "] where rest.hasPrefix(marker) {
+            let bullet = marker == "- [ ] " ? "☐ " : marker == "- [x] " ? "☑ " : "• "
+            return String(repeating: "\u{2003}", count: min(indent.count / 2, 4)) + bullet + rest.dropFirst(marker.count)
+        }
+        return String(rest)
+    }
+
+    // MARK: Icons and styles
+
+    private static func icon(_ kind: NoteKind) -> String {
+        let path: String
+        switch kind {
+        case .html:
+            return "<svg class=\"icon\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" aria-hidden=\"true\"><circle cx=\"8\" cy=\"8\" r=\"6.5\"/><path d=\"M1.5 8h13M8 1.5c2 2 2 11 0 13M8 1.5c-2 2-2 11 0 13\"/></svg>"
+        case .plainText: path = "<path d=\"M4.5 5h5M4.5 8h5M4.5 11h3\"/>"
+        case .richText: path = "<path d=\"M4.5 6h5M4.5 9h5M4.5 12h3\" stroke-width=\"1.8\"/>"
+        default: path = "<path d=\"M4.5 7h5M4.5 10h5\"/>"
+        }
+        return "<svg class=\"icon\" width=\"14\" height=\"16\" viewBox=\"0 0 14 16\" aria-hidden=\"true\"><path d=\"M2 1h7l3 3v11H2z\"/>\(path)</svg>"
+    }
+
+    /// CSS variables that follow settings: the note font and the highlight.
+    static var variables: [String: String] {
+        let rgba = highlightCSS
+        switch Settings.fontStyle {
+        case .serif:
+            return ["--prose": "'Iowan Old Style', Palatino, Georgia, serif", "--prose-weight": "400", "--hl": rgba]
+        case .sans:
+            return ["--prose": "'Helvetica Neue', Helvetica, sans-serif", "--prose-weight": "300", "--hl": rgba]
+        }
+    }
+
+    /// The highlight as the text views show it on the black background,
+    /// opaque: they blend the translucent colour in linear light, WebKit in
+    /// sRGB (much darker).
+    private static let highlightCSS: String = {
+        guard let color = SearchHighlight.color.usingColorSpace(.sRGB) else { return "rgb(212,210,83)" }
+        let alpha = color.alphaComponent
+        func channel(_ c: CGFloat) -> Int {
+            let linear = c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+            let blended = linear * alpha
+            let srgb = blended <= 0.0031308 ? blended * 12.92 : 1.055 * pow(blended, 1 / 2.4) - 0.055
+            return Int((srgb * 255).rounded())
+        }
+        return "rgb(\(channel(color.redComponent)),\(channel(color.greenComponent)),\(channel(color.blueComponent)))"
+    }()
+
+    /// The page the results are rendered into.
+    static let shell = """
+    <!doctype html><html><head><meta charset="utf-8"><style>
+    :root { --text: rgba(255,255,255,.93); --muted: rgba(255,255,255,.62); --faint: rgba(255,255,255,.45);
+      --sep: rgba(255,255,255,.12); --mono: ui-monospace, "SF Mono", Menlo, monospace; color-scheme: dark; }
+    html, body { margin: 0; background: #000; color: var(--text); font: 13px -apple-system, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+    a { color: inherit; text-decoration: none; cursor: pointer; }
+    mark { background: var(--hl); color: #000; border-radius: 2px; padding: 0 1px; }
+    .summary { margin: 0; padding: 18px 24px 14px; font-size: 13px; font-weight: 600; color: var(--muted); }
+    .more { padding: 16px 24px; color: var(--muted); }
+    .hdr { display: flex; align-items: center; gap: 10px; }
+    .open { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
+    .icon { flex: none; fill: none; stroke: var(--muted); stroke-width: 1.2; }
+    .title { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .path { font-size: 12px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+    .count { margin-left: auto; font-size: 12px; color: rgba(255,255,255,.55); white-space: nowrap; }
+    .badge { font-size: 10px; font-weight: 600; line-height: 18px; letter-spacing: .04em; color: var(--muted); background: rgba(255,255,255,.08); border-radius: 4px; padding: 0 6px; }
+    .chips { display: flex; gap: 4px; }
+    .chip { font: 11px/20px var(--mono); color: rgba(255,255,255,.7); border: 1px solid rgba(255,255,255,.18); border-radius: 10px; padding: 0 8px; }
+    a.chip:hover { background: rgba(255,255,255,.1); }
+    .row { display: grid; grid-template-columns: 54px minmax(0, 1fr); }
+    .row:hover .t { color: var(--text); }
+    .ln { font: 11px var(--mono); color: var(--faint); text-align: right; padding-right: 14px; padding-top: 5px; }
+    .prose .t { font-family: var(--prose); font-weight: var(--prose-weight); }
+    .plain .t, .box .t, .table .t { font: 12.5px/21px var(--mono); white-space: pre-wrap; }
+    .plain .ln, .box .ln, .table .ln { padding-top: 4px; }
+    .c .t { color: var(--muted); }
+    .h .t { font-family: -apple-system, system-ui, sans-serif; font-weight: 700; }
+    .h1 .t { font-size: 20px; line-height: 30px; } .h2 .t { font-size: 18px; line-height: 28px; } .h3 .t { font-size: 16px; line-height: 26px; }
+    .h .ln { padding-top: 8px; }
+    .box .t { background: rgba(255,255,255,.05); padding: 0 12px; }
+    .box.first .t { border-radius: 6px 6px 0 0; padding-top: 6px; } .box.last .t { border-radius: 0 0 6px 6px; padding-bottom: 6px; }
+    .box.first.last .t { border-radius: 6px; }
+    .box.first .ln { padding-top: 10px; }
+    .code.m .t { color: #9fd18f; } .code.c .t { color: rgba(159,209,143,.7); }
+    .fm .t { color: var(--muted); } .fm.m .t { color: var(--text); }
+    .quote .t { font-style: italic; border-left: 2px solid rgba(255,255,255,.25); padding-left: 12px; }
+    code { font: .86em var(--mono); background: rgba(255,255,255,.08); border-radius: 3px; padding: 1px 4px; }
+    .wl { color: #6fa8ff; }
+    .sec .t { color: var(--muted); }
+
+    /* Ruled sections */
+    .ruled .summary { border-bottom: 1px solid var(--sep); }
+    .ruled .note { border-bottom: 1px solid var(--sep); }
+    .ruled .hdr { padding: 10px 24px; background: rgba(255,255,255,.05); }
+    .ruled .hdr:hover { background: rgba(255,255,255,.09); }
+    .ruled .path .folder, .ruled .badge, .ruled .chips { display: none; }
+    .ruled .body { padding: 10px 24px 14px 0; }
+    .ruled .prose .t { font-size: 15px; line-height: 24px; }
+    .ruled .row:hover { background: rgba(255,255,255,.04); }
+    .ruled .group + .group::before { content: ""; display: block; margin: 8px 0 8px 54px; border-top: 1px dashed rgba(255,255,255,.16); }
+    .ruled .sec .t { font-family: -apple-system, system-ui, sans-serif; font-size: 14px; font-weight: 700; line-height: 24px; }
+
+    /* Cards */
+    .cards .summary { padding: 18px 24px 4px; }
+    .cards #root { padding-bottom: 24px; }
+    .cards .note { margin: 14px 24px 0; border: 1px solid var(--sep); border-radius: 10px; background: #0b0b0b; overflow: hidden; }
+    .cards .hdr { padding: 11px 16px; border-bottom: 1px solid rgba(255,255,255,.08); }
+    .cards .hdr:hover .title { text-decoration: underline; text-decoration-color: rgba(255,255,255,.4); }
+    .cards .icon, .cards .count, .cards .path .full { display: none; }
+    .cards .title { font-size: 15px; }
+    .cards .body { padding: 12px 20px 14px; }
+    .cards .row { display: block; border-radius: 4px; }
+    .cards .row:hover { background: rgba(255,255,255,.04); }
+    .cards .ln { display: none; }
+    .cards .prose .t { font-size: 16px; line-height: 26px; }
+    .cards .group + .group { border-top: 1px solid rgba(255,255,255,.08); margin: 12px -20px 0; padding: 12px 20px 0; }
+    .cards .sec .t { font: 600 11px/18px -apple-system, system-ui, sans-serif; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); }
+
+    /* Boxes and tables stay monospaced at their own size in both layouts. */
+    #root .box .t, #root .table .t, #root .plain .t { font: 12.5px/21px var(--mono); }
+    </style></head><body class="ruled"><div id="root"></div><script>
+    function render(style, vars, html) {
+      document.body.className = style;
+      for (const k in vars) document.documentElement.style.setProperty(k, vars[k]);
+      document.getElementById('root').innerHTML = html;
+      window.scrollTo(0, 0);
+    }
+    </script></body></html>
+    """
+}

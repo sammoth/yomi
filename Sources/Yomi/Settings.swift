@@ -35,6 +35,26 @@ enum Settings {
         set { UserDefaults.standard.set(newValue.rawValue, forKey: "editor.fontStyle"); changed() }
     }
 
+    /// How Show All Matches lays out results.
+    enum ResultsStyle: String, CaseIterable {
+        case ruled, cards
+
+        var title: String {
+            switch self {
+            case .ruled: "Ruled sections"
+            case .cards: "Cards"
+            }
+        }
+    }
+
+    static var resultsStyle: ResultsStyle {
+        get {
+            if let forced = ProcessInfo.processInfo.environment["YOMI_RESULTS_STYLE"].flatMap(ResultsStyle.init) { return forced }
+            return UserDefaults.standard.string(forKey: "results.style").flatMap(ResultsStyle.init) ?? .ruled
+        }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: "results.style"); changed() }
+    }
+
     static let columnWidthRange: ClosedRange<Double> = 360...1600
 
     /// The markdown editor's (centred) text column width in points;
@@ -135,11 +155,12 @@ final class SettingsWindowController: NSWindowController {
     static let shared = SettingsWindowController()
 
     private let font = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let resultsStyle = NSPopUpButton(frame: .zero, pullsDown: false)
     private let width = NSSlider()
     private let widthLabel = NSTextField(labelWithString: "")
 
     init() {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 110),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 150),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = "Settings"
         super.init(window: window)
@@ -150,6 +171,12 @@ final class SettingsWindowController: NSWindowController {
         }
         font.target = self
         font.action = #selector(fontChosen)
+        for style in Settings.ResultsStyle.allCases {
+            resultsStyle.addItem(withTitle: style.title)
+            resultsStyle.lastItem?.representedObject = style.rawValue
+        }
+        resultsStyle.target = self
+        resultsStyle.action = #selector(resultsStyleChosen)
 
         width.minValue = Settings.columnWidthRange.lowerBound
         width.maxValue = Settings.columnWidthRange.upperBound
@@ -165,6 +192,7 @@ final class SettingsWindowController: NSWindowController {
         let grid = NSGridView(views: [
             [NSTextField(labelWithString: "Markdown font:"), font],
             [NSTextField(labelWithString: "Markdown text width:"), widthRow],
+            [NSTextField(labelWithString: "Search results:"), resultsStyle],
         ])
         grid.column(at: 0).xPlacement = .trailing
         grid.rowAlignment = .firstBaseline
@@ -188,6 +216,7 @@ final class SettingsWindowController: NSWindowController {
 
     private func refresh() {
         font.selectItem(at: Settings.FontStyle.allCases.firstIndex(of: Settings.fontStyle) ?? 0)
+        resultsStyle.selectItem(at: Settings.ResultsStyle.allCases.firstIndex(of: Settings.resultsStyle) ?? 0)
         width.doubleValue = Double(Settings.columnWidth)
         widthLabel.stringValue = "\(Int(Settings.columnWidth)) pt"
     }
@@ -196,6 +225,12 @@ final class SettingsWindowController: NSWindowController {
         guard let raw = font.selectedItem?.representedObject as? String,
               let style = Settings.FontStyle(rawValue: raw) else { return }
         Settings.fontStyle = style
+    }
+
+    @objc private func resultsStyleChosen() {
+        guard let raw = resultsStyle.selectedItem?.representedObject as? String,
+              let style = Settings.ResultsStyle(rawValue: raw) else { return }
+        Settings.resultsStyle = style
     }
 
     @objc private func widthChanged() {

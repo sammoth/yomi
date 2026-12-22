@@ -1,4 +1,5 @@
 import AppKit
+import WebKit
 import GhosttyUI
 
 // Normal launch: `Yomi [folder]`.
@@ -9,6 +10,7 @@ import GhosttyUI
 //             YOMI_SIDEBAR=list|tree
 //             YOMI_SEARCH=<query>  (typed into the search field before selecting)
 //             YOMI_RESULTS=1       (then show all matches)
+//             YOMI_RESULTS_CLICK=<CSS selector>  (then click that element in the results)
 //             YOMI_FOCUS=<n>       (focus the editor after the n-th selection, 1-based)
 //             YOMI_CLICK=<tooltip>:<chars>  (select the first <chars> characters, then click the button with that tooltip)
 //             YOMI_CARET=<line>:<column>  (zero-based, UTF-16; set in the editor first)
@@ -81,6 +83,17 @@ enum Snapshot {
             if let query = env["YOMI_SEARCH"] { controller.sidebar.setSearch(query) }
             if env["YOMI_RESULTS"] != nil {
                 after(0.3) { controller.showSearchResults(nil) }
+                // YOMI_RESULTS_CLICK=<CSS selector>: then click that element in the results.
+                if let selector = env["YOMI_RESULTS_CLICK"] {
+                    after(1.5) {
+                        func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
+                        let webView = views(controller.content.results.view).compactMap { $0 as? WKWebView }.first
+                        let quoted = String(data: try! JSONSerialization.data(withJSONObject: selector, options: .fragmentsAllowed), encoding: .utf8)!
+                        webView?.evaluateJavaScript("document.querySelector(\(quoted)).click()") { _, error in
+                            NSLog("Yomi: clicked \(selector) error=\(String(describing: error))")
+                        }
+                    }
+                }
             }
             // Several paths separated by | are opened in turn, 0.5 s apart.
             let paths = (env["YOMI_SELECT"] ?? "").split(separator: "|").map(String.init)
@@ -275,11 +288,34 @@ enum Snapshot {
                     view.layoutSubtreeIfNeeded()
                     let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
                     view.cacheDisplay(in: view.bounds, to: rep)
-                    try? rep.representation(using: .png, properties: [:])?.write(to: output)
-                    controller.content.flush()
-                    controller.stopNeovim()
-                    controller.git.commitBeforeQuit()
-                    exit(0)
+                    // Web views draw out of process, so cacheDisplay leaves
+                    // them blank: draw each one's own snapshot over its frame.
+                    func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
+                    let webViews = views(view).compactMap { $0 as? WKWebView }.filter { !$0.isHiddenOrHasHiddenAncestor }
+                    @MainActor func finish() {
+                        try? rep.representation(using: .png, properties: [:])?.write(to: output)
+                        controller.content.flush()
+                        controller.stopNeovim()
+                        controller.git.commitBeforeQuit()
+                        exit(0)
+                    }
+                    var remaining = webViews.count
+                    if remaining == 0 { finish() }
+                    for webView in webViews {
+                        webView.takeSnapshot(with: nil) { image, _ in
+                            MainActor.assumeIsolated {
+                                if let image {
+                                    let frame = webView.convert(webView.bounds, to: view)
+                                    NSGraphicsContext.saveGraphicsState()
+                                    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+                                    image.draw(in: view.isFlipped ? NSRect(x: frame.minX, y: view.bounds.height - frame.maxY, width: frame.width, height: frame.height) : frame)
+                                    NSGraphicsContext.restoreGraphicsState()
+                                }
+                                remaining -= 1
+                                if remaining == 0 { finish() }
+                            }
+                        }
+                    }
                 }
             }
         }
