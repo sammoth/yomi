@@ -38,6 +38,7 @@ final class RichTextController: NSViewController, NoteContentController, NSTextV
         textView.usesInspectorBar = false
         textView.usesFindBar = true
         textView.textContainerInset = NSSize(width: 32, height: 24)
+        textView.backgroundColor = Theme.background
         textView.delegate = self
         formattingBar.textView = textView
 
@@ -294,7 +295,7 @@ final class ImageController: NSViewController, NoteContentController {
         scrollView.allowsMagnification = true
         scrollView.minMagnification = 0.05
         scrollView.maxMagnification = 16
-        scrollView.backgroundColor = .textBackgroundColor
+        scrollView.backgroundColor = Theme.background
         imageView.imageScaling = .scaleProportionallyUpOrDown
         imageView.animates = true
         imageView.imageFrameStyle = .none
@@ -377,7 +378,7 @@ final class PDFController: NSViewController, NoteContentController {
         pdfView.autoScales = true
         pdfView.displayMode = .singlePageContinuous
         pdfView.displaysPageBreaks = true
-        pdfView.backgroundColor = .windowBackgroundColor
+        pdfView.backgroundColor = Theme.background
         view = pdfView
     }
 

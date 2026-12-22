@@ -61,8 +61,8 @@ enum Snapshot {
         let style: NSWindow.StyleMask = env["YOMI_TITLED"] != nil
             ? [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView] : [.borderless]
         let window = OffscreenWindow(contentRect: frame, styleMask: style, backing: .buffered, defer: false)
-        window.appearance = NSAppearance(named: env["YOMI_DARK"] != nil ? .darkAqua : .aqua)
-        // Web views follow the app's appearance, not the window's.
+        // The app is always dark (as AppDelegate sets it).
+        window.appearance = NSAppearance(named: .darkAqua)
         app.appearance = window.appearance
         let workspace = Workspace()
         let controller = MainWindowController(workspace: workspace, window: window)
@@ -90,6 +90,9 @@ enum Snapshot {
                     button?.performClick(nil)
                     NSLog("Yomi: clicked \(click[0]): \(button != nil)")
                 }
+            }
+            if env["YOMI_HIDE_SIDEBAR"] != nil {
+                after(Double(paths.count) * 0.5 + 0.3) { controller.toggleNotesSidebar(nil) }
             }
             if env["YOMI_CMD_E"] != nil {
                 // ⌘E with the editor focused, routed as AppKit does: the window's views, then the menu.

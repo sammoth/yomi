@@ -1,0 +1,53 @@
+import AppKit
+
+/// The app's look: black window, monochrome accents (white at low opacity),
+/// flat rectangular rows. Dark appearance is forced app-wide.
+enum Theme {
+    static let background = NSColor.black
+    /// Dividers between panes and between list rows.
+    static let separator = NSColor(white: 1, alpha: 0.12)
+    /// Selected rows: a flat fill, not the system's rounded highlight.
+    static let selection = NSColor(white: 1, alpha: 0.14)
+    /// Selected rows while the list doesn't have keyboard focus.
+    static let selectionInactive = NSColor(white: 1, alpha: 0.08)
+}
+
+/// A table or outline row: full-width rectangular selection, and an
+/// optional hairline along the bottom to divide stacked rows.
+final class FlatRowView: NSTableRowView {
+    var drawsSeparator = false
+
+    override func drawBackground(in dirtyRect: NSRect) {
+        Theme.background.setFill()
+        bounds.fill()
+        if drawsSeparator {
+            Theme.separator.setFill()
+            NSRect(x: bounds.minX, y: bounds.maxY - 1, width: bounds.width, height: 1).fill()
+        }
+    }
+
+    override func drawSelection(in dirtyRect: NSRect) {
+        guard selectionHighlightStyle != .none else { return }
+        (isEmphasized ? Theme.selection : Theme.selectionInactive).setFill()
+        var rect = bounds
+        if drawsSeparator { rect.size.height -= 1 }
+        rect.fill(using: .sourceOver)
+    }
+
+    /// Cells keep their normal colours on the flat selection.
+    override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
+}
+
+/// A view that fills itself with the theme background.
+class ThemedBackgroundView: NSView {
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        layer?.backgroundColor = Theme.background.cgColor
+    }
+}
+
+/// A split view with a hairline divider in the theme's separator colour.
+final class ThemedSplitView: NSSplitView {
+    override var dividerColor: NSColor { Theme.separator }
+    override var dividerThickness: CGFloat { 1 }
+}

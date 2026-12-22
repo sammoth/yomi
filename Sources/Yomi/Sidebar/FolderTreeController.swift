@@ -58,9 +58,15 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
 
     override func loadView() {
         outlineView = SidebarOutlineView()
-        outlineView.style = .sourceList
+        // Dense list styling, as in Finder's list view (and Rumi's playlist
+        // browser): 20pt rows, small icons, flat rectangular selection.
+        outlineView.style = .plain
+        outlineView.backgroundColor = Theme.background
+        outlineView.gridStyleMask = []
         outlineView.headerView = nil
-        outlineView.rowSizeStyle = .default
+        outlineView.rowSizeStyle = .custom
+        outlineView.rowHeight = 20
+        outlineView.intercellSpacing = NSSize(width: 3, height: 0)
         outlineView.floatsGroupRows = false
         outlineView.indentationPerLevel = 14
         outlineView.allowsMultipleSelection = true
@@ -93,6 +99,9 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         let scroll = NSScrollView()
         scroll.documentView = outlineView
         scroll.hasVerticalScroller = true
+        // Overlay scrollers, so rows run the sidebar's full width.
+        scroll.scrollerStyle = .overlay
+        scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         scroll.automaticallyAdjustsContentInsets = false
         view = scroll
@@ -272,6 +281,10 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         (object as? String).flatMap { nodes[$0] }
     }
 
+    func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
+        FlatRowView()
+    }
+
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let node = item as? TreeNode else { return nil }
         let cell = outlineView.makeView(withIdentifier: TreeCellView.identifier, owner: nil) as? TreeCellView ?? TreeCellView()
@@ -365,15 +378,20 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
 
 final class TreeCellView: NSTableCellView {
     static let identifier = NSUserInterfaceItemIdentifier("TreeCell")
+    static let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize + 1)
+    private static let iconConfiguration = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
+        .applying(.init(paletteColors: [NSColor(white: 1, alpha: 0.75)]))
 
     init() {
         super.init(frame: .zero)
         identifier = Self.identifier
         let icon = NSImageView()
         icon.translatesAutoresizingMaskIntoConstraints = false
-        icon.imageScaling = .scaleProportionallyDown
+        icon.symbolConfiguration = Self.iconConfiguration
         let label = NSTextField(labelWithString: "")
+        label.font = Self.font
         label.lineBreakMode = .byTruncatingMiddle
+        label.cell?.usesSingleLineMode = true
         label.translatesAutoresizingMaskIntoConstraints = false
         addSubview(icon)
         addSubview(label)
@@ -381,8 +399,7 @@ final class TreeCellView: NSTableCellView {
             icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
             icon.centerYAnchor.constraint(equalTo: centerYAnchor),
             icon.widthAnchor.constraint(equalToConstant: 16),
-            icon.heightAnchor.constraint(equalToConstant: 16),
-            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6),
+            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 4),
             label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
@@ -409,7 +426,7 @@ final class TreeCellView: NSTableCellView {
             textField?.stringValue = shown.name
         } else {
             textField?.attributedStringValue = NoteCellView.highlighted(
-                shown.name, terms: shown.terms, font: .systemFont(ofSize: NSFont.systemFontSize),
+                shown.name, terms: shown.terms, font: Self.font,
                 color: backgroundStyle == .emphasized ? .white : .labelColor)
         }
     }
@@ -430,7 +447,7 @@ final class TreeCellView: NSTableCellView {
             case .html: symbol = "globe"
             case .image: symbol = "photo"
             case .pdf: symbol = "doc.on.doc"
-            case .other: return NSWorkspace.shared.icon(forFile: node.url.path)
+            case .other: symbol = "doc"
             }
         }
         return NSImage(systemSymbolName: symbol, accessibilityDescription: nil)

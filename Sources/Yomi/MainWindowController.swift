@@ -27,10 +27,17 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             backing: .buffered, defer: false)
         super.init(window: window)
 
-        let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebar)
+        // A plain pane rather than a system sidebar, which macOS 26 draws as
+        // a floating glass panel: the whole window stays black.
+        split.splitView = ThemedSplitView()
+        split.splitView.isVertical = true
+        split.splitView.dividerStyle = .thin
+        let sidebarItem = NSSplitViewItem(viewController: sidebar)
+        sidebarItem.canCollapse = true
         sidebarItem.minimumThickness = 220
         sidebarItem.maximumThickness = 420
         sidebarItem.preferredThicknessFraction = 0.26
+        sidebarItem.holdingPriority = .defaultLow + 10
         split.addSplitViewItem(sidebarItem)
         let contentItem = NSSplitViewItem(viewController: content)
         contentItem.minimumThickness = 400
@@ -39,7 +46,13 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
         window.contentViewController = split
         window.delegate = self
-        window.titlebarAppearsTransparent = false
+        window.backgroundColor = Theme.background
+        window.isOpaque = true
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        // No title text, so the toolbar starts right after the traffic lights
+        // (the title is still set, for the Window menu).
+        window.titleVisibility = .hidden
         window.toolbarStyle = .unified
         let toolbar = NSToolbar(identifier: "YomiToolbar")
         toolbar.delegate = self
@@ -316,6 +329,13 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         if let url = content.current?.fileURL ?? workspace.root { reveal(url) }
     }
 
+    /// Hides or shows the sidebar pane (it isn't a system sidebar, so
+    /// NSSplitViewController's toggleSidebar doesn't apply).
+    @objc func toggleNotesSidebar(_ sender: Any?) {
+        guard let item = split.splitViewItems.first else { return }
+        item.animator().isCollapsed.toggle()
+    }
+
     @objc func showAsList(_ sender: Any?) { sidebar.show(.list) }
     @objc func showAsFolders(_ sender: Any?) { sidebar.show(.tree) }
 
@@ -513,11 +533,13 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     // MARK: Toolbar
 
     private static let newNoteItem = NSToolbarItem.Identifier("newNote")
+    private static let sidebarModeItem = NSToolbarItem.Identifier("sidebarMode")
+    private static let sidebarToggleItem = NSToolbarItem.Identifier("sidebarToggle")
     private static let neovimItem = NSToolbarItem.Identifier("neovim")
     private weak var neovimToolbarItem: NSToolbarItem?
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .sidebarTrackingSeparator, .flexibleSpace, Self.neovimItem, Self.newNoteItem]
+        [Self.sidebarModeItem, Self.sidebarToggleItem, .flexibleSpace, Self.neovimItem, Self.newNoteItem]
     }
 
     /// Filled while Neovim mode is on; the tooltip says what a click does.
@@ -535,6 +557,24 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        if id == Self.sidebarModeItem {
+            // The notes list / folder tree switch, left of the sidebar button.
+            let item = NSToolbarItem(itemIdentifier: id)
+            _ = sidebar.view  // configures the control
+            item.view = sidebar.modeControl
+            item.label = "View"
+            item.toolTip = "Notes as a list or as folders"
+            return item
+        }
+        if id == Self.sidebarToggleItem {
+            let item = NSToolbarItem(itemIdentifier: id)
+            item.image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: "Toggle Sidebar")
+            item.label = "Sidebar"
+            item.toolTip = "Hide or show the sidebar (⌃⌘S)"
+            item.action = #selector(toggleNotesSidebar(_:))
+            item.target = self
+            return item
+        }
         if id == Self.neovimItem {
             let item = NSToolbarItem(itemIdentifier: id)
             item.action = #selector(toggleNeovim(_:))

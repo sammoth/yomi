@@ -53,7 +53,7 @@ final class NeovimController: NSViewController, NoteContentController {
     final class BackgroundView: NSView {
         override var wantsUpdateLayer: Bool { true }
         override func updateLayer() {
-            layer?.backgroundColor = NSColor.textBackgroundColor.cgColor
+            layer?.backgroundColor = Theme.background.cgColor
         }
     }
 

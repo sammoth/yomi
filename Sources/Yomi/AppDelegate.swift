@@ -14,6 +14,8 @@ final class AppDelegate: GhosttyUI.AppDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // An SwiftPM executable isn't an app bundle; ask to be a regular app.
         NSApp.setActivationPolicy(.regular)
+        // Always dark: the window is black (see Theme).
+        NSApp.appearance = NSAppearance(named: .darkAqua)
         NSApp.mainMenu = MainMenu.build()
 
         let controller = MainWindowController(workspace: workspace)
@@ -135,7 +137,7 @@ enum MainMenu {
         view.addItem(withTitle: "Zoom In", action: #selector(MainWindowController.makeTextLarger(_:)), keyEquivalent: "+")
         view.addItem(withTitle: "Zoom Out", action: #selector(MainWindowController.makeTextSmaller(_:)), keyEquivalent: "-")
         view.addItem(.separator())
-        view.addItem(item("Toggle Sidebar", #selector(NSSplitViewController.toggleSidebar(_:)), "s", [.command, .control]))
+        view.addItem(item("Toggle Sidebar", #selector(MainWindowController.toggleNotesSidebar(_:)), "s", [.command, .control]))
         view.addItem(item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]))
 
         let git = submenu(in: main, title: "Git")

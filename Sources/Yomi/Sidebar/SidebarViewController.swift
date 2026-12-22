@@ -21,7 +21,8 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
 
     let list: NoteListController
     let tree: FolderTreeController
-    private let modeControl = NSSegmentedControl()
+    /// Notes list / folder tree switch; the window puts it in the toolbar.
+    let modeControl = NSSegmentedControl()
     private let container = NSView()
     let searchField = NSSearchField()
     /// Git status at the foot of the sidebar; hidden outside a repository.
@@ -59,8 +60,9 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
     required init?(coder: NSCoder) { fatalError() }
 
     override func loadView() {
-        let root = NSView()
+        let root = ThemedBackgroundView()
 
+        // Shown in the window's toolbar, not in the sidebar itself.
         modeControl.segmentStyle = .automatic
         modeControl.trackingMode = .selectOne
         modeControl.segmentCount = 2
@@ -70,8 +72,6 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
         modeControl.setToolTip("Show folders", forSegment: 1)
         modeControl.target = self
         modeControl.action = #selector(modeControlChanged)
-        modeControl.translatesAutoresizingMaskIntoConstraints = false
-        root.addSubview(modeControl)
 
         searchField.placeholderString = "Search"
         searchField.sendsSearchStringImmediately = true
@@ -94,9 +94,7 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
         statusButton.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(statusButton)
         NSLayoutConstraint.activate([
-            modeControl.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: 8),
-            modeControl.centerXAnchor.constraint(equalTo: root.centerXAnchor),
-            searchField.topAnchor.constraint(equalTo: modeControl.bottomAnchor, constant: 8),
+            searchField.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: 6),
             searchField.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
             searchField.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
             container.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 6),

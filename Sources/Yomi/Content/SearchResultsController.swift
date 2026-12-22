@@ -24,7 +24,7 @@ final class SearchResultsController: NSViewController, NoteContentController, NS
         textView.isEditable = false
         textView.isSelectable = true
         textView.drawsBackground = true
-        textView.backgroundColor = .textBackgroundColor
+        textView.backgroundColor = Theme.background
         textView.textContainerInset = NSSize(width: 24, height: 20)
         textView.delegate = self
         // Lines are links for clicking, but shouldn't look like links.

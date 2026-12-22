@@ -21,6 +21,7 @@ final class PlainTextController: NSViewController, NoteContentController, NSText
         let scroll = NSTextView.scrollableTextView()
         textView = scroll.documentView as? NSTextView
         textView.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+        textView.backgroundColor = Theme.background
         textView.textContainerInset = NSSize(width: 24, height: 20)
         textView.isRichText = false
         textView.allowsUndo = true

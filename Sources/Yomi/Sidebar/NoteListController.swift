@@ -27,9 +27,12 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
 
     override func loadView() {
         tableView = SidebarTableView()
-        tableView.style = .sourceList
+        // A stack of flat rows divided by hairlines (FlatRowView), on black.
+        tableView.style = .plain
+        tableView.backgroundColor = Theme.background
+        tableView.gridStyleMask = []
         tableView.headerView = nil
-        tableView.intercellSpacing = NSSize(width: 0, height: 2)
+        tableView.intercellSpacing = NSSize(width: 0, height: 0)
         tableView.allowsEmptySelection = true
         let column = NSTableColumn(identifier: .init("note"))
         column.resizingMask = .autoresizingMask
@@ -50,6 +53,9 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
         let scroll = NSScrollView()
         scroll.documentView = tableView
         scroll.hasVerticalScroller = true
+        // Overlay scrollers, so rows run the sidebar's full width.
+        scroll.scrollerStyle = .overlay
+        scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         scroll.automaticallyAdjustsContentInsets = false
         view = scroll
@@ -110,6 +116,12 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { notes.count }
+
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        let rowView = FlatRowView()
+        rowView.drawsSeparator = true
+        return rowView
+    }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let cell = tableView.makeView(withIdentifier: NoteCellView.identifier, owner: nil) as? NoteCellView ?? NoteCellView()
@@ -213,7 +225,7 @@ final class NoteCellView: NSTableCellView {
     static let titleFont = NSFont.systemFont(ofSize: 13, weight: .semibold)
     static let previewFont = NSFont.systemFont(ofSize: 12)
     static let metaFont = NSFont.systemFont(ofSize: 11)
-    static let insets = NSEdgeInsets(top: 6, left: 6, bottom: 7, right: 6)
+    static let insets = NSEdgeInsets(top: 6, left: 12, bottom: 7, right: 12)
     static let spacing: CGFloat = 1
 
     private let title = NSTextField(labelWithString: "")
@@ -304,8 +316,7 @@ final class NoteCellView: NSTableCellView {
     /// Row height for an entry at a given row width: the preview takes one
     /// line or two, whichever it needs.
     static func height(for entry: NoteEntry, snippet: String? = nil, width: CGFloat) -> CGFloat {
-        // The source-list style indents rows; leave room for it.
-        let textWidth = max(40, width - insets.left - insets.right - 20)
+        let textWidth = max(40, width - insets.left - insets.right)
         let previewLine = ceil(previewFont.ascender - previewFont.descender + previewFont.leading) + 1
         let measured = (previewText(entry, snippet: snippet) as NSString).boundingRect(
             with: NSSize(width: textWidth, height: .greatestFiniteMagnitude),
