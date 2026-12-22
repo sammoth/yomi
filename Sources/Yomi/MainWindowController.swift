@@ -322,7 +322,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             orientation = .vertical
             alignment = .leading
             spacing = 0
-            edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 0)
+            edgeInsets = NSEdgeInsets(top: 0, left: 4, bottom: 0, right: 0)
             title.font = .systemFont(ofSize: 13, weight: .semibold)
             title.textColor = .labelColor
             subtitle.font = .systemFont(ofSize: 11)
@@ -574,11 +574,14 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     private static let sidebarModeItem = NSToolbarItem.Identifier("sidebarMode")
     private static let sidebarToggleItem = NSToolbarItem.Identifier("sidebarToggle")
     private static let titleItem = NSToolbarItem.Identifier("title")
+    private static let dividerItem = NSToolbarItem.Identifier("sidebarDivider")
     private static let neovimItem = NSToolbarItem.Identifier("neovim")
     private weak var neovimToolbarItem: NSToolbarItem?
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [Self.sidebarModeItem, Self.sidebarToggleItem, Self.titleItem, .flexibleSpace, Self.neovimItem, Self.newNoteItem]
+        // The divider item tracks the sidebar's split divider, so what follows
+        // it (the title, then the note buttons) sits over the content pane.
+        [Self.sidebarModeItem, Self.sidebarToggleItem, Self.dividerItem, Self.titleItem, .flexibleSpace, Self.neovimItem, Self.newNoteItem]
     }
 
     /// Filled while Neovim mode is on; the tooltip says what a click does.
@@ -604,6 +607,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             item.label = "View"
             item.toolTip = "Notes as a list or as folders"
             return item
+        }
+        if id == Self.dividerItem {
+            return NSTrackingSeparatorToolbarItem(identifier: id, splitView: split.splitView, dividerIndex: 0)
         }
         if id == Self.titleItem {
             let item = NSToolbarItem(itemIdentifier: id)
