@@ -25,7 +25,7 @@ final class RichTextController: NSViewController, NoteContentController, NSTextV
     private lazy var autosaver = Autosaver { [weak self] in self?.save() }
 
     override func loadView() {
-        let scroll = NSTextView.scrollableTextView()
+        let scroll = SpellingTextView.scrollableTextView()
         textView = scroll.documentView as? NSTextView
         textView.isRichText = true
         textView.importsGraphics = true

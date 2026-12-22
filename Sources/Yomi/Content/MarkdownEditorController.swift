@@ -32,6 +32,9 @@ final class MarkdownEditorModel: ObservableObject {
 
     init(workspace: Workspace) {
         self.workspace = workspace
+        viewIdentity = identity()
+        // Before the view exists: the engine reads some settings only then.
+        rebuildConfiguration()
     }
 
     var isDirty: Bool { text != savedText }
@@ -109,27 +112,50 @@ final class MarkdownEditorModel: ObservableObject {
         // The engine's centred reading column (content such as wide tables
         // can still extend past it).
         config.readingWidth = Settings.columnWidth
+        config.spellChecking.continuousSpellChecking = appliedSpelling.checkSpelling
+        config.spellChecking.grammarChecking = appliedSpelling.checkGrammar
+        config.spellChecking.automaticSpellingCorrection = appliedSpelling.correctSpelling
         configuration = config
     }
 
-    /// The engine reads `readingWidth` only when it creates its view, so a
-    /// width change rebuilds the editor (SwiftUI `.id`).
-    @Published private(set) var viewIdentity = MarkdownEditorModel.identity()
+    /// The engine reads `readingWidth` and the spelling toggles only when
+    /// it creates its view, so changing them rebuilds the editor (SwiftUI `.id`).
+    @Published private(set) var viewIdentity = ""
     private var identityWork: DispatchWorkItem?
 
-    private static func identity() -> String {
-        "column-\(Int(Settings.columnWidth))"
+    /// The spelling toggles the live editor has. A toggle made in it is
+    /// already there; one made in another view needs a rebuild.
+    private var appliedSpelling = Settings.spelling
+    private var spellingGeneration = 0
+
+    private func identity() -> String {
+        "column-\(Int(Settings.columnWidth))-spelling-\(spellingGeneration)"
+    }
+
+    /// The user flipped a toggle in the editor (context or Edit menu).
+    func spellingChangedInEditor(_ policy: SpellCheckingPolicy) {
+        var spelling = Settings.Spelling()
+        spelling.checkSpelling = policy.continuousSpellChecking
+        spelling.checkGrammar = policy.grammarChecking
+        spelling.correctSpelling = policy.automaticSpellingCorrection
+        appliedSpelling = spelling
+        rebuildConfiguration()
+        Settings.spelling = spelling
     }
 
     /// Settings changed: new configuration now; a rebuild (if needed) once
     /// the slider has rested for a moment, not on every step.
     func settingsChanged() {
         fontName = Settings.fontStyle.fontName
+        if Settings.spelling != appliedSpelling {
+            appliedSpelling = Settings.spelling
+            spellingGeneration += 1
+        }
         rebuildConfiguration()
         identityWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            let identity = Self.identity()
+            let identity = self.identity()
             if identity != self.viewIdentity { self.viewIdentity = identity }
         }
         identityWork = work
@@ -154,7 +180,8 @@ struct MarkdownEditorView: View {
             fontName: model.fontName,
             fontSize: model.fontSize,
             documentId: model.documentId,
-            onLinkClick: { link in model.onOpenLink?(link) }
+            onLinkClick: { link in model.onOpenLink?(link) },
+            onSpellCheckingPolicyChanged: { policy in model.spellingChangedInEditor(policy) }
         )
         .id(model.viewIdentity)
     }
@@ -167,14 +194,16 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
     init(workspace: Workspace) {
         model = MarkdownEditorModel(workspace: workspace)
         super.init(nibName: nil, bundle: nil)
+        // From the start, not when the view loads: a change made before then
+        // (spelling toggled in another view) must still reach the model.
+        NotificationCenter.default.addObserver(self, selector: #selector(settingsChanged),
+                                               name: Settings.didChange, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     override func loadView() {
         view = NSHostingView(rootView: MarkdownEditorView(model: model))
-        NotificationCenter.default.addObserver(self, selector: #selector(settingsChanged),
-                                               name: Settings.didChange, object: nil)
     }
 
     @objc private func settingsChanged() {

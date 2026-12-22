@@ -18,7 +18,7 @@ final class PlainTextController: NSViewController, NoteContentController, NSText
     required init?(coder: NSCoder) { fatalError() }
 
     override func loadView() {
-        let scroll = NSTextView.scrollableTextView()
+        let scroll = SpellingTextView.scrollableTextView()
         textView = scroll.documentView as? NSTextView
         textView.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
         textView.backgroundColor = Theme.background

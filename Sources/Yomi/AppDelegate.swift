@@ -133,6 +133,16 @@ enum MainMenu {
         find.addItem(item("Search All Notes", #selector(MainWindowController.searchAllNotes(_:)), "f", [.command, .option]))
         // No shortcut: Return in the search field shows all matches.
         find.addItem(withTitle: "Show All Matches", action: #selector(MainWindowController.showSearchResults(_:)), keyEquivalent: "")
+        // The text view handles these and shows their state; the toggles are
+        // a setting shared by every text view (Settings.spelling).
+        let spelling = NSMenu(title: "Spelling and Grammar")
+        edit.addItem(withTitle: "Spelling and Grammar", action: nil, keyEquivalent: "").submenu = spelling
+        spelling.addItem(withTitle: "Show Spelling and Grammar", action: #selector(NSText.showGuessPanel(_:)), keyEquivalent: ":")
+        spelling.addItem(withTitle: "Check Document Now", action: #selector(NSText.checkSpelling(_:)), keyEquivalent: ";")
+        spelling.addItem(.separator())
+        spelling.addItem(withTitle: "Check Spelling While Typing", action: #selector(NSTextView.toggleContinuousSpellChecking(_:)), keyEquivalent: "")
+        spelling.addItem(withTitle: "Check Grammar With Spelling", action: #selector(NSTextView.toggleGrammarChecking(_:)), keyEquivalent: "")
+        spelling.addItem(withTitle: "Correct Spelling Automatically", action: #selector(NSTextView.toggleAutomaticSpellingCorrection(_:)), keyEquivalent: "")
 
         let view = submenu(in: main, title: "View")
         view.addItem(withTitle: "Notes as List", action: #selector(MainWindowController.showAsList(_:)), keyEquivalent: "1")

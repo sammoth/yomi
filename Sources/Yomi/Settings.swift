@@ -52,8 +52,80 @@ enum Settings {
         }
     }
 
+    /// Edit ▸ Spelling and Grammar's three toggles, shared by every text
+    /// view and kept across launches. On by default, like the markdown engine.
+    struct Spelling: Equatable {
+        var checkSpelling = true
+        var checkGrammar = true
+        var correctSpelling = true
+
+        init() {}
+
+        init(of textView: NSTextView) {
+            checkSpelling = textView.isContinuousSpellCheckingEnabled
+            checkGrammar = textView.isGrammarCheckingEnabled
+            correctSpelling = textView.isAutomaticSpellingCorrectionEnabled
+        }
+
+        func apply(to textView: NSTextView) {
+            if textView.isContinuousSpellCheckingEnabled != checkSpelling { textView.isContinuousSpellCheckingEnabled = checkSpelling }
+            if textView.isGrammarCheckingEnabled != checkGrammar { textView.isGrammarCheckingEnabled = checkGrammar }
+            if textView.isAutomaticSpellingCorrectionEnabled != correctSpelling { textView.isAutomaticSpellingCorrectionEnabled = correctSpelling }
+        }
+    }
+
+    static var spelling: Spelling {
+        get {
+            let defaults = UserDefaults.standard
+            var spelling = Spelling()
+            spelling.checkSpelling = defaults.object(forKey: "spelling.check") as? Bool ?? true
+            spelling.checkGrammar = defaults.object(forKey: "spelling.grammar") as? Bool ?? true
+            spelling.correctSpelling = defaults.object(forKey: "spelling.correct") as? Bool ?? true
+            return spelling
+        }
+        set {
+            guard newValue != spelling else { return }
+            let defaults = UserDefaults.standard
+            defaults.set(newValue.checkSpelling, forKey: "spelling.check")
+            defaults.set(newValue.checkGrammar, forKey: "spelling.grammar")
+            defaults.set(newValue.correctSpelling, forKey: "spelling.correct")
+            changed()
+        }
+    }
+
     private static func changed() {
         NotificationCenter.default.post(name: didChange, object: nil)
+    }
+}
+
+/// A text view whose spelling and grammar toggles are the shared setting:
+/// flipping one here saves it, and a change made elsewhere applies here.
+final class SpellingTextView: NSTextView {
+    private var observing = false
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil, !observing else { return }
+        observing = true
+        Settings.spelling.apply(to: self)
+        NotificationCenter.default.addObserver(self, selector: #selector(settingsChanged), name: Settings.didChange, object: nil)
+    }
+
+    @objc private func settingsChanged() { Settings.spelling.apply(to: self) }
+
+    override func toggleContinuousSpellChecking(_ sender: Any?) {
+        super.toggleContinuousSpellChecking(sender)
+        Settings.spelling = Settings.Spelling(of: self)
+    }
+
+    override func toggleGrammarChecking(_ sender: Any?) {
+        super.toggleGrammarChecking(sender)
+        Settings.spelling = Settings.Spelling(of: self)
+    }
+
+    override func toggleAutomaticSpellingCorrection(_ sender: Any?) {
+        super.toggleAutomaticSpellingCorrection(sender)
+        Settings.spelling = Settings.Spelling(of: self)
     }
 }
 

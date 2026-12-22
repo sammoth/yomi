@@ -23,6 +23,8 @@ import GhosttyUI
 //             YOMI_APPEND=<text>  (appended to the open note, to exercise autosave)
 //             YOMI_NEW=md|txt|rtfd  (after selecting: create a new note of that kind)
 //             YOMI_TYPE=<text>     (then type this into whatever has focus)
+//             YOMI_SPELL_TEST=<a>|<b>  (open a, toggle grammar checking, open b and check it
+//                                   follows, toggle back there, then check a)
 // It renders the main window off-screen (no Dock icon, never activates),
 // writes a PNG and exits.
 
@@ -107,6 +109,31 @@ enum Snapshot {
                         (window.firstResponder as? NSTextInputClient)?.insertText(typed, replacementRange: NSRange(location: NSNotFound, length: 0))
                     }
                 }
+            }
+            if let spellPaths = env["YOMI_SPELL_TEST"]?.split(separator: "|").map(String.init), spellPaths.count == 2 {
+                @MainActor func textView() -> NSTextView? {
+                    controller.content.current.flatMap { SearchHighlight.findTextView(in: $0.view) }
+                }
+                @MainActor func log(_ step: String) {
+                    let s = Settings.spelling
+                    let tv = textView()
+                    NSLog("Yomi spell \(step): setting=\(s.checkSpelling)/\(s.checkGrammar)/\(s.correctSpelling) view=\(tv.map { "\(type(of: $0)) \($0.isContinuousSpellCheckingEnabled)/\($0.isGrammarCheckingEnabled)/\($0.isAutomaticSpellingCorrectionEnabled)" } ?? "none")")
+                }
+                @MainActor func toggleGrammar() {
+                    guard let tv = textView() else { return }
+                    window.makeFirstResponder(tv)
+                    // What the menu item calls (sendAction needs a key window).
+                    tv.toggleGrammarChecking(nil)
+                }
+                let t = 0.8
+                after(0.1) { controller.open(workspace.root!.appendingPathComponent(spellPaths[0])) }
+                after(t) { log("1 first") }
+                after(t + 0.3) { toggleGrammar(); log("2 toggled in first") }
+                after(t + 1.0) { controller.open(workspace.root!.appendingPathComponent(spellPaths[1])) }
+                after(t + 1.6) { log("3 second") }
+                after(t + 1.9) { toggleGrammar(); log("4 toggled back in second") }
+                after(t + 2.4) { controller.open(workspace.root!.appendingPathComponent(spellPaths[0])) }
+                after(t + 3.4) { log("5 first again") }
             }
             if env["YOMI_HIDE_SIDEBAR"] != nil {
                 after(Double(paths.count) * 0.5 + 0.3) { controller.toggleNotesSidebar(nil) }
