@@ -21,6 +21,8 @@ import GhosttyUI
 //             YOMI_WAIT=<seconds>  (extra wait before capture, e.g. for a timed commit)
 //             YOMI_RENAME=<relative path>|<new name>  (after the append, before capture)
 //             YOMI_APPEND=<text>  (appended to the open note, to exercise autosave)
+//             YOMI_NEW=md|txt|rtfd  (after selecting: create a new note of that kind)
+//             YOMI_TYPE=<text>     (then type this into whatever has focus)
 // It renders the main window off-screen (no Dock icon, never activates),
 // writes a PNG and exits.
 
@@ -89,6 +91,21 @@ enum Snapshot {
                     let button = views(view).compactMap { $0 as? NSButton }.first { $0.toolTip == String(click[0]) }
                     button?.performClick(nil)
                     NSLog("Yomi: clicked \(click[0]): \(button != nil)")
+                }
+            }
+            if let kind = env["YOMI_NEW"] {
+                after(Double(paths.count) * 0.5 + 0.3) {
+                    switch kind {
+                    case "txt": controller.newPlainTextNote(nil)
+                    case "rtfd": controller.newRichTextNote(nil)
+                    default: controller.newNote(nil)
+                    }
+                }
+                if let typed = env["YOMI_TYPE"] {
+                    after(Double(paths.count) * 0.5 + 1.0) {
+                        NSLog("Yomi: typing into \(String(describing: window.firstResponder.map { type(of: $0) }))")
+                        (window.firstResponder as? NSTextInputClient)?.insertText(typed, replacementRange: NSRange(location: NSNotFound, length: 0))
+                    }
                 }
             }
             if env["YOMI_HIDE_SIDEBAR"] != nil {

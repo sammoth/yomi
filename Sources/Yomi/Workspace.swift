@@ -104,12 +104,34 @@ final class Workspace {
         try text.write(to: url, atomically: true, encoding: .utf8)
     }
 
-    /// A new empty markdown note in `folder` (the root when nil), named
-    /// `Untitled.md`, `Untitled 2.md`, …
-    func createNote(in folder: URL?) throws -> URL {
+    /// The kinds of note Yomi creates: the editable ones.
+    enum NewNoteKind {
+        case markdown, plainText, richText
+
+        var fileExtension: String {
+            switch self {
+            case .markdown: "md"
+            case .plainText: "txt"
+            // RTFD, not RTF: plain RTF can't keep images.
+            case .richText: "rtfd"
+            }
+        }
+    }
+
+    /// A new empty note in `folder` (the root when nil), named
+    /// `Untitled.<ext>`, `Untitled 2.<ext>`, …
+    func createNote(in folder: URL?, kind: NewNoteKind = .markdown) throws -> URL {
         guard let root else { throw CocoaError(.fileNoSuchFile) }
-        let url = Self.uniqueURL(in: folder ?? root, name: "Untitled.md")
-        try "".write(to: url, atomically: true, encoding: .utf8)
+        let url = Self.uniqueURL(in: folder ?? root, name: "Untitled.\(kind.fileExtension)")
+        switch kind {
+        case .markdown, .plainText:
+            try "".write(to: url, atomically: true, encoding: .utf8)
+        case .richText:
+            let empty = NSAttributedString(string: "")
+            let wrapper = try empty.fileWrapper(from: NSRange(location: 0, length: 0),
+                                                documentAttributes: [.documentType: NSAttributedString.DocumentType.rtfd])
+            try wrapper.write(to: url, options: .atomic, originalContentsURL: nil)
+        }
         rescan()
         return url
     }

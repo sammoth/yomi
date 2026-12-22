@@ -352,6 +352,8 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         menu.addItem(withTitle: "New Note", action: #selector(newNoteClicked), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "New Plain Text Note", action: #selector(newPlainTextClicked), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "New Rich Text Note", action: #selector(newRichTextClicked), keyEquivalent: "").target = self
         menu.addItem(withTitle: "New Folder", action: #selector(newFolderClicked), keyEquivalent: "").target = self
         guard clickedNode != nil else { return }
         menu.addItem(.separator())
@@ -361,7 +363,9 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         menu.addItem(withTitle: "Move to Trash", action: #selector(trashClicked), keyEquivalent: "").target = self
     }
 
-    @objc private func newNoteClicked() { actions?.newNote(in: clickedFolder) }
+    @objc private func newNoteClicked() { actions?.newNote(in: clickedFolder, kind: .markdown) }
+    @objc private func newPlainTextClicked() { actions?.newNote(in: clickedFolder, kind: .plainText) }
+    @objc private func newRichTextClicked() { actions?.newNote(in: clickedFolder, kind: .richText) }
     @objc private func newFolderClicked() { actions?.newFolder(in: clickedFolder) }
     @objc private func renameClicked() { if let node = clickedNode { actions?.rename(node.url) } }
     @objc private func revealClicked() { if let node = clickedNode { actions?.reveal(node.url) } }

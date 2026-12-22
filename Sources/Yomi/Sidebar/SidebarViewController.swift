@@ -5,7 +5,7 @@ import YomiCore
 /// because it also has to save the open note first and follow it if it moves.
 @MainActor
 protocol FileActions: AnyObject {
-    func newNote(in folder: URL?)
+    func newNote(in folder: URL?, kind: Workspace.NewNoteKind)
     func newFolder(in folder: URL?)
     func rename(_ url: URL)
     func trash(_ urls: [URL])

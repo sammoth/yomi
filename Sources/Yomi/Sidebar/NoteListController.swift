@@ -162,10 +162,10 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         guard let entry = clickedEntry else {
-            menu.addItem(withTitle: "New Note", action: #selector(newNoteClicked), keyEquivalent: "").target = self
+            addNewNoteItems(to: menu, suffix: "")
             return
         }
-        menu.addItem(withTitle: "New Note in \u{201C}\(entry.folderPath.isEmpty ? workspace.root?.lastPathComponent ?? "Notes" : entry.folderPath)\u{201D}", action: #selector(newNoteClicked), keyEquivalent: "").target = self
+        addNewNoteItems(to: menu, suffix: " in \u{201C}\(entry.folderPath.isEmpty ? workspace.root?.lastPathComponent ?? "Notes" : entry.folderPath)\u{201D}")
         menu.addItem(.separator())
         menu.addItem(withTitle: "Rename…", action: #selector(renameClicked), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Show in Finder", action: #selector(revealClicked), keyEquivalent: "").target = self
@@ -173,8 +173,18 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
         menu.addItem(withTitle: "Move to Trash", action: #selector(trashClicked), keyEquivalent: "").target = self
     }
 
-    @objc private func newNoteClicked() {
-        actions?.newNote(in: clickedEntry?.url.deletingLastPathComponent())
+    private func addNewNoteItems(to menu: NSMenu, suffix: String) {
+        menu.addItem(withTitle: "New Note" + suffix, action: #selector(newNoteClicked), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "New Plain Text Note" + suffix, action: #selector(newPlainTextClicked), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "New Rich Text Note" + suffix, action: #selector(newRichTextClicked), keyEquivalent: "").target = self
+    }
+
+    @objc private func newNoteClicked() { newNote(.markdown) }
+    @objc private func newPlainTextClicked() { newNote(.plainText) }
+    @objc private func newRichTextClicked() { newNote(.richText) }
+
+    private func newNote(_ kind: Workspace.NewNoteKind) {
+        actions?.newNote(in: clickedEntry?.url.deletingLastPathComponent(), kind: kind)
     }
 
     @objc private func renameClicked() {

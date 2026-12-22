@@ -372,8 +372,12 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     // MARK: Menu and toolbar actions
 
-    @objc func newNote(_ sender: Any?) {
-        newNote(in: sidebar.folderForNewItems ?? content.current?.fileURL?.deletingLastPathComponent())
+    @objc func newNote(_ sender: Any?) { newNote(kind: .markdown) }
+    @objc func newPlainTextNote(_ sender: Any?) { newNote(kind: .plainText) }
+    @objc func newRichTextNote(_ sender: Any?) { newNote(kind: .richText) }
+
+    private func newNote(kind: Workspace.NewNoteKind) {
+        newNote(in: sidebar.folderForNewItems ?? content.current?.fileURL?.deletingLastPathComponent(), kind: kind)
     }
 
     @objc func newFolder(_ sender: Any?) {
@@ -482,10 +486,12 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     // MARK: File actions
 
-    func newNote(in folder: URL?) {
+    /// Creates the note, opens it, and puts the caret in it.
+    func newNote(in folder: URL?, kind: Workspace.NewNoteKind) {
         perform {
-            let url = try workspace.createNote(in: folder)
+            let url = try workspace.createNote(in: folder, kind: kind)
             open(url)
+            content.focusCurrentEditor()
         }
     }
 

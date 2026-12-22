@@ -81,6 +81,11 @@ final class RichTextController: NSViewController, NoteContentController, NSTextV
         let text = (try? NSAttributedString(url: fileURL, options: [:], documentAttributes: nil))
             ?? NSAttributedString(string: "This file couldn't be read.")
         textView.textStorage?.setAttributedString(text)
+        if text.length == 0 {
+            // A new, empty note: start with a readable font, not AppKit's
+            // Helvetica 12 (and a named font, so the font menu shows it), in the standard (appearance-following) colour.
+            textView.typingAttributes = [.font: NSFont(name: "HelveticaNeue", size: 15) ?? .systemFont(ofSize: 15), .foregroundColor: NSColor.textColor]
+        }
         textView.isEditable = Self.isEditable(fileURL)
         // Word and other read-only formats get no formatting bar.
         formattingBar.isHidden = !textView.isEditable
