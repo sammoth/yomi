@@ -17,6 +17,8 @@ final class MarkdownEditorModel: ObservableObject {
     @Published private(set) var configuration: MarkdownEditorConfiguration = .default
     @Published var rawSource = false { didSet { rebuildConfiguration() } }
     @Published var fontSize: CGFloat = EdmundTypography.fontSize { didSet { rebuildConfiguration() } }
+    /// The body font, from Settings (serif or sans).
+    @Published private(set) var fontName = Settings.fontStyle.fontName
 
     private(set) var url: URL?
     private(set) var savedText: String = ""
@@ -98,7 +100,7 @@ final class MarkdownEditorModel: ObservableObject {
         config.extensions = [HighlightExtension(), StrikethroughExtension(), ContainerExtension()]
         config.directives = [FontDirective(), ColorDirective()]
         config.rawSourceMode = rawSource
-        EdmundTypography.apply(to: &config, fontSize: fontSize)
+        EdmundTypography.apply(to: &config, fontSize: fontSize, fontName: Settings.fontStyle.fontName)
         // The engine's centred reading column (content such as wide tables
         // can still extend past it).
         config.readingWidth = Settings.columnWidth
@@ -117,6 +119,7 @@ final class MarkdownEditorModel: ObservableObject {
     /// Settings changed: new configuration now; a rebuild (if needed) once
     /// the slider has rested for a moment, not on every step.
     func settingsChanged() {
+        fontName = Settings.fontStyle.fontName
         rebuildConfiguration()
         identityWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
@@ -143,7 +146,7 @@ struct MarkdownEditorView: View {
         NativeTextViewWrapper(
             text: $model.text,
             configuration: model.configuration,
-            fontName: EdmundTypography.fontName,
+            fontName: model.fontName,
             fontSize: model.fontSize,
             documentId: model.documentId,
             onLinkClick: { link in model.onOpenLink?(link) }

@@ -21,7 +21,9 @@ enum EdmundTypography {
     static let extraLeading: CGFloat = 4
     static let paragraphSpacingBefore: CGFloat = 2
 
-    static func apply(to config: inout MarkdownEditorConfiguration, fontSize: CGFloat) {
+    /// Edmund's spacing and sizes, around `fontName` (the serif default, or
+    /// the sans setting).
+    static func apply(to config: inout MarkdownEditorConfiguration, fontSize: CGFloat, fontName: String = fontName) {
         let scale = fontSize / Self.fontSize
         let body = NSFont(name: fontName, size: fontSize) ?? .systemFont(ofSize: fontSize)
 

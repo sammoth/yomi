@@ -6,6 +6,35 @@ import AppKit
 enum Settings {
     static let didChange = Notification.Name("YomiSettingsDidChange")
 
+    /// The markdown editor's body font.
+    enum FontStyle: String, CaseIterable {
+        case serif, sans
+
+        var title: String {
+            switch self {
+            case .serif: "Serif (Iowan Old Style)"
+            case .sans: "Sans (Helvetica Neue Light)"
+            }
+        }
+
+        /// PostScript name (the engine creates fonts with NSFont(name:size:)).
+        var fontName: String {
+            switch self {
+            case .serif: EdmundTypography.fontName
+            case .sans: "HelveticaNeue-Light"
+            }
+        }
+    }
+
+    static var fontStyle: FontStyle {
+        get {
+            // YOMI_FONT overrides (snapshot tests, without saving).
+            if let forced = ProcessInfo.processInfo.environment["YOMI_FONT"].flatMap(FontStyle.init) { return forced }
+            return UserDefaults.standard.string(forKey: "editor.fontStyle").flatMap(FontStyle.init) ?? .serif
+        }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: "editor.fontStyle"); changed() }
+    }
+
     static let columnWidthRange: ClosedRange<Double> = 360...1600
 
     /// The markdown editor's (centred) text column width in points;
@@ -28,19 +57,27 @@ enum Settings {
     }
 }
 
-/// Yomi > Settings…: the markdown editor's text width.
+/// Yomi > Settings…: the markdown editor's font and text width.
 @MainActor
 final class SettingsWindowController: NSWindowController {
     static let shared = SettingsWindowController()
 
+    private let font = NSPopUpButton(frame: .zero, pullsDown: false)
     private let width = NSSlider()
     private let widthLabel = NSTextField(labelWithString: "")
 
     init() {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 70),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 110),
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = "Settings"
         super.init(window: window)
+
+        for style in Settings.FontStyle.allCases {
+            font.addItem(withTitle: style.title)
+            font.lastItem?.representedObject = style.rawValue
+        }
+        font.target = self
+        font.action = #selector(fontChosen)
 
         width.minValue = Settings.columnWidthRange.lowerBound
         width.maxValue = Settings.columnWidthRange.upperBound
@@ -54,6 +91,7 @@ final class SettingsWindowController: NSWindowController {
         let widthRow = NSStackView(views: [width, widthLabel])
         widthRow.spacing = 8
         let grid = NSGridView(views: [
+            [NSTextField(labelWithString: "Markdown font:"), font],
             [NSTextField(labelWithString: "Markdown text width:"), widthRow],
         ])
         grid.column(at: 0).xPlacement = .trailing
@@ -77,8 +115,15 @@ final class SettingsWindowController: NSWindowController {
     required init?(coder: NSCoder) { fatalError() }
 
     private func refresh() {
+        font.selectItem(at: Settings.FontStyle.allCases.firstIndex(of: Settings.fontStyle) ?? 0)
         width.doubleValue = Double(Settings.columnWidth)
         widthLabel.stringValue = "\(Int(Settings.columnWidth)) pt"
+    }
+
+    @objc private func fontChosen() {
+        guard let raw = font.selectedItem?.representedObject as? String,
+              let style = Settings.FontStyle(rawValue: raw) else { return }
+        Settings.fontStyle = style
     }
 
     @objc private func widthChanged() {
