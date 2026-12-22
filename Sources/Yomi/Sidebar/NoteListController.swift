@@ -289,13 +289,13 @@ final class NoteCellView: NSTableCellView {
 
     private var shown: (entry: NoteEntry, snippet: String?, terms: [String])?
 
-    /// Attributed strings keep their colours on a selected row, so rebuild
-    /// them in white when the row is selected.
+    /// Title and preview, with search terms highlighted; the preview is
+    /// brighter on a selected row.
     private func applyText() {
         guard let shown else { return }
         let selected = backgroundStyle == .emphasized
         title.attributedStringValue = Self.highlighted(shown.entry.title, terms: shown.terms, font: Self.titleFont,
-                                                       color: selected ? .white : .labelColor)
+                                                       color: Theme.text)
         preview.attributedStringValue = Self.highlighted(Self.previewText(shown.entry, snippet: shown.snippet), terms: shown.terms,
                                                          font: Self.previewFont,
                                                          color: selected ? NSColor.white.withAlphaComponent(0.85) : .secondaryLabelColor,

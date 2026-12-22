@@ -60,7 +60,7 @@ final class SearchResultsController: NSViewController, NoteContentController, NS
             guard let entry = entries[hit.relativePath], linesShown < Self.maxLines else { break }
             // Header: title, then path. Clicking it opens the note at its first match.
             let header = NSMutableAttributedString(string: entry.title, attributes: [
-                .font: NSFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: NSColor.labelColor])
+                .font: NSFont.systemFont(ofSize: 14, weight: .semibold), .foregroundColor: Theme.text])
             highlight(header, terms: terms)
             header.append(NSAttributedString(string: "   " + entry.relativePath, attributes: [
                 .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.tertiaryLabelColor]))
@@ -82,7 +82,7 @@ final class SearchResultsController: NSViewController, NoteContentController, NS
                     let row = NSMutableAttributedString(string: gutter, attributes: [
                         .font: gutterFont, .foregroundColor: NSColor.tertiaryLabelColor])
                     let text = NSMutableAttributedString(string: lineText, attributes: [
-                        .font: body, .foregroundColor: isMatch ? NSColor.labelColor : NSColor.secondaryLabelColor])
+                        .font: body, .foregroundColor: isMatch ? Theme.text : NSColor.secondaryLabelColor])
                     if isMatch { highlight(text, terms: terms) }
                     row.append(text)
                     row.addAttribute(.link, value: link(entry.url, index), range: NSRange(location: 0, length: row.length))

@@ -394,6 +394,7 @@ final class TreeCellView: NSTableCellView {
         icon.symbolConfiguration = Self.iconConfiguration
         let label = NSTextField(labelWithString: "")
         label.font = Self.font
+        label.textColor = Theme.text
         label.lineBreakMode = .byTruncatingMiddle
         label.cell?.usesSingleLineMode = true
         label.translatesAutoresizingMaskIntoConstraints = false
@@ -422,8 +423,7 @@ final class TreeCellView: NSTableCellView {
         toolTip = node.relativePath
     }
 
-    /// Plain names follow the row's selection colours by themselves;
-    /// highlighted ones are rebuilt in white on a selected row.
+    /// The name, with search terms highlighted while searching.
     private func applyText() {
         guard let shown else { return }
         if shown.terms.isEmpty {
@@ -431,7 +431,7 @@ final class TreeCellView: NSTableCellView {
         } else {
             textField?.attributedStringValue = NoteCellView.highlighted(
                 shown.name, terms: shown.terms, font: Self.font,
-                color: backgroundStyle == .emphasized ? .white : .labelColor)
+                color: Theme.text)
         }
     }
 
