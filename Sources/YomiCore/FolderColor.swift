@@ -3,6 +3,8 @@ import Foundation
 /// What tells one notes folder's notes from another's, when several are open.
 public enum FolderColor: String, CaseIterable, Sendable {
     case blue, orange, green, pink, purple, yellow, teal, red
+    /// For no colour. Only when it's chosen.
+    case white
 
     /// As in CSS. Pastel shades, light enough for black.
     public var hex: String {
@@ -15,6 +17,7 @@ public enum FolderColor: String, CaseIterable, Sendable {
         case .yellow: "#F0DE9B"
         case .teal: "#A5C9CB"
         case .red: "#F2A09B"
+        case .white: "#EDEDED"
         }
     }
 
@@ -28,7 +31,8 @@ public enum FolderColor: String, CaseIterable, Sendable {
         }
         return colors.enumerated().map { i, color in
             if let color { return color }
-            let new = allCases.first { !used.contains($0) } ?? allCases[i % allCases.count]
+            let given = allCases.filter { $0 != .white }
+            let new = given.first { !used.contains($0) } ?? given[i % given.count]
             used.insert(new)
             return new
         }

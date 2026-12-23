@@ -28,6 +28,7 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
         super.init(nibName: nil, bundle: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(workspaceDidChange),
                                                name: Workspace.didChange, object: workspace)
+        NotificationCenter.default.addObserver(self, selector: #selector(settingsDidChange), name: Settings.didChange, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -86,6 +87,14 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
     // MARK: Data
 
     @objc private func workspaceDidChange() { reload() }
+
+    private var iconColors = Settings.iconColors
+
+    @objc private func settingsDidChange() {
+        guard Settings.iconColors != iconColors else { return }
+        iconColors = Settings.iconColors
+        reload()
+    }
 
     func reload() {
         _ = view

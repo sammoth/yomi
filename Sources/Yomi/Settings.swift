@@ -55,6 +55,30 @@ enum Settings {
         set { UserDefaults.standard.set(newValue.rawValue, forKey: "results.style"); changed() }
     }
 
+    /// What the colours of the sidebar's icons tell.
+    enum IconColors: String, CaseIterable {
+        case byFolder, byType
+
+        var title: String {
+            switch self {
+            case .byFolder: "By notes folder"
+            case .byType: "By type"
+            }
+        }
+    }
+
+    /// Tests leave the real setting alone.
+    private static var iconColorsInTest = IconColors.byFolder
+    private static let isTest = ProcessInfo.processInfo.environment["YOMI_SNAPSHOT"] != nil
+
+    static var iconColors: IconColors {
+        get { isTest ? iconColorsInTest : UserDefaults.standard.string(forKey: "sidebar.iconColors").flatMap(IconColors.init) ?? .byFolder }
+        set {
+            if isTest { iconColorsInTest = newValue } else { UserDefaults.standard.set(newValue.rawValue, forKey: "sidebar.iconColors") }
+            changed()
+        }
+    }
+
     static let columnWidthRange: ClosedRange<Double> = 360...1600
 
     /// The markdown editor's (centred) text column width in points;
@@ -200,13 +224,14 @@ final class SpellingTextView: NSTextView {
     }
 }
 
-/// Yomi > Settings…: the markdown editor's font and text width.
+/// Yomi > Settings…
 @MainActor
 final class SettingsWindowController: NSWindowController {
     static let shared = SettingsWindowController()
 
     private let font = NSPopUpButton(frame: .zero, pullsDown: false)
     private let resultsStyle = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let iconColors = NSPopUpButton(frame: .zero, pullsDown: false)
     private let width = NSSlider()
     private let widthLabel = NSTextField(labelWithString: "")
 
@@ -228,6 +253,13 @@ final class SettingsWindowController: NSWindowController {
         }
         resultsStyle.target = self
         resultsStyle.action = #selector(resultsStyleChosen)
+        for colors in Settings.IconColors.allCases {
+            iconColors.addItem(withTitle: colors.title)
+            iconColors.lastItem?.representedObject = colors.rawValue
+        }
+        iconColors.toolTip = "To choose a notes folder\u{2019}s color, right-click it in the sidebar"
+        iconColors.target = self
+        iconColors.action = #selector(iconColorsChosen)
 
         width.minValue = Settings.columnWidthRange.lowerBound
         width.maxValue = Settings.columnWidthRange.upperBound
@@ -244,6 +276,7 @@ final class SettingsWindowController: NSWindowController {
             [NSTextField(labelWithString: "Markdown font:"), font],
             [NSTextField(labelWithString: "Markdown text width:"), widthRow],
             [NSTextField(labelWithString: "Search results:"), resultsStyle],
+            [NSTextField(labelWithString: "Sidebar icon colors:"), iconColors],
         ])
         grid.column(at: 0).xPlacement = .trailing
         grid.rowAlignment = .firstBaseline
@@ -268,6 +301,7 @@ final class SettingsWindowController: NSWindowController {
     private func refresh() {
         font.selectItem(at: Settings.FontStyle.allCases.firstIndex(of: Settings.fontStyle) ?? 0)
         resultsStyle.selectItem(at: Settings.ResultsStyle.allCases.firstIndex(of: Settings.resultsStyle) ?? 0)
+        iconColors.selectItem(at: Settings.IconColors.allCases.firstIndex(of: Settings.iconColors) ?? 0)
         width.doubleValue = Double(Settings.columnWidth)
         widthLabel.stringValue = "\(Int(Settings.columnWidth)) pt"
     }
@@ -282,6 +316,12 @@ final class SettingsWindowController: NSWindowController {
         guard let raw = resultsStyle.selectedItem?.representedObject as? String,
               let style = Settings.ResultsStyle(rawValue: raw) else { return }
         Settings.resultsStyle = style
+    }
+
+    @objc private func iconColorsChosen() {
+        guard let raw = iconColors.selectedItem?.representedObject as? String,
+              let colors = Settings.IconColors(rawValue: raw) else { return }
+        Settings.iconColors = colors
     }
 
     @objc private func widthChanged() {

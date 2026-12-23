@@ -40,6 +40,9 @@ import Testing
         #expect(FolderColor.assign(chosen: [.red, .red], before: [nil, nil]) == [.red, .red])
         let many = [FolderColor?](repeating: nil, count: 10)
         #expect(Set(FolderColor.assign(chosen: many, before: many).prefix(8)).count == 8)
+        // White is only for those who choose it.
+        #expect(!FolderColor.assign(chosen: many, before: many).contains(.white))
+        #expect(FolderColor.assign(chosen: [.white, nil], before: [nil, .white]) == [.white, .blue])
     }
 
     @Test func namesAreUnlike() {

@@ -664,6 +664,7 @@ struct PaneScript {
         case "removefolder": if let folder = controller.workspace.folders.first(where: { $0.name == argument }) { controller.removeNotesFolder(folder) }
         case "movefolder": if let folder = controller.workspace.folders.first(where: { $0.name == pair[0] }) { controller.workspace.move(folder, to: Int(pair[1])!) }
         case "limit": controller.sidebar.limit(to: controller.workspace.folders.first { $0.name == argument }?.url.path)
+        case "iconcolors": Settings.iconColors = .init(rawValue: argument)!
         case "color": if let folder = controller.workspace.folders.first(where: { $0.name == pair[0] }) { controller.workspace.setColor(FolderColor(rawValue: pair[1])!, of: folder) }
         case "history":
             // Nothing, note or folder.

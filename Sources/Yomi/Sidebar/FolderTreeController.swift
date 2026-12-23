@@ -52,6 +52,7 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         super.init(nibName: nil, bundle: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(workspaceDidChange),
                                                name: Workspace.didChange, object: workspace)
+        NotificationCenter.default.addObserver(self, selector: #selector(settingsDidChange), name: Settings.didChange, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -130,6 +131,14 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
     // MARK: Building the tree
 
     @objc private func workspaceDidChange() { reload() }
+
+    private var iconColors = Settings.iconColors
+
+    @objc private func settingsDidChange() {
+        guard Settings.iconColors != iconColors else { return }
+        iconColors = Settings.iconColors
+        reload()
+    }
 
     func reload() { reload(closingOthers: false) }
 

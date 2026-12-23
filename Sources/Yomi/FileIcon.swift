@@ -2,14 +2,24 @@ import AppKit
 import YomiCore
 
 /// The sidebar's icons: a shape and a colour for each kind of file. Folders
-/// have their notes folder's colour.
+/// have their notes folder's colour, or all the same one: see
+/// `Settings.iconColors`.
 @MainActor
 struct FileIcon {
     let symbol: String
     let color: NSColor
 
-    static func folder(_ color: FolderColor?) -> FileIcon { .init(symbol: "folder.fill", color: (color ?? .blue).color) }
-    static func notesFolder(_ color: FolderColor?) -> FileIcon { .init(symbol: "books.vertical.fill", color: (color ?? .blue).color) }
+    static func folder(_ color: FolderColor?) -> FileIcon {
+        .init(symbol: "folder.fill", color: Settings.iconColors == .byType ? rgb(0xC09553) : (color ?? .blue).color)
+    }
+    static func notesFolder(_ color: FolderColor?) -> FileIcon {
+        .init(symbol: "books.vertical.fill", color: Settings.iconColors == .byType ? rgb(0xDCB67A) : (color ?? .blue).color)
+    }
+
+    private static func rgb(_ value: Int) -> NSColor {
+        func channel(_ shift: Int) -> CGFloat { CGFloat(value >> shift & 0xFF) / 255 }
+        return NSColor(srgbRed: channel(16), green: channel(8), blue: channel(0), alpha: 1)
+    }
 
     init(symbol: String, color: NSColor) {
         self.symbol = symbol
@@ -35,6 +45,28 @@ struct FileIcon {
             case "json", "yaml", "yml", "toml", "xml", "js", "ts", "css", "py", "sh", "swift", "rb", "go", "rs", "c", "h", "sql":
                 self.init(symbol: "curlybraces", color: FolderColor.yellow.color)
             default: self.init(symbol: "doc.fill", color: faint)
+            }
+        }
+        if Settings.iconColors == .byType { self.init(symbol: symbol, color: Self.typeColor(kind, symbol: symbol)) }
+    }
+
+    /// Stronger and warmer, as in code editors: tan folders, and notes the
+    /// colour of paper.
+    private static func typeColor(_ kind: NoteKind, symbol: String) -> NSColor {
+        switch kind {
+        case .markdown: return rgb(0xDDD0B4)
+        case .plainText: return rgb(0x9A9A9A)
+        case .richText: return rgb(0xEBC247)
+        case .html: return rgb(0xE07A48)
+        case .image: return rgb(0x3FB25A)
+        case .pdf: return rgb(0xD9534A)
+        case .other:
+            switch symbol {
+            case "tablecells.fill": return rgb(0x5F9E6E)
+            case "waveform", "film.fill": return rgb(0xB07CC6)
+            case "archivebox.fill": return rgb(0x8F7650)
+            case "curlybraces": return rgb(0xBF6A3C)
+            default: return rgb(0x707070)
             }
         }
     }
