@@ -169,6 +169,8 @@ final class MarkdownEditorModel: ObservableObject, TextDocumentObserver {
 
     /// The file a `[[link]]` in this note goes to.
     func target(ofLink link: String) -> URL? { links.target(of: link) }
+    /// The file `[text](path)` in this note goes to.
+    func target(ofDestination destination: String) -> URL? { links.target(ofDestination: destination) }
 
     // MARK: Dropped files
 
@@ -315,6 +317,7 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
     let model: MarkdownEditorModel
 
     init(workspace: Workspace) {
+        PathLinks.start()
         model = MarkdownEditorModel(workspace: workspace)
         super.init(nibName: nil, bundle: nil)
         model.onError = { [weak self] error in

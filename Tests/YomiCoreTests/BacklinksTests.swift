@@ -63,6 +63,18 @@ import Testing
         #expect(found.unlinked.isEmpty)
     }
 
+    @Test func destinations() {
+        let text = "See [a](My%20Note.md), [b](<My Note.md> \"T\"), [c](x(1).md#p) [d] (no) [e]()" as NSString
+        let ends = ["a](", "b](", "c](", "d] ", "e]("].map { MarkdownLink.destination(after: text.range(of: $0).location + 1, in: text) }
+        #expect(ends == ["My%20Note.md", "My Note.md", "x(1).md#p", nil, nil])
+        let links = NoteLinks(snapshot: LibrarySnapshot([folder(["Plan.md": "", "Sub/Plan.md": "", "Sub/A.md": ""])]), root: URL(fileURLWithPath: "/n/Home", isDirectory: true))
+        func path(_ destination: String, _ folder: String) -> String? { links.url(forDestination: destination, from: folder)?.path }
+        #expect(path("Plan.md", "Sub") == "/n/Home/Sub/Plan.md")
+        #expect(path("../Plan.md#Goals", "Sub") == "/n/Home/Plan.md")
+        #expect(path("Sub/A.md", "Sub") == "/n/Home/Sub/A.md")
+        #expect(["https://Plan.md", "mailto:a@example.com", "#Goals", "Gone.md", "example.com"].allSatisfy { path($0, "") == nil })
+    }
+
     @Test func otherFilesAndFolders() {
         let home = folder("Home", ["attachments/photo.png": "", "A.md": "![[photo.png|200]]", "B.md": "![A photo](images/photo.png)", "C.md": "[[Work/Plan]] [[Budget]]"])
         let work = folder("Work", ["Plan.md": "", "Budget.md": "", "D.md": "[[Plan]]"])

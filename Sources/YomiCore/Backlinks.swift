@@ -107,26 +107,8 @@ public struct Backlinks: Sendable, Equatable {
             }
             return false
         case .path(let path, let isImage):
-            guard path.range(of: "^([a-zA-Z][a-zA-Z0-9+.-]*:|//|#)", options: .regularExpression) == nil else { return false }
-            let path = String(path.prefix { $0 != "#" && $0 != "?" })
-            let decoded = path.removingPercentEncoding ?? path
-            guard !decoded.isEmpty else { return false }
-            let folder = entry.url.deletingLastPathComponent().path
-            let places = decoded.hasPrefix("/") ? [decoded, entry.rootPath + decoded] : [folder + "/" + decoded, entry.rootPath + "/" + decoded]
-            for place in places.map(normalized) where links.id(forPath: place) != nil { return place == target.id }
-            // Images are found by name, wherever they are.
-            guard isImage, let id = links.id(for: (decoded as NSString).lastPathComponent, from: entry.folderPath) else { return false }
-            return links.url(forID: id)?.path == target.id
+            return links.url(forDestination: path, isImage: isImage, from: entry.folderPath)?.path == target.id
         }
-    }
-
-    /// Without `.` and `..`. Foundation's own also changes `/private`.
-    private static func normalized(_ path: String) -> String {
-        var parts: [Substring] = []
-        for part in path.split(separator: "/") where part != "." {
-            if part == ".." { _ = parts.popLast() } else { parts.append(part) }
-        }
-        return "/" + parts.joined(separator: "/")
     }
 
     // MARK: Mentions
@@ -208,7 +190,7 @@ public struct Backlinks: Sendable, Equatable {
 
     private static let spans = try! NSRegularExpression(pattern: #"(`+)(?!`)(.+?)(?<!`)\1(?!`)"#
         + #"|!?\[\[([^\]\n|]+)(?:\|([^\]\n]*))?\]\]"#
-        + #"|(!?)\[([^\]\n]*)\]\((?:<([^>\n]*)>|([^()\s]*(?:\([^()\s]*\)[^()\s]*)*))(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)"#)
+        + #"|(!?)\[([^\]\n]*)\]\("# + MarkdownLink.destinationPattern + #"(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)"#)
     /// Of headings, lists, tasks and quotes.
     private static let lineStart = try! NSRegularExpression(pattern: #"^\s*(?:>\s*)*(?:#{1,6}\s+|[-*+]\s+(?:\[[ xX]\]\s+)?|\d{1,4}[.)]\s+)?"#)
 

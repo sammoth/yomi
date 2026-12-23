@@ -431,6 +431,7 @@ final class ContentViewController: NSViewController {
     /// A wiki-link id is a path relative to the root, or else the name in
     /// the brackets.
     private func openLink(_ link: String) {
+        if let destination = PathLinks.destination(of: link) { return openDestination(destination) }
         guard let root = fileURL.flatMap({ workspace.folder(of: $0)?.url }) else { return }
         let url = root.appendingPathComponent(link)
         if FileManager.default.fileExists(atPath: url.path) {
@@ -439,6 +440,20 @@ final class ContentViewController: NSViewController {
             host?.content(self, open: url, line: nil)
         } else if let target = URL(string: link), target.scheme != nil {
             NSWorkspace.shared.open(target)
+        }
+    }
+
+    /// The `path` of `[text](path)`, or an address without `https://`.
+    private func openDestination(_ destination: String) {
+        if let url = markdown.model.target(ofDestination: destination) {
+            host?.content(self, open: url, line: nil)
+        } else if MarkdownLink.hasScheme(destination) {
+            URL(string: destination).map { _ = NSWorkspace.shared.open($0) }
+        } else if "./#".contains(destination.first!) || NoteKind(url: URL(fileURLWithPath: String(destination.prefix { $0 != "#" }))) != .other {
+            // A file that isn't there, not a web address.
+            NSSound.beep()
+        } else if let url = URL(string: "https://" + destination) {
+            NSWorkspace.shared.open(url)
         }
     }
 

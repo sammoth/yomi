@@ -23,9 +23,11 @@ public struct NoteLinks: Sendable {
     private var urls: [String: URL] = [:]
     /// Full path → id
     private var ids: [String: String] = [:]
+    private let rootPath: String?
 
     /// `root` is the notes folder of the notes with the links.
     public init(snapshot: LibrarySnapshot?, root: URL?) {
+        rootPath = root?.path
         let folders = snapshot?.folders ?? []
         for folder in folders where folder.content.root == root { add(folder.content.entries, prefix: "") }
         for folder in folders where folder.content.root != root { add(folder.content.entries, prefix: folder.name + "/") }
@@ -62,6 +64,29 @@ public struct NoteLinks: Sendable {
         let nearby = key.contains("/") ? nil : notes[folder + key] ?? notes[folder + Self.attachmentsFolder + "/" + key]
         // An RTF note becomes RTFD when it gets an image.
         return nearby ?? notes[key] ?? (key.hasSuffix(".rtf") ? id(for: key + "d", from: folder.isEmpty ? "" : String(folder.dropLast())) : nil)
+    }
+
+    /// The file that the path of `[text](path)` or `![text](path)` goes to,
+    /// from a note in `folder`. Looked for beside the note, then from the
+    /// notes folder.
+    public func url(forDestination destination: String, isImage: Bool = false, from folder: String) -> URL? {
+        guard let rootPath, !destination.hasPrefix("#"), !destination.hasPrefix("//"), !MarkdownLink.hasScheme(destination) else { return nil }
+        let path = String(destination.prefix { $0 != "#" && $0 != "?" })
+        let decoded = path.removingPercentEncoding ?? path
+        guard !decoded.isEmpty else { return nil }
+        let places = decoded.hasPrefix("/") ? [decoded, rootPath + decoded] : [rootPath + "/" + folder + "/" + decoded, rootPath + "/" + decoded]
+        for place in places { if let id = ids[Self.normalized(place)] { return urls[id] } }
+        // Images are found by name, wherever they are.
+        return isImage ? id(for: (decoded as NSString).lastPathComponent, from: folder).flatMap { urls[$0] } : nil
+    }
+
+    /// Without `.` and `..`. Foundation's own also changes `/private`.
+    private static func normalized(_ path: String) -> String {
+        var parts: [Substring] = []
+        for part in path.split(separator: "/") where part != "." {
+            if part == ".." { _ = parts.popLast() } else { parts.append(part) }
+        }
+        return "/" + parts.joined(separator: "/")
     }
 
     public func name(forID id: String) -> String? { names[id] }

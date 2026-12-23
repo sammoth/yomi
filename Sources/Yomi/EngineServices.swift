@@ -25,6 +25,9 @@ struct WorkspaceWikiLinkResolver: WikiLinkResolver {
     /// The file a link goes to.
     func target(of link: String) -> URL? { links.id(for: link, from: noteFolder).flatMap(links.url(forID:)) }
 
+    /// The file the path in `[text](path)` goes to.
+    func target(ofDestination destination: String) -> URL? { links.url(forDestination: destination, from: noteFolder) }
+
     /// `[[…]]` for a file, by its name if that finds it, else by its path.
     /// One in another notes folder always has that folder's name.
     func link(to file: URL, in root: URL?) -> String {

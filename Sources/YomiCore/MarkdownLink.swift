@@ -35,6 +35,25 @@ public enum MarkdownLink {
 
     private static let spans = try! NSRegularExpression(pattern: #"`[^`\n]+`|!?\[\[[^\]\n]*\]\]|!?\[[^\]\n]*\]\([^)\n]*\)"#)
 
+    /// What's in the parentheses of a link whose text ends at `index`, without
+    /// its title.
+    public static func destination(after index: Int, in text: NSString) -> String? {
+        guard index <= text.length else { return nil }
+        let line = NSRange(location: index, length: NSMaxRange(text.lineRange(for: NSRange(location: index, length: 0))) - index)
+        guard let match = destination.firstMatch(in: text as String, options: .anchored, range: line) else { return nil }
+        let range = match.range(at: 1).location == NSNotFound ? match.range(at: 2) : match.range(at: 1)
+        return range.length == 0 ? nil : text.substring(with: range)
+    }
+
+    /// As far as the title or the end.
+    static let destinationPattern = #"(?:<([^>\n]*)>|([^()\s]*(?:\([^()\s]*\)[^()\s]*)*))"#
+    private static let destination = try! NSRegularExpression(pattern: #"\]\("# + destinationPattern)
+
+    /// Whether it starts like `https:` or `mailto:`, and isn't a path.
+    public static func hasScheme(_ destination: String) -> Bool {
+        destination.range(of: "^[a-zA-Z][a-zA-Z0-9+.-]*:", options: .regularExpression) != nil
+    }
+
     /// A file name that can go in `[[…]]`.
     public static func linkableName(_ name: String) -> String {
         String(name.map { "[]|".contains($0) ? "-" : $0 })
