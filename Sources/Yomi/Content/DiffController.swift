@@ -53,11 +53,13 @@ final class DiffController: NSViewController, NoteContentController, WKNavigatio
     private let sourceControl = NSSegmentedControl(labels: ["Note", "Source"], trackingMode: .selectOne, target: nil, action: nil)
     private var webView: WKWebView!
     private let queue = DispatchQueue(label: "yomi.diff", qos: .userInitiated)
-    private var generation = 0
+    private var loading: Load?
+    /// Those read so far, in the files' order.
     private var sections: [Section] = []
+    private var isComplete = false
     private var shellLoaded = false
-    private var pending: (body: String, top: Bool)?
-    private var lastBody: String?
+    /// The page is to be made again, once it can be; whether from the top.
+    private var pendingTop: Bool?
     private var readyCallbacks: [@MainActor () -> Void] = []
     private var isRendering = false
 
@@ -65,7 +67,7 @@ final class DiffController: NSViewController, NoteContentController, WKNavigatio
     var showsSource = false {
         didSet {
             sourceControl.selectedSegment = showsSource ? 1 : 0
-            render(top: false)
+            if oldValue != showsSource { rebuild() }
         }
     }
 
@@ -126,7 +128,7 @@ final class DiffController: NSViewController, NoteContentController, WKNavigatio
 
     func flush() {}
     func fileMayHaveChanged() {}
-    func close() { generation += 1 }
+    func close() { loading?.cancel() }
     func focusEditor() { view.window?.makeFirstResponder(webView) }
 
     // MARK: Comparing
@@ -145,10 +147,10 @@ final class DiffController: NSViewController, NoteContentController, WKNavigatio
         if comparison?.files.contains(where: { $0.new == nil }) == true { load(top: false) } else { checkCurrent() }
     }
 
-    @objc private func settingsChanged() { render(top: false) }
+    @objc private func settingsChanged() { if comparison != nil { render(top: false) } }
 
     /// What there is to show of a file.
-    private struct Section: Sendable {
+    private struct Section: @unchecked Sendable {
         enum Content: Sendable {
             case text(TextDiff, isMarkdown: Bool, isProse: Bool)
             case images(old: Data?, new: Data?)
@@ -159,8 +161,18 @@ final class DiffController: NSViewController, NoteContentController, WKNavigatio
         let isAdded, isDeleted: Bool
         /// What putting it back would write.
         var version: Version?
-        /// The file is like that already.
-        var isCurrent = false
+        /// The file is like that already; nil until that's known.
+        var isCurrent: Bool?
+        /// On the page, but for the button.
+        var html = ""
+    }
+
+    /// Reading the files of one comparison, until there's another to read.
+    private final class Load: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cancelled = false
+        var isCancelled: Bool { lock.withLock { cancelled } }
+        func cancel() { lock.withLock { cancelled = true } }
     }
 
     /// The contents of a file, or of the files in a package by their paths in
@@ -169,28 +181,24 @@ final class DiffController: NSViewController, NoteContentController, WKNavigatio
         let files: [String: (size: Int, digest: SHA256.Digest)]
         let isPackage: Bool
 
-        init?(_ file: Comparison.File, _ repository: GitRepository) {
-            guard let commit = file.new else { return nil }
+        init(_ data: Data) {
+            files = ["": (data.count, SHA256.hash(data: data))]
+            isPackage = false
+        }
+
+        /// The package a file is in.
+        init?(packageOf file: Comparison.File, isDeleted: Bool, _ repository: GitRepository) {
             // Before a commit that deleted it, as `Workspace.restore` does.
-            var source = (path: file.path, commit: commit)
-            var data = repository.contents(of: source.path, at: source.commit)
-            if data == nil, let old = file.old {
-                source = (file.oldPath, old)
-                data = repository.contents(of: source.path, at: source.commit)
+            guard let commit = isDeleted ? file.old : file.new else { return nil }
+            let package = Comparison.shownPath(isDeleted ? file.oldPath : file.path)
+            guard let paths = try? repository.files(in: package, at: commit) else { return nil }
+            var files: [String: (size: Int, digest: SHA256.Digest)] = [:]
+            for path in paths {
+                guard let data = repository.contents(of: path, at: commit) else { return nil }
+                files[String(path.dropFirst(package.count + 1))] = (data.count, SHA256.hash(data: data))
             }
-            guard let data else { return nil }
-            let package = Comparison.shownPath(source.path)
-            isPackage = package != source.path
-            var files = ["": data]
-            if isPackage {
-                guard let paths = try? repository.files(in: package, at: source.commit) else { return nil }
-                files = [:]
-                for path in paths {
-                    guard let data = repository.contents(of: path, at: source.commit) else { return nil }
-                    files[String(path.dropFirst(package.count + 1))] = data
-                }
-            }
-            self.files = files.mapValues { ($0.count, SHA256.hash(data: $0)) }
+            self.files = files
+            isPackage = true
         }
 
         func isAt(_ url: URL) -> Bool {
@@ -211,58 +219,137 @@ final class DiffController: NSViewController, NoteContentController, WKNavigatio
         }
     }
 
-    nonisolated private static func isCurrent(_ version: Version?, _ file: Comparison.File, _ repository: GitRepository) -> Bool {
-        version?.isAt(repository.notesRoot.appendingPathComponent(Comparison.shownPath(file.target))) ?? false
+    nonisolated private static func isCurrent(_ version: Version, _ file: Comparison.File, _ repository: GitRepository) -> Bool {
+        version.isAt(repository.notesRoot.appendingPathComponent(Comparison.shownPath(file.target)))
     }
 
     /// The files may have changed: whether putting them back would do anything.
     private func checkCurrent() {
-        guard let comparison, !sections.isEmpty else { return }
-        let (generation, repository) = (generation, comparison.repository)
+        guard let comparison, let loading else { return }
+        let repository = comparison.repository
+        // Those still being read are looked at then.
         let versions = Array(zip(comparison.files, sections.map(\.version)))
         queue.async { [weak self] in
-            let current = versions.map { Self.isCurrent($1, $0, repository) }
+            let current = versions.map { file, version in version.map { Self.isCurrent($0, file, repository) } }
             DispatchQueue.main.async {
-                guard let self, self.generation == generation, self.sections.count == current.count, self.sections.map(\.isCurrent) != current else { return }
-                for i in current.indices { self.sections[i].isCurrent = current[i] }
-                guard self.shellLoaded, self.pending == nil else { return self.render(top: false) }
-                // Only the buttons, so that what's unfolded stays so.
-                self.lastBody = self.body
-                let buttons = current.indices.map { "document.getElementById('restore\($0)').innerHTML = \(SearchResultsController.json(self.restoreButton($0)));" }
-                self.webView.evaluateJavaScript(buttons.joined() + "null")
+                guard let self, self.loading === loading, !loading.isCancelled else { return }
+                self.setCurrent(current)
             }
         }
     }
+
+    private func setCurrent(_ current: [Bool?]) {
+        var isChanged = false
+        for (i, value) in current.enumerated() where value != nil && sections.indices.contains(i) && sections[i].isCurrent != value {
+            sections[i].isCurrent = value
+            isChanged = true
+        }
+        // Only the buttons, so that what's unfolded stays so.
+        if isChanged, shellLoaded, pendingTop == nil { webView.evaluateJavaScript("setButtons(\(buttons)); null") }
+    }
+
+    private var buttons: String { SearchResultsController.json(sections.indices.map(restoreButton)) }
 
     /// Nothing if it would change nothing.
     private func restoreButton(_ index: Int) -> String {
         let section = sections[index]
         // What isn't committed is how it is now.
-        guard comparison?.files[index].new != nil else { return "" }
-        if section.isCurrent { return section.isDeleted ? "" : "<span class=\"current\">Current version</span>" }
+        guard comparison?.files[index].new != nil, let isCurrent = section.isCurrent else { return "" }
+        if isCurrent { return section.isDeleted ? "" : "<span class=\"current\">Current version</span>" }
         return "<a class=\"button\" href=\"yomi-diff:restore:\(index)\">\(section.isDeleted ? "Restore File" : "Restore This Version")</a>"
     }
 
     private static let maxFiles = 50
 
+    /// Reads the files, several at a time. For a new comparison they show as
+    /// they come, from the top; otherwise once they've all been read.
     private func load(top: Bool) {
         guard let comparison else { return }
-        generation += 1
+        loading?.cancel()
+        let load = Load()
+        loading = load
         isRendering = true
-        let generation = generation
-        let (repository, files) = (comparison.repository, Array(comparison.files.prefix(Self.maxFiles)))
+        let shows = top || sections.isEmpty
+        if shows { sections = [] }
+        isComplete = false
+        let (repository, files, showsSource) = (comparison.repository, Array(comparison.files.prefix(Self.maxFiles)), showsSource)
         queue.async { [weak self] in
-            let sections = files.map { file in
-                var section = Self.section(file, repository)
-                section.version = Version(file, repository)
-                section.isCurrent = Self.isCurrent(section.version, file, repository)
-                return section
+            var all: [Section] = []
+            while all.count < files.count, !load.isCancelled {
+                let start = all.count
+                // The first ones fill the window soon.
+                let read = Self.concurrently(min(start == 0 ? 4 : 8, files.count - start)) { i -> Section in
+                    var section = Self.section(files[start + i], repository)
+                    section.isCurrent = section.version.map { Self.isCurrent($0, files[start + i], repository) }
+                    section.html = Self.html(start + i, files[start + i], section, showsSource: showsSource)
+                    return section
+                }
+                all += read
+                guard shows, all.count < files.count else { continue }
+                DispatchQueue.main.async {
+                    guard let self, !load.isCancelled else { return }
+                    self.add(read, top: top)
+                }
             }
+            let sections = all
             DispatchQueue.main.async {
-                guard let self, self.generation == generation else { return }
-                self.sections = sections
-                self.sourceControl.isHidden = !sections.contains { if case .text(_, isMarkdown: true, _) = $0.content { true } else { false } }
-                self.render(top: top)
+                guard let self, !load.isCancelled else { return }
+                self.isComplete = true
+                if shows { self.add(Array(sections.dropFirst(self.sections.count)), top: top) } else {
+                    let isSame = self.sections.map(\.html) == sections.map(\.html)
+                    self.sections = sections
+                    if isSame { self.setCurrent(sections.map(\.isCurrent)); self.finished() } else { self.render(top: false) }
+                }
+            }
+            // A package is more to read, so its button comes last.
+            for (i, file) in files.enumerated() where file.new != nil && Comparison.shownPath(file.path) != file.path {
+                guard !load.isCancelled else { return }
+                guard let version = Version(packageOf: file, isDeleted: all[i].isDeleted, repository) else { continue }
+                let isCurrent = Self.isCurrent(version, file, repository)
+                DispatchQueue.main.async {
+                    guard let self, !load.isCancelled, self.sections.indices.contains(i) else { return }
+                    self.sections[i].version = version
+                    self.setCurrent((0...i).map { $0 == i ? isCurrent : nil })
+                }
+            }
+        }
+    }
+
+    nonisolated private static func concurrently<T>(_ count: Int, _ body: (Int) -> T) -> [T] {
+        var results = [T?](repeating: nil, count: count)
+        let lock = NSLock()
+        DispatchQueue.concurrentPerform(iterations: count) { i in
+            let result = body(i)
+            lock.withLock { results[i] = result }
+        }
+        return results.map { $0! }
+    }
+
+    /// The next files, below those that are shown.
+    private func add(_ new: [Section], top: Bool) {
+        let isFirst = sections.isEmpty
+        sections += new
+        updateSourceControl()
+        guard !isFirst, shellLoaded, pendingTop == nil else { return render(top: top || pendingTop == true) }
+        webView.evaluateJavaScript("add(\(SearchResultsController.json(new.map(\.html).joined())), \(SearchResultsController.json(more)), \(buttons)); null")
+    }
+
+    private func updateSourceControl() {
+        sourceControl.isHidden = !sections.contains { if case .text(_, isMarkdown: true, _) = $0.content { true } else { false } }
+    }
+
+    /// The same files, shown as notes or as their source.
+    private func rebuild() {
+        guard let comparison, let loading else { return }
+        guard isComplete else { return load(top: true) }
+        let (sections, files, showsSource) = (sections, comparison.files, showsSource)
+        isRendering = true
+        queue.async { [weak self] in
+            let html = Self.concurrently(sections.count) { Self.html($0, files[$0], sections[$0], showsSource: showsSource) }
+            DispatchQueue.main.async {
+                guard let self, self.loading === loading, !loading.isCancelled, self.showsSource == showsSource else { return }
+                for i in html.indices { self.sections[i].html = html[i] }
+                self.render(top: false)
             }
         }
     }
@@ -276,7 +363,11 @@ final class DiffController: NSViewController, NoteContentController, WKNavigatio
 
     nonisolated private static func section(_ file: Comparison.File, _ repository: GitRepository) -> Section {
         let old = contents(file, isNew: false, repository), new = contents(file, isNew: true, repository)
-        func section(_ content: Section.Content) -> Section { .init(content: content, isAdded: old == nil, isDeleted: new == nil) }
+        func section(_ content: Section.Content) -> Section {
+            // The package a rich text note is in is looked at later.
+            let version = file.new == nil || Comparison.shownPath(file.path) != file.path ? nil : (new ?? old).map(Version.init)
+            return .init(content: content, isAdded: old == nil, isDeleted: new == nil, version: version)
+        }
         func compare(isMarkdown: Bool = false, isProse: Bool = false, _ text: (Data) -> String?) -> Section {
             switch (old.map(text), new.map(text)) {
             case (nil, let new??): return section(.text(TextDiff(new, kind: .added), isMarkdown: isMarkdown, isProse: isProse))
@@ -312,26 +403,24 @@ final class DiffController: NSViewController, NoteContentController, WKNavigatio
     // MARK: The page
 
     private func render(top: Bool) {
-        guard comparison != nil else { return }
-        let body = body
-        guard top || body != lastBody else { finished(); return }
-        lastBody = body
         isRendering = true
-        pending = (body, top || pending?.top == true)
+        pendingTop = top || pendingTop == true
         renderPending()
     }
 
-    private var body: String {
+    /// Under the last file.
+    private var more: String {
         guard let comparison else { return "" }
-        var body = zip(comparison.files, sections).enumerated().map { html($0, $1.0, $1.1) }.joined()
-        if comparison.files.count > sections.count { body += "<p class=\"more\">Showing the first \(sections.count) of \(comparison.files.count) files.</p>" }
-        return body
+        let count = min(comparison.files.count, Self.maxFiles)
+        if !isComplete { return "<p class=\"more\">Loading \(count - sections.count) more files\u{2026}</p>" }
+        return comparison.files.count > count ? "<p class=\"more\">Showing the first \(count) of \(comparison.files.count) files.</p>" : ""
     }
 
     private func renderPending() {
-        guard shellLoaded, let (body, top) = pending else { return }
-        pending = nil
-        let script = "render(\(SearchResultsController.json(SearchResultsHTML.variables)), \(SearchResultsController.json(body)), \(top))"
+        guard shellLoaded, let top = pendingTop else { return }
+        pendingTop = nil
+        let json = SearchResultsController.json
+        let script = "render(\(json(SearchResultsHTML.variables)), \(json(sections.map(\.html).joined())), \(json(more)), \(buttons), \(top)); null"
         webView.evaluateJavaScript(script) { [weak self] _, error in
             MainActor.assumeIsolated {
                 if let error { NSLog("Yomi: rendering a difference failed: \(error)") }
@@ -341,7 +430,7 @@ final class DiffController: NSViewController, NoteContentController, WKNavigatio
     }
 
     private func finished() {
-        guard pending == nil else { return }
+        guard pendingTop == nil else { return }
         isRendering = false
         let callbacks = readyCallbacks
         readyCallbacks = []
@@ -362,14 +451,14 @@ final class DiffController: NSViewController, NoteContentController, WKNavigatio
         }
     }
 
-    private func html(_ index: Int, _ file: Comparison.File, _ section: Section) -> String {
+    nonisolated private static func html(_ index: Int, _ file: Comparison.File, _ section: Section, showsSource: Bool) -> String {
         let escape = SearchResultsHTML.escape
         var name = escape(Comparison.shownPath(file.path))
         if file.oldPath != file.path { name = "\(escape(Comparison.shownPath(file.oldPath))) → \(name)" }
         let state = section.isAdded ? "Added" : section.isDeleted ? "Deleted" : ""
         var buttons = ""
         if case .other(.some, _) = section.content { buttons += "<a class=\"button\" href=\"yomi-diff:old:\(index)\">Open Old Version</a>" }
-        buttons += "<span id=\"restore\(index)\" class=\"restore\">\(restoreButton(index))</span>"
+        buttons += "<span id=\"restore\(index)\" class=\"restore\"></span>"
         let body: String
         switch section.content {
         case .text(let diff, let isMarkdown, let isProse):
@@ -384,24 +473,24 @@ final class DiffController: NSViewController, NoteContentController, WKNavigatio
                 } else if let png = NSImage(data: data)?.tiffRepresentation.flatMap({ NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }) {
                     shown = "<img src=\"data:image/png;base64,\(png.base64EncodedString())\">"
                 }
-                return "<figure><figcaption>\(label)  ·  \(Self.size(data.count))</figcaption>\(shown)</figure>"
+                return "<figure><figcaption>\(label)  ·  \(size(data.count))</figcaption>\(shown)</figure>"
             }
             body = "<div class=\"images\">\(image(old, "Before"))\(image(new, "After"))</div>"
         case .other(let old, let new):
-            let sizes = [old.map { "Before: \(Self.size($0))" }, new.map { "After: \(Self.size($0))" }].compactMap { $0 }.joined(separator: "  ·  ")
+            let sizes = [old.map { "Before: \(size($0))" }, new.map { "After: \(size($0))" }].compactMap { $0 }.joined(separator: "  ·  ")
             body = "<p class=\"note\">\(sizes)</p>"
         case .failed(let message): body = "<p class=\"note\">\(escape(message))</p>"
         }
         return "<section><div class=\"hdr\"><span class=\"title\">\(name)</span><span class=\"path\">\(state)</span><span class=\"count\">\(buttons)</span></div>\(body)</section>"
     }
 
-    private static func size(_ bytes: Int) -> String { Int64(bytes).formatted(.byteCount(style: .file)) }
+    nonisolated private static func size(_ bytes: Int) -> String { Int64(bytes).formatted(.byteCount(style: .file)) }
 
     /// Unchanged lines around a change that are shown.
-    private static let context = 3
-    private static let maxLines = 5000
+    nonisolated private static let context = 3
+    nonisolated private static let maxLines = 5000
 
-    private func html(_ diff: TextDiff, isMarkdown: Bool, isProse: Bool) -> String {
+    nonisolated private static func html(_ diff: TextDiff, isMarkdown: Bool, isProse: Bool) -> String {
         if diff.isEmpty { return "<p class=\"note\">No differences in the text.</p>" }
         // What a line is depends on those before it in its version.
         let old = isMarkdown ? SearchExcerpt.classify(diff.lines.filter { $0.kind == .removed || $0.kind == .same }.map(\.text)) : []
@@ -414,13 +503,13 @@ final class DiffController: NSViewController, NoteContentController, WKNavigatio
         }
         var out = "<div class=\"body \(isProse ? "prose" : "plain")\">"
         var i = 0
-        let lines = diff.lines.prefix(Self.maxLines)
+        let lines = diff.lines.prefix(maxLines)
         while i < lines.count {
             guard lines[i].kind == .same else { out += row(lines[i]); i += 1; continue }
             var end = i
             while end < lines.count, lines[end].kind == .same { end += 1 }
             // Long unchanged parts fold.
-            let (first, last) = (i == 0 ? i : min(i + Self.context, end), end == lines.count ? end : max(end - Self.context, i))
+            let (first, last) = (i == 0 ? i : min(i + context, end), end == lines.count ? end : max(end - context, i))
             if last - first > 2 {
                 out += lines[i..<first].map(row).joined()
                 out += "<details><summary>\(last - first) unchanged lines</summary>\(lines[first..<last].map(row).joined())</details>"
@@ -473,7 +562,7 @@ final class DiffController: NSViewController, NoteContentController, WKNavigatio
     section { border-top: 1px solid var(--sep); padding-bottom: 18px; }
     .hdr { padding: 9px 24px; background: rgba(255,255,255,.05); position: sticky; top: 0; backdrop-filter: blur(20px); z-index: 1; }
     .title { font-size: 13px; }
-    .count { display: flex; gap: 6px; }
+    .count { display: flex; gap: 6px; min-height: 20px; }
     .button { font-size: 11px; line-height: 20px; color: var(--text); background: rgba(255,255,255,.12); border-radius: 5px; padding: 0 8px; }
     .restore { display: contents; } .current { line-height: 20px; }
     .button:hover { background: rgba(255,255,255,.2); }
@@ -493,11 +582,23 @@ final class DiffController: NSViewController, NoteContentController, WKNavigatio
     .images { display: flex; gap: 20px; padding: 14px 24px 0; }
     figure { margin: 0; flex: 1 1 0; min-width: 0; } figcaption { color: var(--muted); font-size: 12px; margin-bottom: 8px; }
     img { max-width: 100%; border: 1px solid var(--sep); }
-    </style></head><body><div id="root"></div><script>
-    function render(vars, html, top) {
+    </style></head><body><div id="root"></div><div id="more"></div><script>
+    function setButtons(buttons) {
+      buttons.forEach((html, i) => {
+        const e = document.getElementById('restore' + i);
+        if (e && e.innerHTML !== html) e.innerHTML = html;
+      });
+    }
+    function add(html, more, buttons) {
+      document.getElementById('root').insertAdjacentHTML('beforeend', html);
+      document.getElementById('more').innerHTML = more;
+      setButtons(buttons);
+    }
+    function render(vars, html, more, buttons, top) {
       for (const k in vars) document.documentElement.style.setProperty(k, vars[k]);
       const y = window.scrollY;
-      document.getElementById('root').innerHTML = html;
+      document.getElementById('root').innerHTML = '';
+      add(html, more, buttons);
       window.scrollTo(0, top ? 0 : y);
     }
     </script></body></html>

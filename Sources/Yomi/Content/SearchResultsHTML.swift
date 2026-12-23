@@ -154,11 +154,11 @@ struct SearchResultsHTML {
     }
 
     /// Private-use characters mark matches through escaping and markdown.
-    private static let markStart = "\u{E000}", markEnd = "\u{E001}"
+    nonisolated private static let markStart = "\u{E000}", markEnd = "\u{E001}"
 
     private func marked(_ text: String) -> String { Self.marked(text, pattern.ranges(in: text)) }
 
-    private static func marked(_ text: String, _ ranges: [NSRange]) -> String {
+    nonisolated private static func marked(_ text: String, _ ranges: [NSRange]) -> String {
         let ns = NSMutableString(string: text)
         for range in ranges.reversed() {
             ns.insert(markEnd, at: range.upperBound)
@@ -178,7 +178,7 @@ struct SearchResultsHTML {
         return Self.unmark(markdown ? Self.formatted(html) : html)
     }
 
-    private static func formatted(_ escaped: String) -> String {
+    nonisolated private static func formatted(_ escaped: String) -> String {
         inlineRules.reduce(escaped) { html, rule in
             rule.0.stringByReplacingMatches(in: html, range: NSRange(location: 0, length: (html as NSString).length), withTemplate: rule.1)
         }
@@ -186,7 +186,7 @@ struct SearchResultsHTML {
 
     /// The classes and contents of a line of markdown, drawn as in the note,
     /// with `marks` marked. As it's written without a `kind`.
-    static func line(_ text: String, kind: SearchExcerpt.Kind?, marks: [NSRange]) -> (classes: String, html: String) {
+    nonisolated static func line(_ text: String, kind: SearchExcerpt.Kind?, marks: [NSRange]) -> (classes: String, html: String) {
         let marked = marked(text, marks)
         func drawn(_ text: String) -> String { unmark(formatted(escape(text))) }
         switch kind {
@@ -201,7 +201,7 @@ struct SearchResultsHTML {
         }
     }
 
-    private static let inlineRules: [(NSRegularExpression, String)] = [
+    nonisolated private static let inlineRules: [(NSRegularExpression, String)] = [
         ("`([^`]+)`", "<code>$1</code>"),
         ("!\\[\\[([^\\]|]+)(?:\\|[^\\]]*)?\\]\\]", "<span class=\"wl\">$1</span>"),
         ("\\[\\[[^\\]|]+\\|([^\\]]+)\\]\\]", "<span class=\"wl\">$1</span>"),
@@ -214,17 +214,17 @@ struct SearchResultsHTML {
         ("~~(.+?)~~", "<s>$1</s>"),
     ].map { (try! NSRegularExpression(pattern: $0.0), $0.1) }
 
-    static func escape(_ s: String) -> String {
+    nonisolated static func escape(_ s: String) -> String {
         s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
     }
 
-    private static func unmark(_ s: String) -> String {
+    nonisolated private static func unmark(_ s: String) -> String {
         s.replacingOccurrences(of: markStart, with: "<mark>").replacingOccurrences(of: markEnd, with: "</mark>")
     }
 
     /// Headings and quotes without their `#` / `>` markers.
-    private static func stripMarkers(_ text: String, kind: SearchExcerpt.Kind) -> String {
+    nonisolated private static func stripMarkers(_ text: String, kind: SearchExcerpt.Kind) -> String {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         switch kind {
         case .heading:
@@ -237,7 +237,7 @@ struct SearchResultsHTML {
     }
 
     /// `- item` → `• item`; numbered items keep their number.
-    private static func listMarker(_ text: String) -> String {
+    nonisolated private static func listMarker(_ text: String) -> String {
         let indent = text.prefix(while: { $0 == " " || $0 == "\t" })
         let rest = text.dropFirst(indent.count)
         for marker in ["- [ ] ", "- [x] ", "- ", "* ", "+ "] where rest.hasPrefix(marker) {
