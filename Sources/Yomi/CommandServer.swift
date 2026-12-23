@@ -469,6 +469,8 @@ final class CommandServer {
     }
 
     private func current(in library: LibrarySnapshot) throws -> Current {
+        // The file is what's read next.
+        workspace.flushDocuments()
         guard let content = windows.front?.content else { throw CommandProblem("No note is open.") }
         if let search = content.search { return Current(search: search.query.text) }
         guard let url = content.fileURL else { throw CommandProblem("No note is open.") }

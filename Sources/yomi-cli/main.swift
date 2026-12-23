@@ -56,6 +56,11 @@ do { call = try CommandLineCall.parse(Array(CommandLine.arguments.dropFirst())) 
 do {
     switch call {
     case .help(let command): print(CommandLineCall.help(for: command))
+    case .skill: print(AgentSkill.guide)
+    case .installSkill(let folder):
+        let folders = folder.map { [URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath)] }
+            ?? AgentSkill.folders(home: FileManager.default.homeDirectoryForCurrentUser, environment: ProcessInfo.processInfo.environment)
+        for folder in folders { print(try AgentSkill.install(in: folder).path) }
     case .run(let command, let asJSON):
         let reply = try ask(.init(command, asJSON: asJSON, directory: FileManager.default.currentDirectoryPath))
         if !reply.output.isEmpty { print(reply.output) }

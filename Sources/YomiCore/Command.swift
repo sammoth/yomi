@@ -126,6 +126,10 @@ public enum CommandLineCall: Equatable, Sendable {
     /// About one command, or all of them.
     case help(String?)
     case run(Command, asJSON: Bool)
+    /// Prints the guide for agents.
+    case skill
+    /// Tells agents about it: in this folder of skills, or where they look.
+    case installSkill(String?)
 
     private struct Guide {
         let name, summary, details: String
@@ -191,7 +195,7 @@ public enum CommandLineCall: Equatable, Sendable {
             Usage: yomi current [--json]
 
             Prints the open note with the caret's line, as in Plan.md:42, then the
-            selected text, if there is any. With --json: note, path, line, selection,
+            selected text, if there is any. What\u{2019}s been typed is saved first. With --json: note, path, line, selection,
             isInNeovim, search.
             """),
         Guide(name: "search", summary: "Find notes by what\u{2019}s in them", details: """
@@ -266,6 +270,20 @@ public enum CommandLineCall: Equatable, Sendable {
             Example:
               yomi move Ideas "Old plan" Work/Archive
             """),
+        Guide(name: "skill", summary: "Print a guide to all this for agents", details: """
+            Usage: yomi skill [--install [--in <folder>]]
+
+            Prints how an agent, such as Claude Code or Codex, should use this command.
+
+              --install       add a skill that tells agents to read it, in ~/.claude/skills
+                              and ~/.agents/skills, for the agents that are found
+              --in <folder>   in this folder of skills instead, such as a project\u{2019}s
+                              .claude/skills
+
+            Examples:
+              yomi skill --install
+              yomi skill --install --in .claude/skills
+            """),
     ]
 
     public static func help(for command: String?) -> String {
@@ -313,6 +331,11 @@ public enum CommandLineCall: Equatable, Sendable {
             words.removeFirst()
             return word
         }
+        /// Nothing may be left.
+        func finish() throws {
+            if let extra = flags.sorted().first ?? values.keys.sorted().first { throw CommandProblem("yomi \(name) has no option \(extra).") }
+            if let extra = words.first { throw CommandProblem("yomi \(name) doesn\u{2019}t take \u{201C}\(extra)\u{201D} as well. Put quotes around names with spaces.") }
+        }
         func limit() throws -> Int? {
             try values.removeValue(forKey: "--limit").map {
                 guard let number = Int($0), number > 0 else { throw CommandProblem("--limit is a number from 1.") }
@@ -321,6 +344,11 @@ public enum CommandLineCall: Equatable, Sendable {
         }
         let command: Command
         switch name {
+        case "skill":
+            let installs = take("--install"), folder = values.removeValue(forKey: "--in")
+            if folder != nil, !installs { throw CommandProblem("--in goes with --install.") }
+            try finish()
+            return installs ? .installSkill(folder) : .skill
         case "open":
             var open = Command.Open(note: try one("a note"))
             let places: [(String, Command.Destination)] = [("--tab", .tab), ("--right", .right), ("--down", .down), ("--window", .window)]
@@ -385,8 +413,7 @@ public enum CommandLineCall: Equatable, Sendable {
             command = .layout(layout)
         default: throw unknown(name)
         }
-        if let extra = flags.sorted().first ?? values.keys.sorted().first { throw CommandProblem("yomi \(name) has no option \(extra).") }
-        if let extra = words.first { throw CommandProblem("yomi \(name) doesn\u{2019}t take \u{201C}\(extra)\u{201D} as well. Put quotes around names with spaces.") }
+        try finish()
         return .run(command, asJSON: asJSON)
     }
 

@@ -17,3 +17,4 @@ fi
 mkdir -p "$folder"
 ln -sfn "$program" "$folder/yomi"
 echo "Linked $folder/yomi to $program"
+echo "To tell agents about it: yomi skill --install"
