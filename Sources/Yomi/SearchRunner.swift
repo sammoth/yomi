@@ -8,8 +8,9 @@ final class SearchRunner {
     private var task: Task<Void, Never>?
     private var generation = 0
 
-    /// Hits come newest note first. With `note`, only that one is searched.
-    func run(_ pattern: SearchPattern, note: String? = nil, in snapshot: LibrarySnapshot, then done: @escaping @MainActor ([NoteSearch.Hit]) -> Void) {
+    /// Hits come newest note first. With `note`, only that one is searched,
+    /// and with `folder` only the notes in that notes folder.
+    func run(_ pattern: SearchPattern, note: String? = nil, folder: String? = nil, in snapshot: LibrarySnapshot, then done: @escaping @MainActor ([NoteSearch.Hit]) -> Void) {
         cancel()
         let generation = generation
         // Detached so cancelling it stops the search loop itself.
@@ -19,7 +20,7 @@ final class SearchRunner {
                 found = snapshot.entries.first { $0.id == note }
                     .flatMap { NoteSearch.search(pattern, in: $0, text: snapshot.texts[note] ?? "") }.map { [$0] } ?? []
             } else {
-                let entries = snapshot.entries.sorted { $0.modified > $1.modified }
+                let entries = snapshot.entries(in: folder).sorted { $0.modified > $1.modified }
                 found = NoteSearch.search(pattern, entries: entries, texts: snapshot.texts)
             }
             await self?.finish(generation, found, done)

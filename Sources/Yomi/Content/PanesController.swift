@@ -367,7 +367,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
     func closeTabs(in folder: NotesFolder) {
         for content in all {
             let url = content.fileURL ?? content.search?.query.note.map { URL(fileURLWithPath: $0) }
-            if url.flatMap(folder.relativePath(of:)) != nil || content.missing.flatMap(workspace.folder(of:)) === folder { contentFileVanished(content) }
+            if url.flatMap(folder.relativePath(of:)) != nil || content.search?.query.folder == folder.url.path || content.missing.flatMap(workspace.folder(of:)) === folder { contentFileVanished(content) }
         }
     }
 
@@ -545,8 +545,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
             onLeftNote?()
         }
         for tab in tabs {
-            let (title, icon) = Self.label(for: content(for: tab))
-            bonsplit.updateTab(tab, title: title, icon: .some(icon))
+            updateLabel(of: tab)
         }
         updateTabBar()
 
@@ -569,8 +568,25 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
         if bonsplit.configuration.tabBarVisibility != visibility { bonsplit.configuration.tabBarVisibility = visibility }
     }
 
+    private func updateLabel(of tab: TabID) {
+        let content = content(for: tab)
+        let (title, icon) = Self.label(for: content)
+        let color: FolderColor?
+        if let search = content.search, search.query.note == nil {
+            color = workspace.folders.count > 1 ? workspace.folder(at: search.query.folder)?.color : nil
+        } else {
+            color = (content.fileURL ?? content.search?.query.note.map { URL(fileURLWithPath: $0) }).flatMap(workspace.color(of:))
+        }
+        bonsplit.updateTab(tab, title: title, icon: .some(icon), iconColorHex: .some(color?.hex))
+    }
+
+    /// The notes folders' names or colours may have changed.
+    func updateLabels() {
+        if !isRestoring { bonsplit.allTabIds.forEach(updateLabel(of:)) }
+    }
+
     private static func label(for content: ContentViewController) -> (String, String?) {
-        if let search = content.search { return (search.query.title, "magnifyingglass") }
+        if let search = content.search { return (search.searchTitle, "magnifyingglass") }
         if let missing = content.missing { return (SearchQuery.name(ofNote: missing.searchNote ?? missing.path), "questionmark.folder") }
         guard let url = content.fileURL else { return (content.isShowingNeovim ? "Neovim" : "No note", content.isShowingNeovim ? "terminal" : nil) }
         let kind = NoteKind(url: url)
@@ -740,12 +756,13 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
     private weak var jumpPanel: JumpPanel?
 
     /// ⌘P, over the panes; again closes it. `entries` in the order to offer.
-    func toggleJumpPanel(entries: [NoteEntry]) {
+    /// Offers `entries`, all in `folder` if there is one.
+    func toggleJumpPanel(entries: [NoteEntry], in folder: NotesFolder?) {
         if let jumpPanel { jumpPanel.cancel(); return }
         // The search field's text is edited by a shared text view.
         let responder = view.window?.firstResponder
         let before = (responder as? NSTextView)?.isFieldEditor == true ? (responder as? NSTextView)?.delegate as? NSView : responder as? NSView
-        let panel = JumpPanel(entries: entries, place: workspace.place(of:))
+        let panel = JumpPanel(entries: entries, place: folder == nil ? workspace.place(of:) : \.folderPath, folder: folder?.name)
         panel.onPick = { [weak self] url, destination in
             self?.open(url, in: destination)
             self?.focusActiveTab()

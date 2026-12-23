@@ -7,6 +7,9 @@ final class NotesFolder {
     /// With symlinks resolved.
     let url: URL
     private(set) var name: String
+    /// Set by the workspace, unlike the others' unless one was chosen.
+    var color: FolderColor?
+    var chosenColor: FolderColor?
     /// Nil until it's been read.
     private(set) var snapshot: FolderSnapshot?
     /// It isn't there: its disk isn't connected, say.

@@ -5,10 +5,12 @@ public struct LibrarySnapshot: Sendable {
     public struct Folder: Sendable {
         /// What it goes by, unlike the others' names.
         public let name: String
+        public let color: FolderColor
         public let content: FolderSnapshot
 
-        public init(name: String, content: FolderSnapshot) {
+        public init(name: String, color: FolderColor = .blue, content: FolderSnapshot) {
             self.name = name
+            self.color = color
             self.content = content
         }
     }
@@ -33,6 +35,15 @@ public struct LibrarySnapshot: Sendable {
     public func place(of entry: NoteEntry) -> String {
         guard folders.count > 1, let folder = folder(of: entry) else { return entry.folderPath }
         return entry.folderPath.isEmpty ? folder.name : folder.name + "/" + entry.folderPath
+    }
+
+    /// The colour of the notes folder a note is in, if there are several.
+    public func color(of entry: NoteEntry) -> FolderColor? { folders.count > 1 ? folder(of: entry)?.color : nil }
+
+    /// The notes in one notes folder, by its path, or in all of them.
+    public func entries(in root: String?) -> [NoteEntry] {
+        guard let root else { return entries }
+        return folders.first { $0.content.root.path == root }?.content.entries ?? []
     }
 
     /// Names for notes folders: their own, with the folder they're in when

@@ -416,9 +416,8 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         menu.addItem(withTitle: "New Folder", action: #selector(newFolderClicked), keyEquivalent: "").target = self
         guard let node = clickedNode else { return }
         menu.addItem(.separator())
-        if node.notesFolder != nil {
-            menu.addItem(withTitle: "Show in Finder", action: #selector(revealClicked), keyEquivalent: "").target = self
-            menu.addItem(withTitle: "Remove from Sidebar", action: #selector(removeFolderClicked), keyEquivalent: "").target = self
+        if let folder = node.notesFolder {
+            menu.addItems(for: folder, in: workspace, actions: actions)
             return
         }
         menu.addItem(withTitle: "Rename…", action: #selector(renameClicked), keyEquivalent: "").target = self
@@ -450,7 +449,6 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         rows.compactMap { outlineView.item(atRow: $0) as? TreeNode }.filter { $0.notesFolder == nil }.map(\.url)
     }
 
-    @objc private func removeFolderClicked() { if let folder = clickedNode?.notesFolder { actions?.removeNotesFolder(folder) } }
 }
 
 final class TreeCellView: NSTableCellView {
@@ -493,6 +491,7 @@ final class TreeCellView: NSTableCellView {
         shown = (node.displayName, pattern, node.notesFolder?.isMissing ?? false)
         applyText()
         imageView?.image = Self.icon(for: node)
+        imageView?.symbolConfiguration = node.notesFolder?.color.map { Self.iconConfiguration.applying(.init(paletteColors: [$0.color])) } ?? Self.iconConfiguration
         toolTip = node.notesFolder.map { $0.isMissing ? "\($0.url.path) isn\u{2019}t available now" : $0.url.path } ?? node.url.lastPathComponent
         imageView?.alphaValue = node.notesFolder?.isMissing == true ? 0.4 : 1
     }

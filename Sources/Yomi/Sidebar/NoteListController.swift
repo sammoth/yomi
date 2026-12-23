@@ -11,6 +11,10 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
     var onSelect: ((URL) -> Void)?
     weak var actions: FileActions?
     private(set) var selectedURL: URL?
+    /// The only notes folder whose notes are listed, by its path.
+    var folder: String? {
+        didSet { if folder != oldValue { reload() } }
+    }
     private var isSelectingProgrammatically = false
     /// While searching: the matching notes by path, and what they match.
     private var searchHits: [String: NoteSearch.Hit]?
@@ -83,7 +87,7 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
 
     func reload() {
         _ = view
-        notes = (workspace.snapshot?.entries ?? [])
+        notes = (workspace.snapshot?.entries(in: folder) ?? [])
             .filter { $0.kind.isNote && (searchHits == nil || searchHits?[$0.id] != nil) }
             .sorted {
                 if searchHits != nil { return searchRanks[$0.id] ?? .max < searchRanks[$1.id] ?? .max }
@@ -143,7 +147,9 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let cell = tableView.makeView(withIdentifier: NoteCellView.identifier, owner: nil) as? NoteCellView ?? NoteCellView()
         let entry = notes[row]
-        cell.configure(with: entry, place: workspace.place(of: entry), snippet: searchHits?[entry.id]?.snippet, pattern: pattern)
+        // With one folder's notes there's no need to say which.
+        cell.configure(with: entry, place: folder == nil ? workspace.place(of: entry) : entry.folderPath,
+                       color: folder == nil ? workspace.snapshot?.color(of: entry) : nil, snippet: searchHits?[entry.id]?.snippet, pattern: pattern)
         return cell
     }
 
@@ -353,12 +359,20 @@ final class NoteCellView: NSTableCellView {
     required init?(coder: NSCoder) { fatalError() }
 
     /// While searching, `snippet` replaces the preview and matches are highlighted.
-    func configure(with entry: NoteEntry, place: String, snippet: String? = nil, pattern: SearchPattern = .none) {
+    func configure(with entry: NoteEntry, place: String, color: FolderColor?, snippet: String? = nil, pattern: SearchPattern = .none) {
         shown = (entry, snippet, pattern)
         applyText()
         let folder = place
         let date = Self.format(entry.modified)
-        meta.stringValue = folder.isEmpty ? date : "\(date)  ·  \(folder)"
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        let text = NSMutableAttributedString(string: folder.isEmpty ? date : "\(date)  ·  \(folder)", attributes: [
+            .font: Self.metaFont, .foregroundColor: NSColor.tertiaryLabelColor, .paragraphStyle: paragraph])
+        if let color {
+            text.insert(NSAttributedString(string: "\u{25CF}  ", attributes: [
+                .font: NSFont.systemFont(ofSize: 8), .baselineOffset: 1, .foregroundColor: color.color, .paragraphStyle: paragraph]), at: 0)
+        }
+        meta.attributedStringValue = text
         toolTip = place.isEmpty ? entry.relativePath : place + "/" + entry.url.lastPathComponent
     }
 

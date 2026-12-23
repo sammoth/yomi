@@ -40,6 +40,7 @@ final class AppWindows {
             controller.recentPaths = source.recentPaths
             controller.placeBeside(source)
             controller.sidebar.show(source.sidebar.mode, remember: false)
+            controller.sidebar.limit(to: source.sidebar.limit)
         }
         controller.showWindow(nil)
         if let url {

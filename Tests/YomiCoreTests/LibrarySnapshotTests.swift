@@ -26,6 +26,22 @@ import Testing
         #expect(library.place(of: library.entries[0]) == "Inbox")
     }
 
+    @Test func oneFolderOfSeveral() {
+        let library = LibrarySnapshot([folder("Home", "/a/Home", ["Top.md": "top"]), folder("Work", "/b/Work", ["Top.md": "top", "B.md": "b"])])
+        #expect(library.entries(in: "/b/Work").map(\.id) == ["/b/Work/B.md", "/b/Work/Top.md"])
+        #expect(library.entries(in: nil).count == 3)
+        #expect(library.entries(in: "/c/Gone").isEmpty)
+    }
+
+    @Test func colorsAreUnlikeUnlessChosen() {
+        #expect(FolderColor.assign(chosen: [nil, nil, nil], before: [nil, nil, nil]) == [.blue, .orange, .green])
+        #expect(FolderColor.assign(chosen: [nil, .blue], before: [.blue, nil]) == [.orange, .blue])
+        #expect(FolderColor.assign(chosen: [nil, nil], before: [.pink, .pink]) == [.pink, .blue])
+        #expect(FolderColor.assign(chosen: [.red, .red], before: [nil, nil]) == [.red, .red])
+        let many = [FolderColor?](repeating: nil, count: 10)
+        #expect(Set(FolderColor.assign(chosen: many, before: many).prefix(8)).count == 8)
+    }
+
     @Test func namesAreUnlike() {
         func names(_ paths: String...) -> [String] { LibrarySnapshot.names(for: paths.map { URL(fileURLWithPath: $0) }) }
         #expect(names("/a/Home", "/a/Work") == ["Home", "Work"])

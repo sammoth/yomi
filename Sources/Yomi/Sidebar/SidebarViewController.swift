@@ -36,6 +36,7 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
     let searchField = SearchField()
     /// Under the search field: what's wrong with a regular expression.
     private let problemLabel = NSTextField(labelWithString: "")
+    private let strip = FolderStrip()
     /// Git status at the foot of the sidebar; hidden outside a repository.
     let statusButton = NSButton(title: "", target: nil, action: nil)
     private let workspace: Workspace
@@ -45,7 +46,10 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
     /// no good yet leaves the one before.
     private(set) var pattern = SearchPattern.none
     /// What's in the search field.
-    var query: SearchQuery { .init(searchField.stringValue.trimmingCharacters(in: searchField.mode == .regex ? [] : .whitespaces), mode: searchField.mode) }
+    var query: SearchQuery {
+        .init(searchField.stringValue.trimmingCharacters(in: searchField.mode == .regex ? [] : .whitespaces), mode: searchField.mode,
+              folder: listedFolder?.url.path)
+    }
     /// After every search (and when it's cleared, with an empty one).
     var onSearch: ((SearchPattern) -> Void)?
     /// Return in the search field.
@@ -66,6 +70,12 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
         list = NoteListController(workspace: workspace)
         tree = FolderTreeController(workspace: workspace)
         super.init(nibName: nil, bundle: nil)
+        strip.onPick = { [weak self] in self?.limit(to: $0?.url.path) }
+        strip.menuForFolder = { [weak self] folder in
+            let menu = NSMenu()
+            if let self { menu.addItems(for: folder, in: self.workspace, actions: self.actions) }
+            return menu
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(workspaceDidChange),
                                                name: Workspace.didChange, object: workspace)
     }
@@ -99,10 +109,11 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
         problemLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         problemLabel.isHidden = true
         // Gives the label's room back while it's hidden.
-        let search = NSStackView(views: [searchField, problemLabel])
+        let search = NSStackView(views: [searchField, problemLabel, strip])
         search.orientation = .vertical
         search.alignment = .leading
         search.spacing = 4
+        search.setCustomSpacing(7, after: searchField)
         search.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(search)
 
@@ -122,6 +133,7 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
             search.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
             search.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
             searchField.widthAnchor.constraint(equalTo: search.widthAnchor),
+            strip.widthAnchor.constraint(equalTo: search.widthAnchor),
             container.topAnchor.constraint(equalTo: search.bottomAnchor, constant: 6),
             container.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             container.trailingAnchor.constraint(equalTo: root.trailingAnchor),
@@ -144,6 +156,7 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
         let (visible, hidden): (NSViewController, NSViewController) = newMode == .list ? (list, tree) : (tree, list)
         hidden.view.removeFromSuperview()
         if visible.view.superview == nil { pin(visible.view, to: container) }
+        updateLimit()
         view.window?.makeFirstResponder(newMode == .list ? list.tableView : tree.outlineView)
     }
 
@@ -152,6 +165,7 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
     }
 
     func reload() {
+        updateLimit()
         list.reload()
         tree.reload()
     }
@@ -174,6 +188,37 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
             .font: NSFont.systemFont(ofSize: 11),
             .foregroundColor: isError ? NSColor.systemOrange : NSColor.secondaryLabelColor])
         statusButton.toolTip = detail
+    }
+
+    // MARK: One folder's notes
+
+    /// The notes folder the list was limited to, by its path. Folders view
+    /// has them all, and leaves it for when the list is back.
+    private(set) var limit: String?
+
+    /// The one it's limited to now.
+    var listedFolder: NotesFolder? { mode == .list && workspace.folders.count > 1 ? workspace.folder(at: limit) : nil }
+
+    /// Lists only the notes in one notes folder, or all of them; searching
+    /// and Go to Note do the same.
+    func limit(to path: String?) {
+        guard path != limit else { return }
+        limit = path
+        updateLimit()
+        limitChanged?()
+    }
+
+    var limitChanged: (() -> Void)?
+
+    private func updateLimit() {
+        if limit != nil, !workspace.folders.isEmpty, workspace.folder(at: limit) == nil { limit = nil }
+        strip.isHidden = mode != .list || workspace.folders.count < 2
+        strip.show(workspace.folders, selected: listedFolder)
+        searchField.placeholderString = listedFolder.map { "Search \($0.name)" } ?? "Search"
+        let folder = listedFolder?.url.path
+        guard folder != list.folder else { return }
+        list.folder = folder
+        if !pattern.isEmpty { search() }
     }
 
     private var notesView: NSView { mode == .list ? list.tableView : tree.outlineView }
@@ -208,7 +253,12 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
     }
 
     @objc private func workspaceDidChange() {
-        guard !pattern.isEmpty else { return }
+        updateLimit()
+        if !pattern.isEmpty { search() }
+    }
+
+    /// Again, after a change to what's searched.
+    private func search() {
         let typed = query.pattern
         runSearch(typed.problem == nil ? typed : pattern)
         show(typed.problem)
@@ -226,7 +276,7 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
             return
         }
         guard new.problem == nil else { runner.cancel(); return }
-        runner.run(new, in: snapshot) { [weak self] found in
+        runner.run(new, folder: listedFolder?.url.path, in: snapshot) { [weak self] found in
             guard let self else { return }
             show(new.problem)
             guard new.problem == nil else { return }

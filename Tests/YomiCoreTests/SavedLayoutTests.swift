@@ -52,4 +52,14 @@ import Testing
         #expect(try SavedWindow.decode(JSONEncoder().encode(pane("a.md"))) == [SavedWindow(layout: pane("a.md"))])
         #expect(SavedWindow.decode(Data("nonsense".utf8)).isEmpty)
     }
+
+    @Test func aSearchOfOneFolder() throws {
+        let query = SearchQuery("garlic", mode: .fuzzy, folder: "/b/Work")
+        let tab = SavedLayout.Tab(search: query)
+        #expect(try JSONDecoder().decode(SavedLayout.Tab.self, from: JSONEncoder().encode(tab)).query == query)
+        // The folder a searched note is in doesn't limit it to that too.
+        var inNote = SavedLayout.Tab(search: .init("garlic", note: "Budget.md"))
+        inNote.root = "/b/Work"
+        #expect(inNote.query == SearchQuery("garlic", note: "Budget.md"))
+    }
 }

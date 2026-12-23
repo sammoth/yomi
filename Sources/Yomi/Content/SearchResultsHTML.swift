@@ -14,6 +14,7 @@ struct SearchResultsHTML {
 
     /// The folder a note is in, as shown.
     private var place: (NoteEntry) -> String = \.folderPath
+    private var color: (NoteEntry) -> FolderColor? = { _ in nil }
 
     static let maxFiles = 200
     static let maxLines = 3000
@@ -34,13 +35,16 @@ struct SearchResultsHTML {
             return "\u{201C}\(Self.escape(term.text))\u{201D}" + (term.kind == .fuzzy && !isAllFuzzy ? " (allowing typos)" : "")
         }.joined(separator: " ")
         if isAllFuzzy { quoted += ", allowing typos" }
-        let place = query.note.map { Self.escape(SearchQuery.name(ofNote: $0)) }
+        let note = query.note.map { SearchQuery.name(ofNote: $0) }
+        let folder = query.folder.flatMap { path in snapshot?.folders.first { $0.content.root.path == path }?.name }
+        let scope = (note ?? folder).map { " in \(Self.escape($0))" } ?? ""
+        let notes = note == nil ? " in \(hits.count) \(hits.count == 1 ? "note" : "notes")" : ""
         let total = hits.reduce(0) { $0 + $1.matchCount }
         var out = hits.isEmpty
-            ? "<h1 class=\"summary\">No matches\(place.map { " in \($0)" } ?? "") for \(quoted)</h1>"
-            : "<h1 class=\"summary\">\(total) \(total == 1 ? "match" : "matches") in \(place ?? "\(hits.count) \(hits.count == 1 ? "note" : "notes")") for \(quoted)</h1>"
+            ? "<h1 class=\"summary\">No matches\(scope) for \(quoted)</h1>"
+            : "<h1 class=\"summary\">\(total) \(total == 1 ? "match" : "matches")\(notes)\(scope) for \(quoted)</h1>"
 
-        if let snapshot { self.place = snapshot.place(of:) }
+        if let snapshot { (place, color) = (snapshot.place(of:), snapshot.color(of:)) }
         var linesShown = 0
         for hit in hits.prefix(Self.maxFiles) {
             guard let entry = entries[hit.id], linesShown < Self.maxLines else { break }
@@ -77,7 +81,7 @@ struct SearchResultsHTML {
         <section class="note\(hit.lines.isEmpty ? " bare" : "")" data-p="\(Self.escape(entry.id))">
         <div class="hdr"><a class="open" href="\(link(entry.url, first))">\(Self.icon(entry.kind))\
         <span class="title">\(highlighted(entry.title))</span>\
-        <span class="path"><span class="full">\(Self.escape(path))</span><span class="folder">\(Self.escape(folder))</span></span>\
+        <span class="path">\(color(entry).map { "<span class=\"dot\" style=\"background: \($0.hex)\"></span>" } ?? "")<span class="full">\(Self.escape(path))</span><span class="folder">\(Self.escape(folder))</span></span>\
         <span class="count">\(count)</span></a>\
         <span class="badge">\(Self.escape(entry.url.pathExtension.uppercased()))</span><span class="chips">\(chips)</span></div>
         <div class="body \(entry.kind == .plainText ? "plain" : "prose")">
@@ -278,6 +282,7 @@ struct SearchResultsHTML {
     .icon { flex: none; fill: none; stroke: var(--muted); stroke-width: 1.2; }
     .title { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .path { font-size: 12px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+    .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
     .count { margin-left: auto; font-size: 12px; color: rgba(255,255,255,.55); white-space: nowrap; }
     .badge { font-size: 10px; font-weight: 600; line-height: 18px; letter-spacing: .04em; color: var(--muted); background: rgba(255,255,255,.08); border-radius: 4px; padding: 0 6px; }
     /* In a narrow pane the chips give way, not the title: those that don't fit wrap out of sight. */

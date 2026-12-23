@@ -112,13 +112,6 @@ extension SearchPattern.Problem {
 }
 
 extension SearchQuery {
-    /// For a tab or window: what's searched for, and in which note.
-    var title: String {
-        let what = pattern.isEmpty ? "Search" : text
-        guard let note else { return what }
-        return "\(what) in \(Self.name(ofNote: note))"
-    }
-
     static func name(ofNote path: String) -> String {
         let url = URL(fileURLWithPath: path)
         return NoteKind(url: url) == .markdown ? url.deletingPathExtension().lastPathComponent : url.lastPathComponent

@@ -77,6 +77,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         sidebar.actions = self
         sidebar.onSearch = { [weak self] pattern in self?.panes.searchChanged(pattern) }
         sidebar.onShowAllResults = { [weak self] in self?.showSearchResults(nil) }
+        sidebar.limitChanged = { [weak self] in self?.windows.layoutChanged() }
         panes.onChange = { [weak self] in self?.activeTabChanged() }
         panes.onLayoutChange = { [weak self] in self?.windows.layoutChanged() }
         panes.onLeftNote = { [weak self] in self?.git.commitNow() }
@@ -133,7 +134,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         if query.pattern.isEmpty { sidebar.focusSearch() } else { panes.openSearch(query) }
     }
 
-    @objc func newSearchTab(_ sender: Any?) { panes.openSearch(.init("")) }
+    @objc func newSearchTab(_ sender: Any?) { panes.openSearch(.init("", folder: sidebar.listedFolder?.url.path)) }
 
     /// Every match in the active tab's note, in a tab. A few words selected
     /// in the note are what to look for.
@@ -166,6 +167,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             sidebar.select(url)
         }
         if content.isEmpty { sidebar.select(nil) }
+        panes.updateLabels()
         updateTitle()
     }
 
@@ -180,7 +182,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     func saved() -> SavedWindow {
         let isHidden = split.splitViewItems[0].isCollapsed
         return .init(layout: panes.layout(), frame: normalFrame, sidebarWidth: isHidden ? nil : sidebar.view.frame.width,
-                     isSidebarHidden: isHidden, showsFolders: sidebar.mode == .tree)
+                     isSidebarHidden: isHidden, showsFolders: sidebar.mode == .tree, listedFolder: sidebar.limit)
     }
 
     /// Everything but the panes, which want the window on screen first.
@@ -190,6 +192,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         split.splitViewItems[0].isCollapsed = saved.isSidebarHidden
         if let width = saved.sidebarWidth { split.splitView.setPosition(width, ofDividerAt: 0) }
         sidebar.show(saved.showsFolders ? .tree : .list, remember: false)
+        sidebar.limit(to: saved.listedFolder)
     }
 
     /// The frame before full screen, while in it.
@@ -269,13 +272,14 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     @objc func goToNote(_ sender: Any?) {
         let current = content.fileURL?.path
         let rank = Dictionary(recentPaths.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
-        let entries = (workspace.snapshot?.entries ?? []).filter { $0.url.path != current }.sorted { a, b in
+        let folder = sidebar.listedFolder
+        let entries = (workspace.snapshot?.entries(in: folder?.url.path) ?? []).filter { $0.url.path != current }.sorted { a, b in
             let (x, y) = (rank[a.url.path] ?? .max, rank[b.url.path] ?? .max)
             if x != y { return x < y }
             if a.kind.isNote != b.kind.isNote { return a.kind.isNote }
             return a.modified > b.modified
         }
-        panes.toggleJumpPanel(entries: entries)
+        panes.toggleJumpPanel(entries: entries, in: folder)
     }
 
     /// File name (with extension) on the first line, then its folder
@@ -288,7 +292,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         let folders = workspace.folders
         let rootName = url.flatMap { workspace.folder(of: $0)?.name } ?? (folders.count == 1 ? folders[0].name : folders.isEmpty ? "Yomi" : "\(folders.count) folders")
         if let search = content.search {
-            window.title = search.pattern.isEmpty ? search.query.title : "Search: \(search.query.title)"
+            window.title = search.pattern.isEmpty ? search.searchTitle : "Search: \(search.searchTitle)"
             window.subtitle = rootName
         } else if let url = content.current?.fileURL {
             window.title = url.lastPathComponent
@@ -363,7 +367,11 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     @objc func newRichTextNote(_ sender: Any?) { newNote(kind: .richText) }
 
     private func newNote(kind: Workspace.NewNoteKind) {
-        newNote(in: sidebar.folderForNewItems ?? content.current?.fileURL?.deletingLastPathComponent(), kind: kind)
+        // Beside the active note, unless the list doesn't show that folder's.
+        let beside = content.current?.fileURL.flatMap { url in
+            sidebar.listedFolder.map { $0.relativePath(of: url) == nil } == true ? nil : url.deletingLastPathComponent()
+        }
+        newNote(in: sidebar.folderForNewItems ?? beside, kind: kind)
     }
 
     @objc func newFolder(_ sender: Any?) {
@@ -500,9 +508,10 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         }
     }
 
-    /// At the top of the notes folder the active tab's note is in.
+    /// At the top of the notes folder that's listed, or else the one the
+    /// active tab's note is in.
     private var folderForNewItems: URL? {
-        (content.fileURL.flatMap(workspace.folder(of:)) ?? workspace.folders.first { !$0.isMissing } ?? workspace.folders.first)?.url
+        (sidebar.listedFolder ?? content.fileURL.flatMap(workspace.folder(of:)) ?? workspace.folders.first { !$0.isMissing } ?? workspace.folders.first)?.url
     }
 
     func takeDropped(_ urls: [URL]) {

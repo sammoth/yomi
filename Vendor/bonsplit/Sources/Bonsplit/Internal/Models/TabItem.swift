@@ -31,6 +31,9 @@ final class TabItem: Identifiable, Hashable, Codable {
     var title: String
     var hasCustomTitle: Bool
     var icon: String?
+    /// `#RRGGBB`; nil for the color of the title. The host sets it again
+    /// after a tab moves, so it isn't part of what's encoded.
+    var iconColorHex: String?
     var iconImageData: Data?
     var iconAsset: String?
     var kind: String?

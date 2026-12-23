@@ -36,6 +36,7 @@ public indirect enum SavedLayout: Codable, Equatable, Sendable {
         /// From the notes folder. Empty for a search.
         public var path: String
         /// The notes folder it or `searchNote` is in, when there are several.
+        /// For a search without a note, the only one it covers.
         public var root: String?
         /// What a search tab searches for.
         public var search: String?
@@ -56,10 +57,11 @@ public indirect enum SavedLayout: Codable, Equatable, Sendable {
             self.search = search.text
             searchMode = search.mode == .words ? nil : search.mode
             searchNote = search.note
+            root = search.folder
         }
 
         /// The search, in a search tab.
-        public var query: SearchQuery? { search.map { .init($0, mode: searchMode ?? .words, note: searchNote) } }
+        public var query: SearchQuery? { search.map { .init($0, mode: searchMode ?? .words, note: searchNote, folder: searchNote == nil ? root : nil) } }
     }
 
     /// Where in a note: a line and byte column, and how far down the view.
@@ -106,13 +108,16 @@ public struct SavedWindow: Codable, Equatable, Sendable {
     public var isSidebarHidden: Bool
     /// The sidebar shows folders, not the list of notes.
     public var showsFolders: Bool
+    /// The only notes folder whose notes the list shows, by its path.
+    public var listedFolder: String?
 
-    public init(layout: SavedLayout?, frame: String? = nil, sidebarWidth: Double? = nil, isSidebarHidden: Bool = false, showsFolders: Bool = false) {
+    public init(layout: SavedLayout?, frame: String? = nil, sidebarWidth: Double? = nil, isSidebarHidden: Bool = false, showsFolders: Bool = false, listedFolder: String? = nil) {
         self.layout = layout
         self.frame = frame
         self.sidebarWidth = sidebarWidth
         self.isSidebarHidden = isSidebarHidden
         self.showsFolders = showsFolders
+        self.listedFolder = listedFolder
     }
 
     /// The windows saved for a folder, back to front. Before there could be

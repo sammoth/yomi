@@ -818,7 +818,8 @@ struct TabItemView: View {
         let iconTintColor = isSelected
             ? TabBarColors.nsColorActiveText(for: appearance)
             : TabBarColors.nsColorInactiveText(for: appearance)
-        let iconTint = Color(nsColor: iconTintColor)
+        let iconTint = tab.iconColorHex.flatMap { NSColor(bonsplitHex: $0) }
+            .map { Color(nsColor: $0).opacity(isSelected ? 1 : 0.75) } ?? Color(nsColor: iconTintColor)
         let faviconImage = renderedFaviconImage ?? tab.iconImageData.flatMap { NSImage(data: $0) }
 
         Group {

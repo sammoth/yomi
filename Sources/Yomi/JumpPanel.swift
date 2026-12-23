@@ -19,8 +19,9 @@ final class JumpPanel: NSView, NSTextFieldDelegate, NSTableViewDataSource, NSTab
     private var isClosing = false
     private static let rowHeight: CGFloat = 40
 
-    /// `entries` in the order to offer them before anything is typed.
-    init(entries: [NoteEntry], place: (NoteEntry) -> String) {
+    /// `entries` in the order to offer them before anything is typed. They're
+    /// all in the notes folder called `folder`, if that isn't nil.
+    init(entries: [NoteEntry], place: (NoteEntry) -> String, folder: String?) {
         jump = NoteJump(entries, place: place)
         super.init(frame: .zero)
 
@@ -35,7 +36,7 @@ final class JumpPanel: NSView, NSTextFieldDelegate, NSTableViewDataSource, NSTab
         field.drawsBackground = false
         field.focusRingType = .none
         field.font = .systemFont(ofSize: 17)
-        field.placeholderString = "Go to note"
+        field.placeholderString = folder.map { "Go to note in \($0)" } ?? "Go to note"
         field.cell?.usesSingleLineMode = true
         field.cell?.isScrollable = true
         field.delegate = self

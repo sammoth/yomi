@@ -366,6 +366,7 @@ public final class BonsplitController {
     ///   - tabId: The tab to update
     ///   - title: New title (pass nil to keep current)
     ///   - icon: New icon (pass nil to keep current, pass .some(nil) to remove icon)
+    ///   - iconColorHex: New color for the icon, `#RRGGBB` (pass nil to keep current, pass .some(nil) for the title's)
     ///   - iconImageData: New icon image data (pass nil to keep current, pass .some(nil) to remove)
     ///   - iconAsset: New asset-catalog icon name (pass nil to keep current, pass .some(nil) to remove)
     ///   - kind: New tab kind (pass nil to keep current, pass .some(nil) to clear)
@@ -381,6 +382,7 @@ public final class BonsplitController {
         _ tabId: TabID,
         title: String? = nil,
         icon: String?? = nil,
+        iconColorHex: String?? = nil,
         iconImageData: Data?? = nil,
         iconAsset: String?? = nil,
         kind: String?? = nil,
@@ -399,6 +401,7 @@ public final class BonsplitController {
         let didChange =
             title.map { currentTab.title != $0 } ?? false ||
             icon.map { currentTab.icon != $0 } ?? false ||
+            iconColorHex.map { currentTab.iconColorHex != $0 } ?? false ||
             iconImageData.map { currentTab.iconImageData != $0 } ?? false ||
             iconAsset.map { currentTab.iconAsset != $0 } ?? false ||
             kind.map { currentTab.kind != $0 } ?? false ||
@@ -415,6 +418,7 @@ public final class BonsplitController {
 
         if let title, currentTab.title != title { currentTab.title = title }
         if let icon, currentTab.icon != icon { currentTab.icon = icon }
+        if let iconColorHex, currentTab.iconColorHex != iconColorHex { currentTab.iconColorHex = iconColorHex }
         if let iconImageData, currentTab.iconImageData != iconImageData {
             currentTab.iconImageData = iconImageData
         }

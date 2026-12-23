@@ -18,7 +18,7 @@ final class SearchResultsController: NSViewController, NoteContentController, WK
     private let workspace: Workspace
     private let runner = SearchRunner()
     private let searchField = SearchField()
-    /// Says which note a search is limited to; pressing it lifts that.
+    /// Says which note or folder a search is limited to; pressing it lifts that.
     private let noteButton = NSButton(title: "", target: nil, action: nil)
     private var webView: WKWebView!
     private(set) var targets: [(URL, Int)] = []
@@ -100,7 +100,19 @@ final class SearchResultsController: NSViewController, NoteContentController, WK
 
     // MARK: Searching
 
-    /// What's in the search field, and the note it's limited to.
+    /// For a tab or window: what's searched for, and where.
+    var searchTitle: String {
+        let what = pattern.isEmpty ? "Search" : query.text
+        return scope.map { "\(what) in \($0)" } ?? what
+    }
+
+    /// The name of the note or notes folder it's limited to.
+    private var scope: String? {
+        query.note.map(SearchQuery.name(ofNote:))
+            ?? query.folder.map { workspace.folder(at: $0)?.name ?? URL(fileURLWithPath: $0).lastPathComponent }
+    }
+
+    /// What's in the search field, and the note or folder it's limited to.
     private(set) var query = SearchQuery("")
     private(set) var pattern = SearchPattern.none
 
@@ -109,11 +121,12 @@ final class SearchResultsController: NSViewController, NoteContentController, WK
         if searchField.stringValue != query.text { searchField.stringValue = query.text }
         searchField.mode = query.mode
         guard query != self.query else { return }
-        let (oldNote, oldPattern) = (self.query.note, pattern)
+        let (old, oldPattern) = (self.query, pattern)
         self.query = query
         pattern = query.pattern
-        if query.note != oldNote { updateNote() }
-        if pattern != oldPattern || query.note != oldNote {
+        let isElsewhere = query.note != old.note || query.folder != old.folder
+        if isElsewhere { updateNote() }
+        if pattern != oldPattern || isElsewhere {
             startsAtTop = true
             opensNewTab = nil
             run()
@@ -121,7 +134,7 @@ final class SearchResultsController: NSViewController, NoteContentController, WK
         onChange?()
     }
 
-    @objc private func fieldChanged() { search(.init(searchField.stringValue, mode: searchField.mode, note: query.note)) }
+    @objc private func fieldChanged() { search(.init(searchField.stringValue, mode: searchField.mode, note: query.note, folder: query.folder)) }
 
     @objc private func searchEverywhere() {
         search(.init(query.text, mode: query.mode))
@@ -137,9 +150,9 @@ final class SearchResultsController: NSViewController, NoteContentController, WK
     }
 
     private func updateNote() {
-        noteButton.isHidden = query.note == nil
-        noteButton.title = query.note.map { "In \(SearchQuery.name(ofNote: $0))" } ?? ""
-        searchField.placeholderString = query.note == nil ? "Search all notes" : "Search this note"
+        noteButton.isHidden = scope == nil
+        noteButton.title = scope.map { "In \($0)" } ?? ""
+        searchField.placeholderString = query.note != nil ? "Search this note" : query.folder != nil ? "Search this folder" : "Search all notes"
     }
 
     private func run() {
@@ -155,7 +168,7 @@ final class SearchResultsController: NSViewController, NoteContentController, WK
         rendering = true
         searching = true
         let (query, pattern) = (query, pattern)
-        runner.run(pattern, note: query.note, in: snapshot) { [weak self] hits in
+        runner.run(pattern, note: query.note, folder: query.folder, in: snapshot) { [weak self] hits in
             self?.show(hits, query: query, pattern: pattern, snapshot: snapshot)
         }
     }

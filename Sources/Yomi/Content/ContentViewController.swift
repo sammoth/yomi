@@ -181,7 +181,7 @@ final class ContentViewController: NSViewController {
             if note != nil, folder == nil { return nil }
             query.note = note.flatMap { folder?.relativePath(of: $0) }
             var tab = SavedLayout.Tab(search: query)
-            tab.root = folder.flatMap(root)
+            if note != nil { tab.root = folder.flatMap(root) }
             return tab
         }
         guard let url = fileURL, let folder = workspace.folder(of: url), let path = folder.relativePath(of: url), !path.isEmpty else { return nil }

@@ -119,10 +119,47 @@ final class Workspace {
         return nil
     }
 
+    func setColor(_ color: FolderColor, of folder: NotesFolder) {
+        folder.chosenColor = color
+        if remembersFolders { Self.save([folder.url.path: color], in: Self.chosenColorsKey) }
+        setColors()
+        contentChanged([])
+    }
+
+    /// Those the user chose, and those folders had without, by path.
+    private static let chosenColorsKey = "folderColors", givenColorsKey = "folderColorsGiven"
+
+    private func setColors() {
+        func saved(_ key: String, _ folder: NotesFolder) -> FolderColor? {
+            guard remembersFolders else { return nil }
+            return (UserDefaults.standard.dictionary(forKey: key)?[folder.url.path] as? String).flatMap(FolderColor.init)
+        }
+        let colors = FolderColor.assign(chosen: folders.map { $0.chosenColor ?? saved(Self.chosenColorsKey, $0) },
+                                        before: folders.map { $0.color ?? saved(Self.givenColorsKey, $0) })
+        for (folder, color) in zip(folders, colors) { folder.color = color }
+        // One alone doesn't show its colour.
+        if remembersFolders, folders.count > 1 {
+            Self.save(Dictionary(zip(folders.map(\.url.path), colors), uniquingKeysWith: { a, _ in a }), in: Self.givenColorsKey)
+        }
+    }
+
+    private static func save(_ colors: [String: FolderColor], in key: String) {
+        let all = UserDefaults.standard.dictionary(forKey: key) ?? [:]
+        UserDefaults.standard.set(all.merging(colors.mapValues(\.rawValue)) { _, new in new }, forKey: key)
+    }
+
+    /// The colour that tells what's in a folder from the others' files; nil
+    /// without others.
+    func color(of url: URL) -> FolderColor? { folders.count > 1 ? folder(of: url)?.color : nil }
+
+    /// The open notes folder at a path.
+    func folder(at path: String?) -> NotesFolder? { path.flatMap { path in folders.first { $0.url.path == path } } }
+
     private static let foldersKey = "rootPaths"
 
     private func foldersChanged() {
         NotesFolder.setNames(folders)
+        setColors()
         if remembersFolders {
             UserDefaults.standard.set(folders.map(\.url.path), forKey: Self.foldersKey)
             folders.forEach { NSDocumentController.shared.noteNewRecentDocumentURL($0.url) }
@@ -147,7 +184,7 @@ final class Workspace {
             if folders.contains(where: { $0.snapshot == nil }) { return }
             isOpening = false
         }
-        let read = folders.compactMap { folder in folder.snapshot.map { LibrarySnapshot.Folder(name: folder.name, content: $0) } }
+        let read = folders.compactMap { folder in folder.snapshot.map { LibrarySnapshot.Folder(name: folder.name, color: folder.color ?? .blue, content: $0) } }
         snapshot = read.isEmpty ? nil : LibrarySnapshot(read)
         NotificationCenter.default.post(name: Self.didChange, object: self, userInfo: [Self.changedPathsKey: paths])
     }
@@ -163,7 +200,7 @@ final class Workspace {
     /// The one a saved tab was in.
     func folder(of tab: SavedLayout.Tab) -> NotesFolder? {
         guard let root = tab.root else { return folders.first }
-        return folders.first { $0.url.path == root }
+        return self.folder(at: root)
     }
 
     func contains(_ url: URL) -> Bool { folder(of: url)?.relativePath(of: url).map { !$0.isEmpty } ?? false }

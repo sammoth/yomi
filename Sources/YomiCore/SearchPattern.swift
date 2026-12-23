@@ -17,11 +17,14 @@ public struct SearchQuery: Codable, Equatable, Sendable {
     public var mode: Mode
     /// Only in this note, by its `NoteEntry.id`.
     public var note: String?
+    /// Only in this notes folder, by its path.
+    public var folder: String?
 
-    public init(_ text: String, mode: Mode = .words, note: String? = nil) {
+    public init(_ text: String, mode: Mode = .words, note: String? = nil, folder: String? = nil) {
         self.text = text
         self.mode = mode
         self.note = note
+        self.folder = folder
     }
 
     public var pattern: SearchPattern { SearchPattern(text, mode: mode) }
