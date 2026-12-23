@@ -111,6 +111,7 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
         messageLabel.textColor = .secondaryLabelColor
         messageLabel.alignment = .center
         messageLabel.isSelectable = false
+        messageLabel.isHidden = true
 
         outlineView.style = .plain
         outlineView.backgroundColor = Theme.background
@@ -301,6 +302,8 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
     private func show(_ new: [Row], for source: Source?, name: String, message: String?) {
         nameLabel.stringValue = name
         messageLabel.stringValue = message ?? ""
+        // Even empty it's over the first rows, and would take their clicks.
+        messageLabel.isHidden = message == nil
         let isSame = source != nil && source == shownSource
         shownSource = source
         if isSame, new.elementsEqual(rows, by: { $0.looksLike($1) }) { return }
@@ -405,7 +408,7 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
         stack.spacing = 1
         stack.translatesAutoresizingMaskIntoConstraints = false
         labels.forEach { $0.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
-        let cell = Cell()
+        let cell = NSTableCellView()
         cell.addSubview(stack)
         cell.toolTip = row.title
         NSLayoutConstraint.activate([
@@ -414,12 +417,6 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
             row.isDay ? stack.bottomAnchor.constraint(equalTo: cell.bottomAnchor, constant: -4) : stack.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
         ])
         return cell
-    }
-
-    /// Its labels don't get clicks, so that they're the list's wherever in the
-    /// row they are.
-    private final class Cell: NSTableCellView {
-        override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
     }
 
     // MARK: Opening
