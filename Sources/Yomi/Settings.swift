@@ -71,6 +71,17 @@ enum Settings {
     private static var iconColorsInTest = IconColors.byFolder
     private static let isTest = ProcessInfo.processInfo.environment["YOMI_SNAPSHOT"] != nil
 
+    /// The app bundle keeps settings under its identifier, and the program on
+    /// its own under its name. The first time, the app takes over those.
+    static func takeOver() {
+        guard let identifier = Bundle.main.bundleIdentifier, identifier != "Yomi" else { return }
+        let defaults = UserDefaults.standard
+        let own = defaults.persistentDomain(forName: identifier) ?? [:]
+        guard own["tookOverSettings"] == nil else { return }
+        let all = (defaults.persistentDomain(forName: "Yomi") ?? [:]).merging(own) { $1 }
+        defaults.setPersistentDomain(all.merging(["tookOverSettings": true]) { $1 }, forName: identifier)
+    }
+
     static var iconColors: IconColors {
         get { isTest ? iconColorsInTest : UserDefaults.standard.string(forKey: "sidebar.iconColors").flatMap(IconColors.init) ?? .byFolder }
         set {

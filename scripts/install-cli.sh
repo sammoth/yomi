@@ -4,12 +4,18 @@
 #   scripts/install-cli.sh             # into ~/.local/bin
 #   scripts/install-cli.sh <folder>
 #   CONFIGURATION=release scripts/install-cli.sh
+#   APP=/Applications/Yomi.app scripts/install-cli.sh    # the one in the app
 set -e
 cd "$(dirname "$0")/.."
 folder=${1:-$HOME/.local/bin}
 configuration=${CONFIGURATION:-debug}
-swift build -c "$configuration"
-program="$(swift build -c "$configuration" --show-bin-path)/yomi-cli"
+if [ -n "$APP" ]; then
+  program="$APP/Contents/MacOS/yomi-cli"
+  [ -x "$program" ] || { echo "There's no $program." >&2; exit 1; }
+else
+  swift build -c "$configuration"
+  program="$(swift build -c "$configuration" --show-bin-path)/yomi-cli"
+fi
 if [ -e "$folder/yomi" ] && [ ! -L "$folder/yomi" ]; then
   echo "$folder/yomi is something else; nothing was changed." >&2
   exit 1

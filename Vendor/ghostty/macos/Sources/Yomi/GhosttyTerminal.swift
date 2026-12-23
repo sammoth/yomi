@@ -175,9 +175,12 @@ public final class GhosttyTerminal {
     /// aren't Ghostty's, so it gets just the program name.
     private static func initializeGhostty() -> Bool {
         if let initialized { return initialized }
-        // Themes, shell integration and terminfo normally come from the app
-        // bundle; here they come from the Zig build's output.
-        if getenv("GHOSTTY_RESOURCES_DIR") == nil {
+        // Themes, shell integration and terminfo come from the app bundle, or
+        // without one from the Zig build's output.
+        if let resources = Bundle.main.resourceURL?.appendingPathComponent("ghostty"),
+           FileManager.default.fileExists(atPath: resources.path) {
+            setenv("GHOSTTY_RESOURCES_DIR", resources.path, 1)
+        } else if getenv("GHOSTTY_RESOURCES_DIR") == nil {
             let resources = URL(fileURLWithPath: #filePath)
                 .deletingLastPathComponent()      // Yomi/
                 .deletingLastPathComponent()      // Sources/

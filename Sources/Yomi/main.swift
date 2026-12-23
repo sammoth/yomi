@@ -41,6 +41,7 @@ MainActor.assumeIsolated {
     if let output = ProcessInfo.processInfo.environment["YOMI_SNAPSHOT"] {
         Snapshot.run(folders: folders, output: URL(fileURLWithPath: output))
     } else {
+        Settings.takeOver()
         let delegate = AppDelegate()
         delegate.initialFolders = folders
         app.delegate = delegate
