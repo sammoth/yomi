@@ -85,7 +85,10 @@ final class MarkdownEditorModel: ObservableObject, TextDocumentObserver {
     }()
     private static var freeKeys: [Int] = []
     private static var keyCount = 0
-    var onOpenLink: ((String) -> Void)?
+    /// The line it's on is looked up if it isn't given.
+    var onOpenLink: ((String, PanesController.Destination, _ line: Int?) -> Void)?
+    /// Whether it goes to a file here.
+    var opensLink: ((String) -> Bool)?
     var onError: ((Error) -> Void)?
 
     private let workspace: Workspace
@@ -305,9 +308,10 @@ struct MarkdownEditorView: View {
             documentId: model.documentId,
             parkingKey: "\(model.editorKey)-\(model.viewIdentity)",
             fileDrop: model.fileDrop,
-            onLinkClick: { link in model.onOpenLink?(link) },
+            onLinkClick: { link in model.onOpenLink?(link, .currentTab, nil) },
             onBuildContextMenu: { menu, _ in
                 Passage.addItems(to: menu)
+                PathLinks.addItems(to: menu)
                 return menu
             },
             onSpellCheckingPolicyChanged: { policy in model.spellingChangedInEditor(policy) }

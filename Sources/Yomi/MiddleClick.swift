@@ -5,35 +5,6 @@ extension NSEvent {
     var isMiddleButton: Bool { buttonNumber == 2 }
 }
 
-/// Follows a middle click on a table's rows: it counts when the button is let
-/// go on the row it was pressed on.
-@MainActor
-struct RowMiddleClick {
-    /// A row was clicked.
-    var action: ((Int) -> Void)?
-    private var pressed: Int?
-
-    /// Whether it's one, and not for the table to handle.
-    mutating func down(_ event: NSEvent, in table: NSTableView) -> Bool {
-        guard event.isMiddleButton else { return false }
-        pressed = Self.row(event, table)
-        return true
-    }
-
-    mutating func up(_ event: NSEvent, in table: NSTableView) -> Bool {
-        guard event.isMiddleButton else { return false }
-        let row = Self.row(event, table)
-        if let row, row == pressed { action?(row) }
-        pressed = nil
-        return true
-    }
-
-    private static func row(_ event: NSEvent, _ table: NSTableView) -> Int? {
-        let row = table.row(at: table.convert(event.locationInWindow, from: nil))
-        return row >= 0 ? row : nil
-    }
-}
-
 /// Lies behind a tab and takes middle clicks on it. SwiftUI's views would get
 /// them otherwise, and do nothing.
 struct TabMiddleClick: NSViewRepresentable {

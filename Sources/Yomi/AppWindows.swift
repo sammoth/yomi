@@ -21,6 +21,7 @@ final class AppWindows {
 
     init(workspace: Workspace) {
         self.workspace = workspace
+        OpenClicks.start()
         git = GitCommitters(workspace: workspace)
         GitSync.saveNeovims = { [neovims] done in neovims.saveAll(then: done) }
         NotificationCenter.default.addObserver(self, selector: #selector(foldersDidChange), name: Workspace.didChangeFolders, object: workspace)
@@ -35,7 +36,9 @@ final class AppWindows {
 
     /// A window on `url`, or with nothing open, beside `source` and the same
     /// size.
-    func open(_ url: URL? = nil, from source: MainWindowController?) {
+    @discardableResult
+    func open(_ url: URL? = nil, line: Int? = nil, at place: NotePlace? = nil, link: PanesController.LinkOrigin? = nil,
+              from source: MainWindowController?) -> MainWindowController {
         let controller = add()
         if let source {
             controller.recentPaths = source.recentPaths
@@ -46,12 +49,13 @@ final class AppWindows {
         }
         controller.showWindow(nil)
         if let url {
-            controller.open(url)
+            controller.panes.open(url, line: line, at: place, link: link)
             controller.focusNote()
         } else {
             controller.focusSidebar()
         }
         layoutChanged()
+        return controller
     }
 
     private func add() -> MainWindowController {

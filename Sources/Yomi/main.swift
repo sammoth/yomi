@@ -420,8 +420,8 @@ struct PaneScript {
         let pair = argument.split(separator: "|", maxSplits: 1).map(String.init)
         switch step {
         case "open": controller.open(url(argument))
-        case "newtab": controller.openInNewTab(url(argument))
-        case "right": controller.openToTheRight(url(argument))
+        case "newtab": controller.open(url(argument), in: .newTab)
+        case "right": controller.open(url(argument), in: .rightPane)
         case "split": argument == "down" ? controller.splitDown(nil) : controller.splitRight(nil)
         case "tab": argument == "next" ? controller.selectNextTab(nil) : controller.selectPreviousTab(nil)
         case "pane":
@@ -513,7 +513,8 @@ struct PaneScript {
         case "undo": (window.firstResponder as? NSTextView)?.undoManager?.undo()
         case "redo": (window.firstResponder as? NSTextView)?.undoManager?.redo()
         case "keys": controller.content.neovim?.session.sendText(argument.replacingOccurrences(of: "\\e", with: "\u{1b}").replacingOccurrences(of: "\\r", with: "\r"))
-        case "click", "cmdclick":
+        case "click", "cmdclick", "winclick", "rightclick":
+            let keys: NSEvent.ModifierFlags = ["cmdclick": .command, "winclick": [.command, .shift], "rightclick": [.command, .control]][step] ?? []
             // <x>,<y>, and for a slower one |<points it moves meanwhile>.
             let numbers = pair[0].split(separator: ",").compactMap { Double($0) }
             let content = window.contentView!
@@ -522,20 +523,34 @@ struct PaneScript {
             NSLog("Yomi do: at \(argument): \(hit.map { String(describing: type(of: $0)) } ?? "nothing")")
             var down: NSEvent?
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: step == "cmdclick" ? .command : [], timestamp: ProcessInfo.processInfo.systemUptime,
+                guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: keys, timestamp: ProcessInfo.processInfo.systemUptime,
                                                      windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { continue }
                 // The mouse up is queued, where a view tracking the mouse looks.
                 if type == .leftMouseDown { down = event }
                 else if pair.count > 1, let moved = Double(pair[1]) {
                     let to = NSPoint(x: point.x + moved, y: point.y)
                     for (type, delay) in [(NSEvent.EventType.leftMouseDragged, 0.05), (.leftMouseUp, 0.12)] where type == .leftMouseUp || moved != 0 {
-                        guard let event = NSEvent.mouseEvent(with: type, location: to, modifierFlags: step == "cmdclick" ? .command : [], timestamp: ProcessInfo.processInfo.systemUptime + delay,
+                        guard let event = NSEvent.mouseEvent(with: type, location: to, modifierFlags: keys, timestamp: ProcessInfo.processInfo.systemUptime + delay,
                                                              windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { continue }
                         DispatchQueue.global().asyncAfter(deadline: .now() + delay) { NSApp.postEvent(event, atStart: false) }
                     }
                 } else { NSApp.postEvent(event, atStart: true) }
             }
             if let down { NSApp.sendEvent(down) }
+        case "menu":
+            // <x>,<y>, and |<title> to choose that: the menu for a right click, which isn't shown.
+            let numbers = pair[0].split(separator: ",").compactMap { Double($0) }
+            let content = window.contentView!
+            let point = NSPoint(x: numbers[0], y: content.bounds.height - numbers[1])
+            guard let event = NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { break }
+            PathLinks.menuEvent = event
+            var view = (content.superview ?? content).hitTest(point)
+            var menu = view?.menu(for: event)
+            while menu == nil, let next = view?.superview { view = next; menu = next.menu(for: event) }
+            if let menu { menu.delegate?.menuNeedsUpdate?(menu) }
+            NSLog("%@", "Yomi do: menu \(menu?.items.map { "\($0.title)\($0.action.map { " \($0)" } ?? "")" } ?? [])")
+            if pair.count > 1, let index = menu?.items.firstIndex(where: { $0.title == pair[1] }) { menu?.performActionForItem(at: index) }
         case "top":
             // What's at the top of the view, and how large the images are.
             guard let textView = controller.content.current.flatMap({ SearchHighlight.findTextView(in: $0.view) }), let scroll = textView.enclosingScrollView else { break }
@@ -658,10 +673,10 @@ struct PaneScript {
         case "back": controller.goBack(nil)
         case "forward": controller.goForward(nil)
         case "where":
-            NSLog("%@", "Yomi do: at \(controller.content.fileURL?.lastPathComponent ?? controller.content.search.map { "search \($0.searchTitle)" } ?? "nothing") y=\(Int(textView?.enclosingScrollView?.contentView.bounds.minY ?? -1)) selected=\(textView?.selectedRange().description ?? "-") tabs=\(controller.panes.tabCount) back=\(controller.panes.canGoBack) forward=\(controller.panes.canGoForward)")
+            NSLog("%@", "Yomi do: at \(controller.content.fileURL?.lastPathComponent ?? controller.content.search.map { "search \($0.searchTitle)" } ?? "nothing") y=\(Int(textView?.enclosingScrollView?.contentView.bounds.minY ?? -1)) selected=\(textView?.selectedRange().description ?? "-") tabs=\(controller.panes.tabCount) panes=\(controller.panes.paneCount) back=\(controller.panes.canGoBack) forward=\(controller.panes.canGoForward) windows=\(windows.all.count)")
         case "flash": NSLog("Yomi do: marked=\(textView.map { SearchHighlight.countHighlights(in: $0) } ?? -1) y=\(textView?.enclosingScrollView?.contentView.bounds.minY ?? -1)")
         case "text": NSLog("%@", "Yomi do: text \(textView?.string.debugDescription ?? "none")")
-        case "follow": (controller.content.current as? MarkdownEditorController)?.model.onOpenLink?(argument)
+        case "follow": (controller.content.current as? MarkdownEditorController)?.model.onOpenLink?(argument, .currentTab, nil)
         case "trash": controller.trash([url(argument)])
         case "search":
             let mode: SearchQuery.Mode = argument.hasPrefix("/") ? .regex : argument.hasPrefix("~") ? .fuzzy : .words
@@ -678,7 +693,7 @@ struct PaneScript {
         case "result":
             let words = argument.split(separator: " ")
             if let search = controller.content.search, let n = Int(words[0]), search.targets.indices.contains(n) {
-                search.onOpen?(search.targets[n].0, search.targets[n].1, words.count > 1)
+                search.onOpen?(search.targets[n].0, search.targets[n].1, words.count > 1 ? .newTab : .currentTab)
             } else { NSLog("Yomi do: no result \(argument)") }
         case "tree":
             // open|close|closeall <path>, scroll <y>, or nothing: logs the rows.

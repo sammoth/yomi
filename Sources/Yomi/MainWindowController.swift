@@ -106,7 +106,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             isOpeningDiff = false
             showInPanel()
         }
-        panel.backlinks.onOpen = { [weak self] in self?.open($0, line: $1, in: $2 ? .newTab : .currentTab) }
+        panel.backlinks.onOpen = { [weak self] in self?.open($0, line: $1, in: $2) }
         panel.onModeChange = { [weak self] in
             self?.updatePanelSwitch()
             self?.windows.layoutChanged()
@@ -751,9 +751,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         }
     }
 
-    func openInNewTab(_ url: URL) { open(url, in: .newTab) }
-    func openInNewWindow(_ url: URL) { windows.open(url, from: self) }
-    func openToTheRight(_ url: URL) { open(url, in: .rightPane) }
+    func open(_ url: URL, in destination: PanesController.Destination) { open(url, line: nil, in: destination) }
 
     func reveal(_ url: URL) {
         NSWorkspace.shared.activateFileViewerSelecting([url])

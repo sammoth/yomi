@@ -9,7 +9,7 @@ import YomiCore
 final class SearchResultsController: NSViewController, NoteContentController, WKNavigationDelegate, NSSearchFieldDelegate {
     var fileURL: URL? { nil }
     /// Open a note at a zero-based line, in a new tab if asked (⌘-click).
-    var onOpen: ((URL, Int, Bool) -> Void)?
+    var onOpen: ((URL, Int, PanesController.Destination) -> Void)?
     /// The tab its results open in, one after another.
     weak var noteTab: ContentViewController?
     /// The search is for something else.
@@ -208,7 +208,7 @@ final class SearchResultsController: NSViewController, NoteContentController, WK
         webView.evaluateJavaScript("selected()") { [weak self] index, _ in
             MainActor.assumeIsolated {
                 guard let self, let index = index as? Int, self.targets.indices.contains(index) else { return }
-                self.onOpen?(self.targets[index].0, self.targets[index].1, inNewTab)
+                self.onOpen?(self.targets[index].0, self.targets[index].1, inNewTab ? .newTab : .currentTab)
             }
         }
     }
@@ -316,7 +316,7 @@ final class SearchResultsController: NSViewController, NoteContentController, WK
         if let index = Int(raw), index < targets.count {
             // WebKit's number for the middle button.
             let isMiddle = navigationAction.buttonNumber == 4
-            onOpen?(targets[index].0, targets[index].1, isMiddle || navigationAction.modifierFlags.contains(.command))
+            onOpen?(targets[index].0, targets[index].1, .init(navigationAction.modifierFlags, isMiddle: isMiddle) ?? .currentTab)
         }
     }
 }

@@ -181,7 +181,7 @@ final class JumpPanel: NSView, NSTextFieldDelegate, NSTableViewDataSource, NSTab
     @objc private func rowClicked() {
         guard table.clickedRow >= 0 else { return }
         select(table.clickedRow)
-        pick(NSApp.currentEvent?.modifierFlags.contains(.command) == true ? .newTab : .currentTab)
+        pick(NSApp.currentEvent.flatMap { .init($0.modifierFlags) } ?? .currentTab)
     }
 
     // MARK: Rows

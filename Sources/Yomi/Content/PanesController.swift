@@ -125,13 +125,16 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
         contents.first { $0.value === content }?.key
     }
 
-    enum Destination { case currentTab, newTab, rightPane }
+    enum Destination { case currentTab, newTab, rightPane, newWindow }
 
     /// Opens a file and returns the tab it's in. In the current tab, unless
     /// the focused pane already has a tab on it.
     @discardableResult
     func open(_ url: URL, line: Int? = nil, at place: NotePlace? = nil, in destination: Destination = .currentTab,
               from search: SearchResultsController? = nil, link: LinkOrigin? = nil, returningTo spot: SearchHighlight.Spot? = nil) -> ContentViewController {
+        if destination == .newWindow {
+            return windows.open(url, line: line, at: place, link: link, from: windows.all.first { $0.panes === self }).panes.active
+        }
         leavePlace()
         let wasMoving = isMoving
         isMoving = true
@@ -161,6 +164,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
                 if !active.isEmpty { newTab() }
             case .rightPane:
                 split(.horizontal, showing: nil)
+            case .newWindow: break
             }
             active.open(url, line: line, at: place, returningTo: spot, from: search)
         }
@@ -648,11 +652,11 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
         keepingKeyboardFocus { close(content) }
     }
 
-    func content(_ content: ContentViewController, openResult url: URL, line: Int, inNewTab: Bool) {
+    func content(_ content: ContentViewController, openResult url: URL, line: Int, in destination: Destination) {
         guard let tab = tab(of: content) else { return }
         bonsplit.selectTab(tab)
-        open(url, line: line, in: inNewTab ? .newTab : .currentTab, from: content.search)
-        focusActiveTab()
+        open(url, line: line, in: destination, from: content.search)
+        if destination != .newWindow { focusActiveTab() }
     }
 
     func contentSearchChanged(_ content: ContentViewController) {
@@ -661,9 +665,11 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
         if tab(of: content) != nil { sync() }
     }
 
-    func content(_ content: ContentViewController, open url: URL, at place: NotePlace?, from line: Int?) {
+    func content(_ content: ContentViewController, open url: URL, at place: NotePlace?, from line: Int?, in destination: Destination) {
         if let tab = tab(of: content), content !== active { bonsplit.selectTab(tab) }
-        open(url, at: place, link: content.fileURL.map { LinkOrigin(note: $0, line: line) })
+        open(url, at: place, in: destination, link: content.fileURL.map { LinkOrigin(note: $0, line: line) })
+        // Where the link was is out of sight, or in another pane.
+        if destination == .newTab || destination == .rightPane { focusActiveTab() }
     }
 
     // MARK: Keeping up with Bonsplit

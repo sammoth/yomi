@@ -10,9 +10,7 @@ protocol FileActions: AnyObject {
     func rename(_ url: URL)
     func trash(_ urls: [URL])
     func reveal(_ url: URL)
-    func openInNewTab(_ url: URL)
-    func openInNewWindow(_ url: URL)
-    func openToTheRight(_ url: URL)
+    func open(_ url: URL, in destination: PanesController.Destination)
     /// Keyboard focus to the open note.
     func focusNote()
     func transfer(_ urls: [URL], into folder: URL, copy: Bool)

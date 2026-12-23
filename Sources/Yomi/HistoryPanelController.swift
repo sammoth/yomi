@@ -129,8 +129,11 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
         outlineView.delegate = self
         outlineView.target = self
         outlineView.action = #selector(rowClicked)
-        outlineView.onCommandClick = { [weak self] in self?.openInNewTab($0) }
-        outlineView.middleClick.action = outlineView.onCommandClick
+        // A difference only opens in this window.
+        outlineView.rowOpener = { [weak self] index in
+            guard let row = self?.outlineView.item(atRow: index) as? Row, !row.isDay else { return nil }
+            return { [weak self] _ in self?.openInNewTab(index) }
+        }
         let scroll = outlineView.inScrollView()
         scroll.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
@@ -541,7 +544,7 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
 }
 
 /// The list in the panel's history and backlinks.
-final class PanelOutlineView: NSOutlineView {
+final class PanelOutlineView: NSOutlineView, OpensRows {
     func setUpForPanel() {
         style = .plain
         backgroundColor = Theme.background
@@ -572,25 +575,5 @@ final class PanelOutlineView: NSOutlineView {
         if let onReturn, ["\r", "\u{3}"].contains(event.charactersIgnoringModifiers), selectedRow >= 0 { onReturn() } else { super.keyDown(with: event) }
     }
 
-    /// ⌘-click on a row.
-    var onCommandClick: ((Int) -> Void)?
-    /// Does the same.
-    var middleClick = RowMiddleClick()
-
-    override func otherMouseDown(with event: NSEvent) {
-        if !middleClick.down(event, in: self) { super.otherMouseDown(with: event) }
-    }
-
-    override func otherMouseUp(with event: NSEvent) {
-        if !middleClick.up(event, in: self) { super.otherMouseUp(with: event) }
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        let row = row(at: convert(event.locationInWindow, from: nil))
-        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, row >= 0 {
-            onCommandClick?(row)
-        } else {
-            super.mouseDown(with: event)
-        }
-    }
+    var rowOpener: ((Int) -> (@MainActor (PanesController.Destination) -> Void)?)?
 }

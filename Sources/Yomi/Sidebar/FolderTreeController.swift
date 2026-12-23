@@ -87,16 +87,17 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
             let urls = self.files(in: self.outlineView.selectedRowIndexes)
             if !urls.isEmpty { self.actions?.trash(urls) }
         }
-        // Opens or closes a folder; a file is already open, so goes to it.
-        outlineView.middleClick.action = { [weak self] row in
-            guard let self, let node = self.outlineView.item(atRow: row) as? TreeNode, !node.isFolder else { return }
-            self.actions?.openInNewTab(node.url)
+        // (⌘-clicking a folder still adds it to the selection.)
+        outlineView.rowOpener = { [weak self] row in
+            guard let node = self?.outlineView.item(atRow: row) as? TreeNode, !node.isFolder else { return nil }
+            return { [weak self] in self?.actions?.open(node.url, in: $0) }
         }
         outlineView.onCollapseAll = { [weak self] item in
             guard let self, !self.isUpdating, self.searchPaths == nil else { return }
             let path = (item as? TreeNode)?.path
             self.openFolders = path.map { path in self.openFolders.filter { !$0.hasPrefix(path + "/") } } ?? []
         }
+        // Opens or closes a folder; a file is already open, so goes to it.
         outlineView.onReturn = { [weak self] in
             guard let self, let node = self.outlineView.item(atRow: self.outlineView.selectedRow) as? TreeNode else { return }
             guard node.isFolder else {
@@ -508,9 +509,7 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         if let node = clickedNode, !node.isFolder {
-            menu.addItem(withTitle: "Open in New Tab", action: #selector(openInNewTabClicked), keyEquivalent: "").target = self
-            menu.addItem(withTitle: "Open in New Window", action: #selector(openInNewWindowClicked), keyEquivalent: "").target = self
-            menu.addItem(withTitle: "Open to the Right", action: #selector(openToTheRightClicked), keyEquivalent: "").target = self
+            menu.addOpenItems { [weak self] in self?.actions?.open(node.url, in: $0) }
             menu.addItem(.separator())
         }
         menu.addItem(withTitle: "New Note", action: #selector(newNoteClicked), keyEquivalent: "").target = self
@@ -529,9 +528,6 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         menu.addItem(withTitle: "Move to Trash", action: #selector(trashClicked), keyEquivalent: "").target = self
     }
 
-    @objc private func openInNewTabClicked() { if let node = clickedNode { actions?.openInNewTab(node.url) } }
-    @objc private func openInNewWindowClicked() { if let node = clickedNode { actions?.openInNewWindow(node.url) } }
-    @objc private func openToTheRightClicked() { if let node = clickedNode { actions?.openToTheRight(node.url) } }
     @objc private func newNoteClicked() { actions?.newNote(in: clickedFolder, kind: .markdown) }
     @objc private func newPlainTextClicked() { actions?.newNote(in: clickedFolder, kind: .plainText) }
     @objc private func newRichTextClicked() { actions?.newNote(in: clickedFolder, kind: .richText) }

@@ -16,13 +16,13 @@ protocol ContentHost: AnyObject {
     /// The tab's file is gone from disk.
     func contentFileVanished(_ content: ContentViewController)
     /// A search tab picked a note.
-    func content(_ content: ContentViewController, openResult url: URL, line: Int, inNewTab: Bool)
+    func content(_ content: ContentViewController, openResult url: URL, line: Int, in destination: PanesController.Destination)
     /// A search tab is for something else now, or closed.
     func contentSearchChanged(_ content: ContentViewController)
     /// The user wants a file back as it was.
     func content(_ content: ContentViewController, restore file: Comparison.File, in repository: GitRepository)
     /// The user followed a link, on `line` of the note if that's known.
-    func content(_ content: ContentViewController, open url: URL, at place: NotePlace?, from line: Int?)
+    func content(_ content: ContentViewController, open url: URL, at place: NotePlace?, from line: Int?, in destination: PanesController.Destination)
 }
 
 /// One tab: shows its file with the controller for that kind of file, or
@@ -51,14 +51,15 @@ final class ContentViewController: NSViewController {
 
     private lazy var markdown: MarkdownEditorController = {
         let controller = MarkdownEditorController(workspace: workspace)
-        controller.model.onOpenLink = { [weak self] link in self?.openLink(link) }
+        controller.model.onOpenLink = { [weak self] link, destination, line in self?.openLink(link, in: destination, from: line) }
+        controller.model.opensLink = { [weak self] link in if case .file = self?.goal(of: link) { true } else { false } }
         return controller
     }()
     private lazy var plainText = PlainTextController(workspace: workspace)
     private lazy var richText = RichTextController(workspace: workspace)
     private lazy var web: WebController = {
         let controller = WebController(workspace: workspace)
-        controller.onOpenFile = { [weak self] url in self.map { $0.host?.content($0, open: url, at: nil, from: nil) } }
+        controller.onOpenFile = { [weak self] url, destination in self.map { $0.host?.content($0, open: url, at: nil, from: nil, in: destination) } }
         return controller
     }()
     private lazy var image = ImageController()
@@ -66,8 +67,8 @@ final class ContentViewController: NSViewController {
     private lazy var quickLook = QuickLookController()
     private(set) lazy var results: SearchResultsController = {
         let controller = SearchResultsController(workspace: workspace)
-        controller.onOpen = { [weak self] url, line, inNewTab in
-            self.map { $0.host?.content($0, openResult: url, line: line, inNewTab: inNewTab) }
+        controller.onOpen = { [weak self] url, line, destination in
+            self.map { $0.host?.content($0, openResult: url, line: line, in: destination) }
         }
         controller.onChange = { [weak self] in self.map { $0.host?.contentSearchChanged($0) } }
         return controller
@@ -496,34 +497,45 @@ final class ContentViewController: NSViewController {
 
     /// A wiki-link id is a path relative to the root, or else the name in
     /// the brackets.
-    private func openLink(_ link: String) {
-        let line = PathLinks.takeClickedLine(in: SearchHighlight.findTextView(in: markdown.view))
-        if let destination = PathLinks.destination(of: link) { return openDestination(destination, from: line) }
-        guard let root = fileURL.flatMap({ workspace.folder(of: $0)?.url }) else { return }
-        let url = root.appendingPathComponent(link)
-        if FileManager.default.fileExists(atPath: url.path) {
-            host?.content(self, open: url, at: nil, from: line)
-        } else if let target = markdown.model.target(ofLink: link) {
-            host?.content(self, open: target.url, at: target.place, from: line)
-        } else if let target = URL(string: link), target.scheme != nil {
-            NSWorkspace.shared.open(target)
+    private enum LinkGoal {
+        case file(URL, NotePlace?)
+        case web(URL)
+        case missing
+    }
+
+    private func openLink(_ link: String, in destination: PanesController.Destination, from line: Int?) {
+        let line = line ?? PathLinks.takeClickedLine(in: SearchHighlight.findTextView(in: markdown.view))
+        switch goal(of: link) {
+        case .file(let url, let place): host?.content(self, open: url, at: place, from: line, in: destination)
+        case .web(let url): NSWorkspace.shared.open(url)
+        case .missing: NSSound.beep()
+        case nil: break
         }
     }
 
+    /// Where a link in the note goes, as the engine reports it.
+    private func goal(of link: String) -> LinkGoal? {
+        if let destination = PathLinks.destination(of: link) { return goal(ofDestination: destination) }
+        guard let root = fileURL.flatMap({ workspace.folder(of: $0)?.url }) else { return nil }
+        let url = root.appendingPathComponent(link)
+        if FileManager.default.fileExists(atPath: url.path) { return .file(url, nil) }
+        if let target = markdown.model.target(ofLink: link) { return .file(target.url, target.place) }
+        return URL(string: link).flatMap { $0.scheme == nil ? nil : .web($0) }
+    }
+
     /// The `path` of `[text](path)`, or an address without `https://`.
-    private func openDestination(_ destination: String, from line: Int?) {
+    private func goal(ofDestination destination: String) -> LinkGoal? {
         let isHere = destination.hasPrefix("#")
         if let url = isHere ? fileURL : markdown.model.target(ofDestination: destination) {
             let fragment = destination.firstIndex(of: "#").map { String(destination[destination.index(after: $0)...]) }
-            host?.content(self, open: url, at: fragment.flatMap { NotePlace(fragment: $0, isEscaped: true) }, from: line)
-        } else if MarkdownLink.hasScheme(destination) {
-            URL(string: destination).map { _ = NSWorkspace.shared.open($0) }
-        } else if "./#".contains(destination.first!) || NoteKind(url: URL(fileURLWithPath: String(destination.prefix { $0 != "#" }))) != .other {
-            // A file that isn't there, not a web address.
-            NSSound.beep()
-        } else if let url = URL(string: "https://" + destination) {
-            NSWorkspace.shared.open(url)
+            return .file(url, fragment.flatMap { NotePlace(fragment: $0, isEscaped: true) })
         }
+        if MarkdownLink.hasScheme(destination) { return URL(string: destination).map { .web($0) } }
+        if "./#".contains(destination.first!) || NoteKind(url: URL(fileURLWithPath: String(destination.prefix { $0 != "#" }))) != .other {
+            // A file that isn't there, not a web address.
+            return .missing
+        }
+        return URL(string: "https://" + destination).map { .web($0) }
     }
 
     // MARK: Neovim

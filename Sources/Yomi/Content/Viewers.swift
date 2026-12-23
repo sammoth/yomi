@@ -121,7 +121,7 @@ final class WebController: NSViewController, NoteContentController, WKNavigation
     /// While a page loads: callbacks waiting for it (see `whenReady`).
     private var isLoadingPage = false
     private var readyCallbacks: [@MainActor () -> Void] = []
-    var onOpenFile: ((URL) -> Void)?
+    var onOpenFile: ((URL, PanesController.Destination) -> Void)?
 
     init(workspace: Workspace) {
         self.workspace = workspace
@@ -241,7 +241,10 @@ final class WebController: NSViewController, NoteContentController, WKNavigation
                 return
             }
             decisionHandler(.cancel)
-            if FileManager.default.fileExists(atPath: target.path) { onOpenFile?(target) }
+            if FileManager.default.fileExists(atPath: target.path) {
+                // 4 is WebKit's number for the middle button.
+                onOpenFile?(target, .init(action.modifierFlags, isMiddle: action.buttonNumber == 4) ?? .currentTab)
+            }
         } else {
             decisionHandler(.cancel)
             NSWorkspace.shared.open(target)

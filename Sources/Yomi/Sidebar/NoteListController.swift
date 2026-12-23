@@ -58,11 +58,11 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
             self.onSelect?(entry.url)
             self.actions?.focusNote()
         }
-        tableView.onCommandClick = { [weak self] row in
-            guard let self, self.notes.indices.contains(row) else { return }
-            self.actions?.openInNewTab(self.notes[row].url)
+        tableView.rowOpener = { [weak self] row in
+            guard let self, self.notes.indices.contains(row) else { return nil }
+            let url = self.notes[row].url
+            return { [weak self] in self?.actions?.open(url, in: $0) }
         }
-        tableView.middleClick.action = tableView.onCommandClick
 
         let menu = NSMenu()
         menu.delegate = self
@@ -210,9 +210,7 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
             addNewNoteItems(to: menu, suffix: "")
             return
         }
-        menu.addItem(withTitle: "Open in New Tab", action: #selector(openInNewTabClicked), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Open in New Window", action: #selector(openInNewWindowClicked), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Open to the Right", action: #selector(openToTheRightClicked), keyEquivalent: "").target = self
+        menu.addOpenItems { [weak self] in self?.actions?.open(entry.url, in: $0) }
         menu.addItem(.separator())
         addNewNoteItems(to: menu, suffix: " in \u{201C}\(workspace.place(of: entry).isEmpty ? workspace.folder(of: entry.url)?.name ?? "Notes" : workspace.place(of: entry))\u{201D}")
         menu.addItem(.separator())
@@ -236,18 +234,6 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
         actions?.newNote(in: clickedEntry?.url.deletingLastPathComponent(), kind: kind)
     }
 
-    @objc private func openInNewTabClicked() {
-        if let entry = clickedEntry { actions?.openInNewTab(entry.url) }
-    }
-
-    @objc private func openInNewWindowClicked() {
-        if let entry = clickedEntry { actions?.openInNewWindow(entry.url) }
-    }
-
-    @objc private func openToTheRightClicked() {
-        if let entry = clickedEntry { actions?.openToTheRight(entry.url) }
-    }
-
     @objc private func renameClicked() {
         if let entry = clickedEntry { actions?.rename(entry.url) }
     }
@@ -263,30 +249,10 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
 
 /// ⌘⌫ moves the selection to the Trash, like Finder. Handled here rather
 /// than as a menu shortcut so it doesn't steal ⌘⌫ from text editing.
-final class SidebarTableView: NSTableView {
+final class SidebarTableView: NSTableView, OpensRows {
     var onTrash: (() -> Void)?
     var onReturn: (() -> Void)?
-    /// ⌘-click on a row: opens it in a new tab.
-    var onCommandClick: ((Int) -> Void)?
-    /// Does the same.
-    var middleClick = RowMiddleClick()
-
-    override func otherMouseDown(with event: NSEvent) {
-        if !middleClick.down(event, in: self) { super.otherMouseDown(with: event) }
-    }
-
-    override func otherMouseUp(with event: NSEvent) {
-        if !middleClick.up(event, in: self) { super.otherMouseUp(with: event) }
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        let row = row(at: convert(event.locationInWindow, from: nil))
-        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, row >= 0 {
-            onCommandClick?(row)
-        } else {
-            super.mouseDown(with: event)
-        }
-    }
+    var rowOpener: ((Int) -> (@MainActor (PanesController.Destination) -> Void)?)?
 
     override func keyDown(with event: NSEvent) {
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
@@ -300,22 +266,13 @@ final class SidebarTableView: NSTableView {
     }
 }
 
-final class SidebarOutlineView: NSOutlineView {
+final class SidebarOutlineView: NSOutlineView, OpensRows {
     var onTrash: (() -> Void)?
     var onReturn: (() -> Void)?
     /// An item (nil: every one) closes with all that's in it, as by ⌥-clicking
     /// its triangle.
     var onCollapseAll: ((Any?) -> Void)?
-    /// On a file: opens it in a new tab.
-    var middleClick = RowMiddleClick()
-
-    override func otherMouseDown(with event: NSEvent) {
-        if !middleClick.down(event, in: self) { super.otherMouseDown(with: event) }
-    }
-
-    override func otherMouseUp(with event: NSEvent) {
-        if !middleClick.up(event, in: self) { super.otherMouseUp(with: event) }
-    }
+    var rowOpener: ((Int) -> (@MainActor (PanesController.Destination) -> Void)?)?
 
     override func collapseItem(_ item: Any?, collapseChildren: Bool) {
         if collapseChildren { onCollapseAll?(item) }

@@ -4,7 +4,7 @@ import YomiCore
 /// The notes that link to the active tab's file, and under them, dimmer, the
 /// ones that mention it without a link.
 @MainActor
-final class BacklinksController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate {
+final class BacklinksController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
     /// A line of the panel. The same one has the same `id` when the links are
     /// found again, so it stays selected and open.
     final class Row: NSObject {
@@ -48,8 +48,8 @@ final class BacklinksController: NSViewController, NSOutlineViewDataSource, NSOu
     /// Sections the user closed, by id.
     private var closed: Set<String> = []
     private var isReloading = false
-    /// A line was clicked, or ⌘- or middle-clicked, for a new tab.
-    var onOpen: ((URL, _ line: Int?, _ inNewTab: Bool) -> Void)?
+    /// A line was clicked.
+    var onOpen: ((URL, _ line: Int?, PanesController.Destination) -> Void)?
 
     private let nameLabel = NSTextField(labelWithString: "")
     private let messageLabel = NSTextField(wrappingLabelWithString: "")
@@ -80,8 +80,10 @@ final class BacklinksController: NSViewController, NSOutlineViewDataSource, NSOu
         outlineView.target = self
         outlineView.action = #selector(rowClicked)
         outlineView.onReturn = { [weak self] in self.map { $0.open($0.outlineView.selectedRow) } }
-        outlineView.onCommandClick = { [weak self] in self?.open($0, inNewTab: true) }
-        outlineView.middleClick.action = outlineView.onCommandClick
+        outlineView.rowOpener = { [weak self] in self?.opener(of: $0) }
+        let menu = NSMenu()
+        menu.delegate = self
+        outlineView.menu = menu
         let scroll = outlineView.inScrollView()
         for view in [nameLabel, scroll, messageLabel] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -331,9 +333,16 @@ final class BacklinksController: NSViewController, NSOutlineViewDataSource, NSOu
         } else { open(index) }
     }
 
-    private func open(_ index: Int, inNewTab: Bool = false) {
-        guard let row = outlineView.item(atRow: index) as? Row, let url = row.url else { return }
-        onOpen?(url, row.line, inNewTab)
+    private func open(_ index: Int) { opener(of: index)?(.currentTab) }
+
+    private func opener(of index: Int) -> (@MainActor (PanesController.Destination) -> Void)? {
+        guard let row = outlineView.item(atRow: index) as? Row, let url = row.url else { return nil }
+        return { [weak self] in self?.onOpen?(url, row.line, $0) }
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        if let open = opener(of: outlineView.clickedRow) { menu.addOpenItems(open) }
     }
 
     /// For tests.
