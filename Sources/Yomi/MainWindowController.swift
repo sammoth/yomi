@@ -100,6 +100,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     /// selection and the title follow.
     private func activeTabChanged() {
         let url = content.fileURL
+        if let path = url?.path, recentPaths.first != path {
+            recentPaths = Array(([path] + recentPaths.filter { $0 != path }).prefix(100))
+        }
         if url?.path != selectedInSidebar?.path {
             selectedInSidebar = url
             sidebar.select(url)
@@ -163,10 +166,36 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     @objc func splitDown(_ sender: Any?) { panes.split(.vertical) }
     @objc func selectNextTab(_ sender: Any?) { panes.selectNextTab() }
     @objc func selectPreviousTab(_ sender: Any?) { panes.selectPreviousTab() }
-    @objc func focusPaneLeft(_ sender: Any?) { panes.focusPane(.left) }
-    @objc func focusPaneRight(_ sender: Any?) { panes.focusPane(.right) }
-    @objc func focusPaneAbove(_ sender: Any?) { panes.focusPane(.up) }
-    @objc func focusPaneBelow(_ sender: Any?) { panes.focusPane(.down) }
+
+    /// The sidebar counts as the pane furthest left.
+    @objc func focusPaneLeft(_ sender: Any?) {
+        guard !sidebar.hasKeyboardFocus, !panes.focusPane(.left) else { return }
+        if split.splitViewItems.first?.isCollapsed == false { sidebar.focusNotes() }
+    }
+    @objc func focusPaneRight(_ sender: Any?) {
+        if sidebar.hasKeyboardFocus { panes.focusActiveTab() } else { panes.focusPane(.right) }
+    }
+    @objc func focusPaneAbove(_ sender: Any?) { if !sidebar.hasKeyboardFocus { panes.focusPane(.up) } }
+    @objc func focusPaneBelow(_ sender: Any?) { if !sidebar.hasKeyboardFocus { panes.focusPane(.down) } }
+
+    func focusNote() { panes.focusActiveTab() }
+
+    /// Files shown lately, newest first; the open one is first.
+    private var recentPaths: [String] = []
+
+    /// Offers the notes shown lately, then the rest, newest first. The open
+    /// one isn't among them, so Return goes back to the one before.
+    @objc func goToNote(_ sender: Any?) {
+        let current = content.fileURL?.path
+        let rank = Dictionary(recentPaths.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        let entries = (workspace.snapshot?.entries ?? []).filter { $0.url.path != current }.sorted { a, b in
+            let (x, y) = (rank[a.url.path] ?? .max, rank[b.url.path] ?? .max)
+            if x != y { return x < y }
+            if a.kind.isNote != b.kind.isNote { return a.kind.isNote }
+            return a.modified > b.modified
+        }
+        panes.toggleJumpPanel(entries: entries)
+    }
 
     /// File name (with extension) on the first line, then its folder
     /// relative to the notes folder (the notes folder's name at the top
@@ -352,7 +381,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             return !sidebar.terms.isEmpty
         case #selector(selectNextTab(_:)), #selector(selectPreviousTab(_:)):
             return panes.tabCount > 1
-        case #selector(focusPaneLeft(_:)), #selector(focusPaneRight(_:)), #selector(focusPaneAbove(_:)), #selector(focusPaneBelow(_:)):
+        case #selector(focusPaneLeft(_:)), #selector(focusPaneRight(_:)):
+            return true
+        case #selector(focusPaneAbove(_:)), #selector(focusPaneBelow(_:)):
             return panes.paneCount > 1
         case #selector(closeTab(_:)):
             return true

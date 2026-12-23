@@ -46,6 +46,12 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
             guard let self, let entry = self.selectedEntry else { return }
             self.actions?.trash([entry.url])
         }
+        // The selected note is already open: go to it.
+        tableView.onReturn = { [weak self] in
+            guard let self, let entry = self.selectedEntry else { return }
+            self.onSelect?(entry.url)
+            self.actions?.focusNote()
+        }
         tableView.onCommandClick = { [weak self] row in
             guard let self, self.notes.indices.contains(row) else { return }
             self.actions?.openInNewTab(self.notes[row].url)
@@ -240,6 +246,7 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
 /// than as a menu shortcut so it doesn't steal ⌘⌫ from text editing.
 final class SidebarTableView: NSTableView {
     var onTrash: (() -> Void)?
+    var onReturn: (() -> Void)?
     /// ⌘-click on a row: opens it in a new tab.
     var onCommandClick: ((Int) -> Void)?
 
@@ -256,6 +263,8 @@ final class SidebarTableView: NSTableView {
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
            event.keyCode == 51 /* delete */ {
             onTrash?()
+        } else if isPlainReturn(event) {
+            onReturn?()
         } else {
             super.keyDown(with: event)
         }
@@ -264,15 +273,22 @@ final class SidebarTableView: NSTableView {
 
 final class SidebarOutlineView: NSOutlineView {
     var onTrash: (() -> Void)?
+    var onReturn: (() -> Void)?
 
     override func keyDown(with event: NSEvent) {
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
            event.keyCode == 51 /* delete */ {
             onTrash?()
+        } else if isPlainReturn(event) {
+            onReturn?()
         } else {
             super.keyDown(with: event)
         }
     }
+}
+
+private func isPlainReturn(_ event: NSEvent) -> Bool {
+    (event.keyCode == 36 || event.keyCode == 76) && event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift])
 }
 
 /// Title, one or two lines of preview, then date and folder.
@@ -297,6 +313,8 @@ final class NoteCellView: NSTableCellView {
         title.lineBreakMode = .byTruncatingTail
         preview.font = Self.previewFont
         preview.textColor = .secondaryLabelColor
+        // Wrapping labels are selectable, and would take the row's clicks.
+        preview.isSelectable = false
         preview.maximumNumberOfLines = 2
         preview.lineBreakMode = .byWordWrapping
         preview.cell?.truncatesLastVisibleLine = true

@@ -91,6 +91,16 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
             let urls = self.outlineView.selectedRowIndexes.compactMap { (self.outlineView.item(atRow: $0) as? TreeNode)?.url }
             if !urls.isEmpty { self.actions?.trash(urls) }
         }
+        // Opens or closes a folder; a file is already open, so goes to it.
+        outlineView.onReturn = { [weak self] in
+            guard let self, let node = self.outlineView.item(atRow: self.outlineView.selectedRow) as? TreeNode else { return }
+            guard node.isFolder else {
+                self.onSelect?(node.url)
+                self.actions?.focusNote()
+                return
+            }
+            if self.outlineView.isItemExpanded(node) { self.outlineView.collapseItem(node) } else { self.outlineView.expandItem(node) }
+        }
 
         let menu = NSMenu()
         menu.delegate = self

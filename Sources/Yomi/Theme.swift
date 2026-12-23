@@ -11,6 +11,9 @@ enum Theme {
     /// Selected rows while the list doesn't have keyboard focus.
     static let selectionInactive = NSColor(white: 1, alpha: 0.08)
 
+    /// Around the pane with keyboard focus, when there are several.
+    static let focusBorder = NSColor(white: 1, alpha: 0.45)
+
     /// Markdown editor text: a little brighter than the system's dark-mode
     /// label colours (85%, 55% and 25% white).
     static let text = NSColor(white: 1, alpha: 0.93)
@@ -51,6 +54,18 @@ class ThemedBackgroundView: NSView {
     override func updateLayer() {
         layer?.backgroundColor = Theme.background.cgColor
     }
+}
+
+/// A line around its edges, over whatever is there. Clicks go through it.
+final class FocusBorderView: NSView {
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        layer?.borderColor = Theme.focusBorder.cgColor
+        layer?.borderWidth = 1
+        // Over views added after it.
+        layer?.zPosition = 1000
+    }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 /// A split view with a hairline divider in the theme's separator colour.

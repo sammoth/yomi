@@ -113,6 +113,16 @@ final class ContentViewController: NSViewController {
 
     /// Focuses the current editor now if it's on screen, else when it is
     /// (a hidden view can't take focus). Opening anything else cancels it.
+    /// Draws the border that says typing goes to this pane.
+    var showsFocus = false {
+        didSet {
+            guard showsFocus != oldValue else { return }
+            if showsFocus, focusBorder.superview == nil { pin(focusBorder, to: view) }
+            focusBorder.isHidden = !showsFocus
+        }
+    }
+    private lazy var focusBorder = FocusBorderView()
+
     func focusCurrentEditor() {
         if let current, current === displayed {
             current.focusEditor()

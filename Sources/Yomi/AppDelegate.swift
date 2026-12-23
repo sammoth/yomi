@@ -108,6 +108,7 @@ enum MainMenu {
         file.addItem(withTitle: "New Rich Text Note", action: #selector(MainWindowController.newRichTextNote(_:)), keyEquivalent: "")
         file.addItem(item("New Folder", #selector(MainWindowController.newFolder(_:)), "n", [.command, .shift]))
         file.addItem(withTitle: "Open Folder…", action: #selector(AppDelegate.openFolder(_:)), keyEquivalent: "o")
+        file.addItem(withTitle: "Go to Note…", action: #selector(MainWindowController.goToNote(_:)), keyEquivalent: "p")
         file.addItem(.separator())
         file.addItem(withTitle: "Rename…", action: #selector(MainWindowController.renameCurrent(_:)), keyEquivalent: "")
         file.addItem(withTitle: "Move to Trash", action: #selector(MainWindowController.trashCurrent(_:)), keyEquivalent: "")

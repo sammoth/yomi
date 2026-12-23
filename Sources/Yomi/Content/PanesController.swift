@@ -235,7 +235,13 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
 
     func selectNextTab() { bonsplit.selectNextTab() }
     func selectPreviousTab() { bonsplit.selectPreviousTab() }
-    func focusPane(_ direction: NavigationDirection) { bonsplit.navigateFocus(direction: direction) }
+    /// Focuses the pane in that direction; false if there's none.
+    @discardableResult
+    func focusPane(_ direction: NavigationDirection) -> Bool {
+        guard let pane = bonsplit.focusedPaneId, bonsplit.adjacentPane(to: pane, direction: direction) != nil else { return false }
+        bonsplit.navigateFocus(direction: direction)
+        return true
+    }
     func split(_ orientation: SplitOrientation) { bonsplit.splitPane(orientation: orientation) }
 
     /// What dragging the active tab to its pane's edge does (for tests).
@@ -406,6 +412,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
             let focus = viewIfLoaded?.window?.firstResponder as? NSView
             if !keepsKeyboardFocus || focus.map { $0.isDescendant(of: view) } == true { focusActiveTab() }
         }
+        updateFocusBorder()
         onChange?()
     }
 
@@ -483,6 +490,29 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
         }
     }
 
+    // MARK: Jump to a note
+
+    private weak var jumpPanel: JumpPanel?
+
+    /// ⌘P, over the panes; again closes it. `entries` in the order to offer.
+    func toggleJumpPanel(entries: [NoteEntry]) {
+        if let jumpPanel { jumpPanel.cancel(); return }
+        // The search field's text is edited by a shared text view.
+        let responder = view.window?.firstResponder
+        let before = (responder as? NSTextView)?.isFieldEditor == true ? (responder as? NSTextView)?.delegate as? NSView : responder as? NSView
+        let panel = JumpPanel(entries: entries)
+        panel.onPick = { [weak self] url, destination in
+            self?.open(url, in: destination)
+            self?.focusActiveTab()
+        }
+        panel.onCancel = { [weak self, weak before] in
+            if let before, before.window != nil { before.window?.makeFirstResponder(before) } else { self?.focusActiveTab() }
+        }
+        pin(panel, to: view)
+        jumpPanel = panel
+        panel.focus()
+    }
+
     // MARK: Focus
 
     private func keepingKeyboardFocus(_ body: () -> Void) {
@@ -494,7 +524,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
 
     /// Puts keyboard focus in the active tab once it's in the window (a
     /// newly selected tab arrives with SwiftUI's next update).
-    private func focusActiveTab() {
+    func focusActiveTab() {
         focusGeneration += 1
         let generation = focusGeneration
         func attempt(_ tries: Int) {
@@ -510,6 +540,18 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
             }
         }
         DispatchQueue.main.async { MainActor.assumeIsolated { attempt(0) } }
+    }
+
+    /// Marks the pane that typing and menu commands go to, unless keyboard
+    /// focus is in the sidebar. One pane alone needs no mark.
+    private func updateFocusBorder() {
+        guard isViewLoaded else { return }
+        let responder = view.window?.firstResponder as? NSView
+        let isHere = responder.map { $0.isDescendant(of: view) } ?? true  // nil: an image, or an empty tab
+        let active = active
+        for content in contents.values where content.isViewLoaded {
+            content.showsFocus = isHere && paneCount > 1 && content === active
+        }
     }
 
     private func holdsKeyboardFocus(_ content: ContentViewController) -> Bool {
@@ -532,8 +574,9 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
         // Focus moved into another pane's editor (a click, Tab, find).
         responderObservation = window.observe(\.firstResponder) { [weak self] _, _ in
             MainActor.assumeIsolated {
-                guard let self, let content = self.visibleContents().first(where: self.holdsKeyboardFocus) else { return }
-                self.focusPane(of: content)
+                guard let self else { return }
+                if let content = self.visibleContents().first(where: self.holdsKeyboardFocus) { self.focusPane(of: content) }
+                self.updateFocusBorder()
             }
         }
         // Clicks in panes that take no keyboard focus: images, PDFs, nothing.
@@ -544,7 +587,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
     }
 
     private func clicked(_ event: NSEvent) {
-        guard let window = view.window, event.window === window,
+        guard jumpPanel?.superview == nil, let window = view.window, event.window === window,
               let content = visibleContents().first(where: {
                   $0.isViewLoaded && $0.view.window === window && $0.view.bounds.contains($0.view.convert(event.locationInWindow, from: nil))
               }), content !== active else { return }

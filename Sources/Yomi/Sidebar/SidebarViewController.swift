@@ -12,6 +12,8 @@ protocol FileActions: AnyObject {
     func reveal(_ url: URL)
     func openInNewTab(_ url: URL)
     func openToTheRight(_ url: URL)
+    /// Keyboard focus to the open note.
+    func focusNote()
     func transfer(_ urls: [URL], into folder: URL, copy: Bool)
 }
 
@@ -146,6 +148,16 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
             .foregroundColor: isError ? NSColor.systemOrange : NSColor.secondaryLabelColor])
         statusButton.toolTip = detail
     }
+
+    private var notesView: NSView { mode == .list ? list.tableView : tree.outlineView }
+
+    /// The list or tree, or the search field, has keyboard focus.
+    var hasKeyboardFocus: Bool {
+        guard let responder = view.window?.firstResponder as? NSView else { return false }
+        return responder.isDescendant(of: view)
+    }
+
+    func focusNotes() { view.window?.makeFirstResponder(notesView) }
 
     // MARK: Search
 

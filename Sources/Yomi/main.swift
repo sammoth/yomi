@@ -352,6 +352,7 @@ final class OffscreenWindow: NSWindow {
 ///   split right|down, tab next|previous, pane left|right|above|below
 ///   dragout right|down (the tab, to its pane's edge), close, blank (new empty tab), focus (the editor), nvim (⌘E)
 ///   caret <line>:<column>, type <text>, undo, redo, keys <text> (into Neovim)
+///   press <key>                such as cmd+opt+left, return, cmd+p
 ///   click <x>,<y>              what's at a point (from the top left), and a click there
 ///   finder|side <x>,<y>|<path> a file dropped at a point, from Finder or from the sidebar
 ///   write <path>|<text>, rename <path>|<name>, trash or delete <path>, search <query>, results
@@ -391,6 +392,28 @@ struct PaneScript {
             }
         case "close": controller.closeTab(nil)
         case "dragout": controller.panes.moveActiveTabToNewPane(argument == "down" ? .vertical : .horizontal)
+        case "press":
+            // Such as cmd+opt+left: to the window, then the menus.
+            var names = argument.split(separator: "+").map(String.init)
+            let key = names.removeLast()
+            let flags = names.reduce(into: NSEvent.ModifierFlags()) { $0.insert(["cmd": .command, "opt": .option, "shift": .shift, "ctrl": .control][$1] ?? []) }
+            let special: [String: (UInt16, Int)] = ["return": (36, 13), "esc": (53, 27), "tab": (48, 9), "left": (123, NSLeftArrowFunctionKey),
+                                                    "right": (124, NSRightArrowFunctionKey), "down": (125, NSDownArrowFunctionKey), "up": (126, NSUpArrowFunctionKey)]
+            let characters = special[key].map { String(UnicodeScalar($0.1)!) } ?? key
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                                               windowNumber: window.windowNumber, context: nil, characters: characters,
+                                               charactersIgnoringModifiers: characters, isARepeat: false, keyCode: special[key]?.0 ?? 0) else { break }
+            if !flags.contains(.command) { window.sendEvent(event) }
+            else {
+                // The menu item's action goes straight to the window's
+                // controller: AppKit only looks for it in the key window.
+                // (Before the views, as Neovim's asks the menu itself.)
+                func items(_ menu: NSMenu) -> [NSMenuItem] { menu.items.flatMap { [$0] + ($0.submenu.map(items) ?? []) } }
+                let item = NSApp.mainMenu.map(items)?.first { $0.keyEquivalent == characters && $0.keyEquivalentModifierMask == flags }
+                if let item, let action = item.action, controller.responds(to: action), controller.validateMenuItem(item) {
+                    controller.perform(action, with: item)
+                } else if !window.performKeyEquivalent(with: event) { NSLog("Yomi do: \(argument) not taken") }
+            }
         case "blank": controller.newTab(nil)
         case "focus": controller.content.focusCurrentEditor()
         case "nvim": controller.toggleNeovim(nil)
@@ -452,6 +475,7 @@ struct PaneScript {
             let focused = (window.firstResponder as? NSView)?.isDescendant(of: content.view) ?? false
             NSLog("Yomi do:   \(content === panes.active ? "*" : " ") \(content.fileURL?.lastPathComponent ?? "empty") [\(content.current.map { String(describing: type(of: $0)) } ?? "none")] shown=\(content.view.window != nil && !content.view.isHiddenOrHasHiddenAncestor) focus=\(focused) length=\(textView?.string.utf16.count ?? -1) caret=\(caret) y=\(Int(y)) of \(Int(textView?.enclosingScrollView?.documentView?.frame.height ?? 0)) wrap=\(Int(textView?.textContainer?.size.width ?? 0)) marks=\(textView.map(SearchHighlight.countHighlights) ?? -1) start=\((textView?.string.prefix(24)).map(String.init(describing:))?.debugDescription ?? "")")
         }
+        NSLog("Yomi do:   keyboard=\(window.firstResponder.map { String(describing: type(of: $0)) } ?? "none") border=\(panes.all.filter(\.showsFocus).compactMap { $0.fileURL?.lastPathComponent })")
         NSLog("Yomi do:   panes=\(panes.paneCount) tabs=\(panes.tabCount) title=\(window.title) sidebar=\(controller.sidebar.list.selectedEntry?.relativePath ?? "none") nvims idle=\(panes.neovims.idle.count)")
     }
 }
