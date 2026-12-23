@@ -51,8 +51,8 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
     private let git: GitCommitters
     /// The active tab's note.
     private var note: URL?
-    /// A line was picked.
-    var onOpen: ((Comparison) -> Void)?
+    /// A line was picked, or ⌘- or middle-clicked, for a new tab.
+    var onOpen: ((Comparison, _ inNewTab: Bool) -> Void)?
     private var isReloading = false
     var onSync: ((AutoCommitter, GitSync.Action) -> Void)?
     private let remoteLabel = NSTextField(labelWithString: "")
@@ -68,7 +68,7 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
     private let scopeControl = NSSegmentedControl(labels: ["This Note", "Whole Folder"], trackingMode: .selectOne, target: nil, action: nil)
     private let nameLabel = NSTextField(labelWithString: "")
     private let messageLabel = NSTextField(wrappingLabelWithString: "")
-    private let outlineView = NSOutlineView()
+    private let outlineView = HistoryOutlineView()
     private(set) var rows: [Row] = []
 
     private(set) var scope = Scope.note
@@ -129,6 +129,8 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
         outlineView.delegate = self
         outlineView.target = self
         outlineView.action = #selector(rowClicked)
+        outlineView.onCommandClick = { [weak self] in self?.openInNewTab($0) }
+        outlineView.middleClick.action = outlineView.onCommandClick
         let scroll = NSScrollView()
         scroll.documentView = outlineView
         scroll.drawsBackground = false
@@ -456,7 +458,16 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
         if let row = outlineView.item(atRow: outlineView.clickedRow) as? Row, !row.isDay { open(row) }
     }
 
-    private func open(_ row: Row) {
+    private func openInNewTab(_ index: Int) {
+        guard let row = outlineView.item(atRow: index) as? Row, !row.isDay else { return }
+        // Which doesn't open it in the other tab too.
+        isReloading = true
+        outlineView.selectRowIndexes([index], byExtendingSelection: false)
+        isReloading = false
+        open(row, inNewTab: true)
+    }
+
+    private func open(_ row: Row, inNewTab: Bool = false) {
         guard let repository = shownRepository, let source = shownSource else { return }
         func files(_ changes: [GitRepository.Change], from old: String?, to new: String?) -> [Comparison.File] {
             changes.map { change in
@@ -487,7 +498,7 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
         case .file(let change, let commit?): (title, detail, compared) = (commit.subject, when(commit), files([change], from: commit.id + "^", to: commit.id))
         case .file(let change, nil): (title, detail, compared) = ("Latest changes", "", files([change], from: last, to: nil))
         }
-        onOpen?(.init(repository: repository, title: title, detail: detail, files: compared))
+        onOpen?(.init(repository: repository, title: title, detail: detail, files: compared), inNewTab)
     }
 
     /// For tests.
@@ -495,4 +506,28 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
     func expand(_ index: Int) { if rows.indices.contains(index) { outlineView.expandItem(rows[index]) } }
     var message: String { messageLabel.stringValue }
     var selectedTitle: String { (outlineView.item(atRow: outlineView.selectedRow) as? Row).map { $0.title + " " + $0.detail } ?? "none" }
+}
+
+private final class HistoryOutlineView: NSOutlineView {
+    /// ⌘-click on a row.
+    var onCommandClick: ((Int) -> Void)?
+    /// Does the same.
+    var middleClick = RowMiddleClick()
+
+    override func otherMouseDown(with event: NSEvent) {
+        if !middleClick.down(event, in: self) { super.otherMouseDown(with: event) }
+    }
+
+    override func otherMouseUp(with event: NSEvent) {
+        if !middleClick.up(event, in: self) { super.otherMouseUp(with: event) }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let row = row(at: convert(event.locationInWindow, from: nil))
+        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, row >= 0 {
+            onCommandClick?(row)
+        } else {
+            super.mouseDown(with: event)
+        }
+    }
 }

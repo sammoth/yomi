@@ -135,7 +135,13 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
         keepingKeyboardFocus {
             switch destination {
             case .currentTab:
-                if let search = active.search { selectNoteTab(for: search, url: url) }
+                if let search = active.search {
+                    selectNoteTab(search.noteTab, for: url)
+                    search.noteTab = active
+                } else if let diff = active.diff {
+                    selectNoteTab(diff.noteTab, for: url)
+                    diff.noteTab = active
+                }
                 if !active.isShowing(url), let pane = bonsplit.focusedPaneId,
                    let tab = bonsplit.tabIds(inPane: pane).first(where: { content(for: $0).isShowing(url) }) {
                     bonsplit.selectTab(tab)
@@ -490,27 +496,30 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
     }
 
     /// Shows a difference from the history, in the tab the last one was in if
-    /// there still is one. The keyboard stays in the history.
-    func openDiff(_ comparison: Comparison) {
+    /// there still is one, or in a new one. The keyboard stays in the history.
+    func openDiff(_ comparison: Comparison, inNewTab: Bool = false) {
+        let note = active.diff?.noteTab ?? active.search?.noteTab ?? (active.fileURL == nil ? nil : active)
         keepingKeyboardFocus {
-            if let old = all.first(where: { $0.diff != nil }), let tab = tab(of: old) { bonsplit.selectTab(tab) }
-            else if !active.isEmpty { newTab() }
+            let old = inNewTab ? nil : active.diff != nil ? active : all.first { $0 === lastDiff && $0.diff != nil } ?? all.first { $0.diff != nil }
+            if let old, let tab = tab(of: old) { bonsplit.selectTab(tab) } else if !active.isEmpty { newTab() }
             if active.diff?.comparison != comparison { active.showDiff(comparison) }
+            if let note { active.diff?.noteTab = note }
+            lastDiff = active
         }
     }
+    private weak var lastDiff: ContentViewController?
 
     var onRestore: ((Comparison.File, GitRepository) -> Void)?
     func content(_ content: ContentViewController, restore file: Comparison.File, in repository: GitRepository) { onRestore?(file, repository) }
 
-    /// Selects the tab for a note picked in a search tab, or while one is
-    /// active: never the search's own, which stays. That's the tab its last
-    /// result went to, wherever in the window that's been moved since; else
+    /// Selects the tab for a note picked in a search or a difference, or while
+    /// one is active: never its own, which stays. That's `last`, the tab its
+    /// last note went to, wherever in the window that's been moved since; else
     /// one with the note open; else an empty one on screen; else a new one.
-    private func selectNoteTab(for search: SearchResultsController, url: URL) {
-        let target = all.first { $0 === search.noteTab && !$0.isShowingResults } ?? all.first { $0.isShowing(url) }
+    private func selectNoteTab(_ last: ContentViewController?, for url: URL) {
+        let target = all.first { $0 === last && !$0.isShowingResults && $0.diff == nil } ?? all.first { $0.isShowing(url) }
             ?? visibleContents().first(where: \.isEmpty)
         if let target, let tab = tab(of: target) { bonsplit.selectTab(tab) } else { newTab() }
-        search.noteTab = active
     }
 
     // MARK: ContentHost

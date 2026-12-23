@@ -35,6 +35,8 @@ struct Comparison: Equatable {
 @MainActor
 final class DiffController: NSViewController, NoteContentController, WKNavigationDelegate {
     var fileURL: URL? { nil }
+    /// The tab for notes opened while this one is active, which stays.
+    weak var noteTab: ContentViewController?
     /// Put back a version.
     var onRestore: ((Comparison.File, GitRepository) -> Void)?
 

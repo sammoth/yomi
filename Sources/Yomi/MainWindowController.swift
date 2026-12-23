@@ -96,10 +96,10 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         sidebar.actions = self
         sidebar.onSearch = { [weak self] pattern in self?.panes.searchChanged(pattern) }
         sidebar.onShowAllResults = { [weak self] in self?.showSearchResults(nil) }
-        history.onOpen = { [weak self] comparison in
+        history.onOpen = { [weak self] comparison, inNewTab in
             guard let self else { return }
             isOpeningDiff = true
-            panes.openDiff(comparison)
+            panes.openDiff(comparison, inNewTab: inNewTab)
             isOpeningDiff = false
         }
         history.onSync = { [weak self] in self?.sync($0, $1) }

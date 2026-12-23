@@ -512,7 +512,7 @@ struct PaneScript {
         case "undo": (window.firstResponder as? NSTextView)?.undoManager?.undo()
         case "redo": (window.firstResponder as? NSTextView)?.undoManager?.redo()
         case "keys": controller.content.neovim?.session.sendText(argument.replacingOccurrences(of: "\\e", with: "\u{1b}").replacingOccurrences(of: "\\r", with: "\r"))
-        case "click":
+        case "click", "cmdclick":
             // <x>,<y>, and for a slower one |<points it moves meanwhile>.
             let numbers = pair[0].split(separator: ",").compactMap { Double($0) }
             let content = window.contentView!
@@ -521,14 +521,14 @@ struct PaneScript {
             NSLog("Yomi do: at \(argument): \(hit.map { String(describing: type(of: $0)) } ?? "nothing")")
             var down: NSEvent?
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: step == "cmdclick" ? .command : [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                      windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { continue }
                 // The mouse up is queued, where a view tracking the mouse looks.
                 if type == .leftMouseDown { down = event }
                 else if pair.count > 1, let moved = Double(pair[1]) {
                     let to = NSPoint(x: point.x + moved, y: point.y)
                     for (type, delay) in [(NSEvent.EventType.leftMouseDragged, 0.05), (.leftMouseUp, 0.12)] where type == .leftMouseUp || moved != 0 {
-                        guard let event = NSEvent.mouseEvent(with: type, location: to, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime + delay,
+                        guard let event = NSEvent.mouseEvent(with: type, location: to, modifierFlags: step == "cmdclick" ? .command : [], timestamp: ProcessInfo.processInfo.systemUptime + delay,
                                                              windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { continue }
                         DispatchQueue.global().asyncAfter(deadline: .now() + delay) { NSApp.postEvent(event, atStart: false) }
                     }
