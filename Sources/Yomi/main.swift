@@ -424,11 +424,12 @@ struct PaneScript {
             let drag = FakeDrag(url(pair[1]), at: NSPoint(x: numbers[0], y: window.contentView!.bounds.height - numbers[1]), in: window,
                                 source: step == "side" ? controller.sidebar : nil)
             let view = drag.destination
-            let operation = view?.draggingEntered(drag) ?? []
+            drag.lastOperation = view?.draggingEntered(drag) ?? []
+            let operation = view?.draggingUpdated(drag) ?? []
             drag.lastOperation = operation
             let done = operation != [] && view!.prepareForDragOperation(drag) && view!.performDragOperation(drag)
             if done { view?.concludeDragOperation(drag) } else { view?.draggingExited(drag) }
-            view?.draggingEnded(drag)
+            if view?.responds(to: #selector(NSDraggingDestination.draggingEnded(_:))) == true { view?.draggingEnded(drag) }
             NSLog("Yomi do: over \(view.map { String(describing: type(of: $0)) } ?? "nothing") operation=\(operation.rawValue) done=\(done)")
         case "write": try? pair[1].write(to: url(pair[0]), atomically: true, encoding: .utf8); controller.workspace.rescan()
         case "delete": try? FileManager.default.removeItem(at: url(argument)); controller.workspace.rescan()
@@ -483,7 +484,8 @@ private final class FakeDrag: NSObject, NSDraggingInfo {
     }
 
     var draggingDestinationWindow: NSWindow? { window }
-    var draggingSourceOperationMask: NSDragOperation { [.copy, .link, .generic] }
+    /// The sidebar's folder tree only offers a move.
+    var draggingSourceOperationMask: NSDragOperation { draggingSource == nil ? [.copy, .link, .generic] : .move }
     var draggedImageLocation: NSPoint { draggingLocation }
     var draggedImage: NSImage? { nil }
     var draggingSequenceNumber: Int { 1 }

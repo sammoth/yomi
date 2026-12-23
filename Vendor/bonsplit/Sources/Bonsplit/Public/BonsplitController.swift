@@ -80,8 +80,10 @@ public final class BonsplitController {
     @ObservationIgnored public var canOpenDroppedFiles: (([URL]) -> Bool)?
 
     /// A view in the pane's content that should get a file drag instead of
-    /// the drop zones, such as the text it's over. Asked as the drag moves.
-    @ObservationIgnored public var fileDropTarget: ((PaneID, any NSDraggingInfo) -> NSView?)?
+    /// the drop zones, such as the text it's over, and the drag to give it:
+    /// the same one, or a stand-in carrying something else. Asked as the drag
+    /// moves.
+    @ObservationIgnored public var fileDropTarget: ((PaneID, any NSDraggingInfo) -> (view: NSView, drag: any NSDraggingInfo)?)?
 
     /// Host-provided destinations for the tab context menu's Move Tab submenu.
     @ObservationIgnored public var tabContextMoveDestinationsProvider: ((TabID, PaneID) -> [TabContextMoveDestination])?

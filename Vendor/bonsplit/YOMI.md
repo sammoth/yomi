@@ -29,7 +29,7 @@ ours to change: there's no plan to track upstream closely.
   Info.plist) and left its overlay up after a refused drop.
 - `Public/BonsplitController.swift`, `Internal/Views/TabBarDropHandler.swift`:
   `canOpenDroppedFiles` refuses files while they're dragged; `fileDropTarget`
-  hands a file drag to a view in the content.
+  hands a file drag, or a stand-in for it, to a view in the content.
 - `Internal/Views/TabContextMenuPresenter.swift`, `TabItemView.swift`: the
   context menu limit.
 - Tests show their windows invisibly (`InvisibleWindow.swift`), so a run

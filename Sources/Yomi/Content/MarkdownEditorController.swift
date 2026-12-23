@@ -86,6 +86,7 @@ final class MarkdownEditorModel: ObservableObject, TextDocumentObserver {
     private static var freeKeys: [Int] = []
     private static var keyCount = 0
     var onOpenLink: ((String) -> Void)?
+    var onError: ((Error) -> Void)?
 
     private let workspace: Workspace
     private var servicesVersion = 0
@@ -144,10 +145,52 @@ final class MarkdownEditorModel: ObservableObject, TextDocumentObserver {
 
     private static func servicesVersion(_ snapshot: FolderSnapshot?) -> Int {
         var hasher = Hasher()
-        for entry in snapshot?.entries ?? [] where entry.kind == .markdown || entry.kind == .image {
-            hasher.combine(entry.relativePath)
-        }
+        for entry in snapshot?.entries ?? [] { hasher.combine(entry.relativePath) }
         return hasher.finalize()
+    }
+
+    private var links: WorkspaceWikiLinkResolver {
+        let root = workspace.root ?? URL(fileURLWithPath: "/")
+        return WorkspaceWikiLinkResolver(snapshot: workspace.snapshot, noteFolder: relativeFolder(of: url?.deletingLastPathComponent() ?? root, in: root),
+                                         version: servicesVersion)
+    }
+
+    /// The file a `[[link]]` in this note goes to.
+    func target(ofLink link: String) -> URL? {
+        guard let root = workspace.root, let path = links.resolve(displayName: link, range: NSRange())?.id else { return nil }
+        return root.appendingPathComponent(path)
+    }
+
+    // MARK: Dropped files
+
+    /// Files dropped on the text go in on lines of their own.
+    private(set) lazy var fileDrop = EditorFileDrop(
+        action: { files, _ in files.contains(where: Self.isFolder) ? .refuse : .insert },
+        markdown: { [weak self] files in self?.markdown(for: files) },
+        handOff: { _ in })
+
+    private static func isFolder(_ url: URL) -> Bool {
+        let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+        return values?.isDirectory == true && values?.isPackage != true
+    }
+
+    /// Images show, other files are links. Files from outside the notes
+    /// folder are copied into the note's attachments.
+    private func markdown(for files: [URL]) -> String? {
+        guard let url else { return nil }
+        do {
+            return try files.map { file in
+                let file = workspace.contains(file) ? file : try workspace.attach(file, to: url)
+                return NoteKind(url: file) == .image ? MarkdownLink.image(file, from: url.deletingLastPathComponent()) : link(to: file)
+            }.joined(separator: "\n")
+        } catch {
+            onError?(error)
+            return nil
+        }
+    }
+
+    func link(to file: URL) -> String {
+        links.link(toPath: workspace.root.map { MarkdownLink.relativePath(of: file, from: $0) } ?? file.lastPathComponent)
     }
 
     private func rebuildConfiguration() {
@@ -158,7 +201,7 @@ final class MarkdownEditorModel: ObservableObject, TextDocumentObserver {
 
         var config = MarkdownEditorConfiguration.default
         config.services = MarkdownEditorServices(
-            wikiLinks: WorkspaceWikiLinkResolver(snapshot: snapshot, noteFolder: relativeFolder(of: folder, in: root), version: servicesVersion),
+            wikiLinks: links,
             images: WorkspaceImageProvider(noteFolder: folder, root: root, snapshot: snapshot, version: servicesVersion),
             syntaxHighlighter: highlighter,
             latex: latex
@@ -250,6 +293,7 @@ struct MarkdownEditorView: View {
             fontSize: model.fontSize,
             documentId: model.documentId,
             parkingKey: "\(model.editorKey)-\(model.viewIdentity)",
+            fileDrop: model.fileDrop,
             onLinkClick: { link in model.onOpenLink?(link) },
             onSpellCheckingPolicyChanged: { policy in model.spellingChangedInEditor(policy) }
         )
@@ -264,6 +308,9 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
     init(workspace: Workspace) {
         model = MarkdownEditorModel(workspace: workspace)
         super.init(nibName: nil, bundle: nil)
+        model.onError = { [weak self] error in
+            if let window = self?.view.window { NSAlert(error: error).beginSheetModal(for: window) }
+        }
         model.onOutsideChange = { [weak self] replaceText in self?.keepingPosition(replaceText) ?? replaceText() }
         NotificationCenter.default.addObserver(self, selector: #selector(displayChanged),
                                                name: MarkdownDisplay.didChange, object: nil)

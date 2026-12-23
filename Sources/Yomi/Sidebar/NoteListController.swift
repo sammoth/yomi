@@ -41,6 +41,7 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
         tableView.dataSource = self
         tableView.delegate = self
         tableView.setDraggingSourceOperationMask(.copy, forLocal: false)
+        tableView.registerForDraggedTypes([.fileURL])
         tableView.onTrash = { [weak self] in
             guard let self, let entry = self.selectedEntry else { return }
             self.actions?.trash([entry.url])
@@ -154,6 +155,26 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
     /// Notes can be dragged out, to Finder or into the tree's folders.
     func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
         notes[row].url as NSURL
+    }
+
+    /// Notes and folders from elsewhere are copied into the notes folder.
+    /// (Other files wouldn't show in this list; the tree takes them.)
+    func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int, proposedDropOperation: NSTableView.DropOperation) -> NSDragOperation {
+        let urls = droppedURLs(info)
+        guard !urls.isEmpty, urls.allSatisfy({ NoteKind(url: $0).isNote || $0.hasDirectoryPath }),
+              !urls.contains(where: workspace.contains) else { return [] }
+        tableView.setDropRow(-1, dropOperation: .on)
+        return .copy
+    }
+
+    func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int, dropOperation: NSTableView.DropOperation) -> Bool {
+        guard let root = workspace.root else { return false }
+        actions?.transfer(droppedURLs(info), into: root, copy: true)
+        return true
+    }
+
+    private func droppedURLs(_ info: NSDraggingInfo) -> [URL] {
+        info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
     }
 
     // MARK: Context menu

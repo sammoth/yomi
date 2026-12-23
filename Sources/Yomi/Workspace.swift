@@ -213,6 +213,23 @@ final class Workspace {
         return target
     }
 
+    /// Where files dropped into a note go, beside it.
+    nonisolated static let attachmentsFolder = "attachments"
+
+    /// Copies a file into the note's attachments folder and returns the copy.
+    /// A file that's already there, the same, isn't copied again.
+    func attach(_ file: URL, to note: URL) throws -> URL {
+        let folder = note.deletingLastPathComponent().appendingPathComponent(Self.attachmentsFolder, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let name = MarkdownLink.linkableName(file.lastPathComponent)
+        let existing = folder.appendingPathComponent(name)
+        if FileManager.default.contentsEqual(atPath: file.path, andPath: existing.path) { return existing }
+        let target = Self.uniqueURL(in: folder, name: name)
+        try FileManager.default.copyItem(at: file, to: target)
+        rescan()
+        return target
+    }
+
     func trash(_ urls: [URL]) throws {
         for url in urls {
             try FileManager.default.trashItem(at: url, resultingItemURL: nil)

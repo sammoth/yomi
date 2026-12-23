@@ -293,11 +293,14 @@ final class ContentViewController: NSViewController {
         }
     }
 
-    /// A wiki-link id is a path relative to the root.
+    /// A wiki-link id is a path relative to the root, or else the name in
+    /// the brackets.
     private func openLink(_ link: String) {
         guard let root = workspace.root else { return }
         let url = root.appendingPathComponent(link)
         if FileManager.default.fileExists(atPath: url.path) {
+            host?.content(self, open: url, line: nil)
+        } else if let url = markdown.model.target(ofLink: link) {
             host?.content(self, open: url, line: nil)
         } else if let target = URL(string: link), target.scheme != nil {
             NSWorkspace.shared.open(target)

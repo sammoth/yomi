@@ -56,7 +56,7 @@ final class PaneDropDestinationTests: XCTestCase {
         let host = try Host()
         host.controller.onExternalFileDrop = { _ in XCTFail("opened"); return true }
         let taker = Taker()
-        host.controller.fileDropTarget = { _, _ in taker }
+        host.controller.fileDropTarget = { _, drag in (taker, drag) }
         let drag = host.fileDrag(at: NSPoint(x: 580, y: 200))
         let view = try XCTUnwrap(host.destination(for: drag))
 

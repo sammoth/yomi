@@ -29,6 +29,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
     private var focusGeneration = 0
     /// Ignores answers from Neovims to a request that was superseded.
     private var neovimRequest = 0
+    private var linkDrag: LinkDrag?
     private var mouseMonitor: Any?
     private var responderObservation: NSKeyValueObservation?
 
@@ -262,26 +263,62 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
 
     private func notes(in urls: [URL]) -> [URL] { urls.compactMap { workspace.entry(for: $0)?.url } }
 
-    /// The view that takes a file dragged over a pane: files from other apps
-    /// go into the note there, if it takes files. Those from the sidebar (or
-    /// if nothing there takes them) open in tabs and splits instead.
-    private func noteTaking(_ drag: any NSDraggingInfo, in pane: PaneID) -> NSView? {
-        guard drag.draggingSource == nil, let types = drag.draggingPasteboard.types,
-              let tab = bonsplit.selectedTab(inPane: pane) else { return nil }
+    /// The view that takes a file dragged over a pane, and the drag it gets.
+    /// Files from other apps go into the note there, if it takes files. Those
+    /// from the sidebar do too in a markdown note, as links or images, except
+    /// close to its edges. Otherwise they open, in tabs and splits.
+    private func noteTaking(_ drag: any NSDraggingInfo, in pane: PaneID) -> (view: NSView, drag: any NSDraggingInfo)? {
+        guard let tab = bonsplit.selectedTab(inPane: pane) else { return nil }
         let content = content(for: tab.id)
         switch content.current {
-        case is MarkdownEditorController, is PlainTextController, is RichTextController, is NeovimController: break
+        case let markdown as MarkdownEditorController where drag.draggingSource != nil:
+            let dragged = (drag.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+            let files = notes(in: dragged)
+            let middle = content.view.bounds.insetBy(dx: Self.splitEdge, dy: Self.splitEdge)
+            guard middle.contains(content.view.convert(drag.draggingLocation, from: nil)), !files.isEmpty, files.count == dragged.count else { return nil }
+            if files.contains(where: { NoteKind(url: $0) == .image }) { return view(taking: drag, in: content.view).map { ($0, drag) } }
+            // Over an image or table, the editor puts files above or below it.
+            let textView = SearchHighlight.findTextView(in: content.view)
+            let index = textView.map { $0.characterIndexForInsertion(at: $0.convert(drag.draggingLocation, from: nil)) }
+            if let storage = textView?.textStorage, let index, index < storage.length,
+               storage.attribute(Self.drawnBlock, at: index, effectiveRange: nil) != nil {
+                return view(taking: drag, in: content.view).map { ($0, drag) }
+            }
+            // Elsewhere links go in as text where the pointer is, but not
+            // inside another link.
+            if linkDrag?.draggingSequenceNumber != drag.draggingSequenceNumber || linkDrag?.files != files {
+                linkDrag = LinkDrag(drag, files: files)
+            }
+            guard let linkDrag else { return nil }
+            linkDrag.drag = drag
+            linkDrag.draggingLocation = drag.draggingLocation
+            if let textView, let window = textView.window, let index,
+               let end = MarkdownLink.end(ofSpanAround: index, in: textView.string as NSString) {
+                let caret = window.convertFromScreen(textView.firstRect(forCharacterRange: NSRange(location: end, length: 0), actualRange: nil))
+                linkDrag.draggingLocation = NSPoint(x: caret.minX, y: caret.midY)
+            }
+            linkDrag.text = files.map(markdown.model.link(to:)).joined(separator: "\n")
+            return view(taking: linkDrag, in: content.view).map { ($0, linkDrag) }
+        case is MarkdownEditorController, is PlainTextController, is RichTextController, is NeovimController:
+            guard drag.draggingSource == nil else { return nil }
+            return view(taking: drag, in: content.view).map { ($0, drag) }
         default: return nil  // viewers
         }
-        // The frontmost view that takes these, as AppKit would find it.
-        func find(in view: NSView) -> NSView? {
-            guard !view.isHidden, view.visibleRect.contains(view.convert(drag.draggingLocation, from: nil)) else { return nil }
-            for subview in view.subviews.reversed() {
-                if let found = find(in: subview) { return found }
-            }
-            return Set(view.registeredDraggedTypes).isDisjoint(with: types) ? nil : view
+    }
+
+    /// How close to a markdown note's edge a drop splits the pane.
+    private static let splitEdge: CGFloat = 40
+
+    /// The markdown engine's mark on the source of what it draws as a block.
+    private static let drawnBlock = NSAttributedString.Key("RenderedBlockRange")
+
+    /// The frontmost view that takes a drag, as AppKit would find it.
+    private func view(taking drag: any NSDraggingInfo, in view: NSView) -> NSView? {
+        guard !view.isHidden, view.visibleRect.contains(view.convert(drag.draggingLocation, from: nil)) else { return nil }
+        for subview in view.subviews.reversed() {
+            if let found = self.view(taking: drag, in: subview) { return found }
         }
-        return find(in: content.view)
+        return Set(view.registeredDraggedTypes).isDisjoint(with: drag.draggingPasteboard.types ?? []) ? nil : view
     }
 
     /// Notes dropped on a pane or tab bar open there.
@@ -581,4 +618,56 @@ private final class TabHostView: NSView {
         super.viewDidMoveToWindow()
         take()
     }
+}
+
+/// A drag of notes from the sidebar, as the text view under it sees it: a
+/// drag of the text of their links.
+private final class LinkDrag: NSObject, NSDraggingInfo {
+    var drag: any NSDraggingInfo
+    let files: [URL]
+    let draggingPasteboard = NSPasteboard.withUniqueName()
+    var text = "" {
+        didSet {
+            guard text != oldValue else { return }
+            draggingPasteboard.clearContents()
+            draggingPasteboard.setString(text, forType: .string)
+        }
+    }
+
+    init(_ drag: any NSDraggingInfo, files: [URL]) {
+        self.drag = drag
+        self.files = files
+    }
+
+    deinit { draggingPasteboard.releaseGlobally() }
+
+    var draggingSourceOperationMask: NSDragOperation { .copy }
+    /// Not the sidebar: to the text, this is text from elsewhere.
+    var draggingSource: Any? { nil }
+    var draggingDestinationWindow: NSWindow? { drag.draggingDestinationWindow }
+    var draggingLocation = NSPoint.zero
+    var draggedImageLocation: NSPoint { drag.draggedImageLocation }
+    var draggedImage: NSImage? { nil }
+    var draggingSequenceNumber: Int { drag.draggingSequenceNumber }
+    var draggingFormation: NSDraggingFormation {
+        get { drag.draggingFormation }
+        set { drag.draggingFormation = newValue }
+    }
+    var animatesToDestination: Bool {
+        get { drag.animatesToDestination }
+        set { drag.animatesToDestination = newValue }
+    }
+    var numberOfValidItemsForDrop: Int {
+        get { drag.numberOfValidItemsForDrop }
+        set { drag.numberOfValidItemsForDrop = newValue }
+    }
+    var springLoadingHighlight: NSSpringLoadingHighlight { drag.springLoadingHighlight }
+    func slideDraggedImage(to screenPoint: NSPoint) { drag.slideDraggedImage(to: screenPoint) }
+    func resetSpringLoading() { drag.resetSpringLoading() }
+    func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions, for view: NSView?, classes: [AnyClass],
+                                searchOptions: [NSPasteboard.ReadingOptionKey: Any],
+                                using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
+
+    /// AppKit's drags also answer messages of its own.
+    override func forwardingTarget(for selector: Selector!) -> Any? { drag }
 }

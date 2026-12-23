@@ -8,6 +8,9 @@ import YomiCore
 /// by path from the root. The id
 /// the engine stores is the note's relative path, so `[[Plan]]` is saved as
 /// `[[Plan|Work/Plan.md]]` and shown as `[[Plan]]`.
+///
+/// Other files resolve by their name with its extension (`[[Budget.pdf]]`),
+/// the note's own attachments first.
 struct WorkspaceWikiLinkResolver: WikiLinkResolver {
     /// lowercased stem or relative path without extension → relative path
     let notes: [String: String]
@@ -22,10 +25,15 @@ struct WorkspaceWikiLinkResolver: WikiLinkResolver {
         var notes: [String: String] = [:]
         var names: [String: String] = [:]
         // Shallower paths win when two notes share a name.
-        let markdown = (snapshot?.entries ?? [])
-            .filter { $0.kind == .markdown }
+        let entries = (snapshot?.entries ?? [])
             .sorted { ($0.relativePath.split(separator: "/").count, $0.relativePath) < ($1.relativePath.split(separator: "/").count, $1.relativePath) }
-        for entry in markdown {
+        for entry in entries where entry.kind != .markdown {
+            let name = entry.url.lastPathComponent
+            notes[name.lowercased()] = notes[name.lowercased()] ?? entry.relativePath
+            notes[entry.relativePath.lowercased()] = entry.relativePath
+            names[entry.relativePath] = name
+        }
+        for entry in entries where entry.kind == .markdown {
             let withoutExt = String(entry.relativePath.dropLast(entry.url.pathExtension.count + 1))
             notes[withoutExt.lowercased()] = notes[withoutExt.lowercased()] ?? entry.relativePath
             notes[entry.relativePath.lowercased()] = entry.relativePath
@@ -39,9 +47,20 @@ struct WorkspaceWikiLinkResolver: WikiLinkResolver {
 
     func resolve(displayName: String, range: NSRange) -> WikiLinkResolution? {
         let key = displayName.trimmingCharacters(in: .whitespaces).lowercased()
-        let sibling = noteFolder.isEmpty ? key : noteFolder.lowercased() + "/" + key
-        guard let path = (key.contains("/") ? nil : notes[sibling]) ?? notes[key] else { return nil }
+        let folder = noteFolder.isEmpty ? "" : noteFolder.lowercased() + "/"
+        let nearby = key.contains("/") ? nil : notes[folder + key] ?? notes[folder + Workspace.attachmentsFolder + "/" + key]
+        guard let path = nearby ?? notes[key] else { return nil }
         return WikiLinkResolution(id: path, exists: true)
+    }
+
+    /// `[[…]]` for a file, by its name if that finds it, else by its path.
+    func link(toPath path: String) -> String {
+        let isMarkdown = NoteKind(url: URL(fileURLWithPath: path)) == .markdown
+        let full = isMarkdown ? (path as NSString).deletingPathExtension : path
+        let name = (full as NSString).lastPathComponent
+        let found = resolve(displayName: name, range: NSRange())?.id
+        // A file just copied in isn't in the snapshot yet.
+        return found == path || found == nil ? "[[\(name)]]" : "[[\(full)]]"
     }
 
     /// Only ids this resolver issued map back to a name; anything else after

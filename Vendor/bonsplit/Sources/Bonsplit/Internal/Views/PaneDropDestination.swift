@@ -27,6 +27,8 @@ final class PaneDropDestinationNSView: NSView {
     var onZoneChanged: ((DropZone?) -> Void)?
     /// The content view that has the drag now, if it isn't for the pane.
     private weak var target: NSView?
+    /// The drag as the target sees it.
+    private var targetDrag: (any NSDraggingInfo)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -50,26 +52,27 @@ final class PaneDropDestinationNSView: NSView {
 
     override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         guard update(sender) != [] else { return false }
-        return target?.prepareForDragOperation(sender) ?? true
+        return target?.prepareForDragOperation(targetDrag ?? sender) ?? true
     }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         // Cleared whether or not the drop is taken.
         defer { onZoneChanged?(nil) }
-        if let target { return target.performDragOperation(sender) }
+        if let target { return target.performDragOperation(targetDrag ?? sender) }
         return handler?.performDrop(from: sender.draggingPasteboard, at: location(of: sender)) ?? false
     }
 
     override func concludeDragOperation(_ sender: (any NSDraggingInfo)?) {
         onZoneChanged?(nil)
-        target?.concludeDragOperation(sender)
+        target?.concludeDragOperation(targetDrag ?? sender)
     }
 
     override func draggingEnded(_ sender: any NSDraggingInfo) {
         onZoneChanged?(nil)
         // NSView doesn't have this one, so the target might not.
-        if let target, target.responds(to: #selector(NSDraggingDestination.draggingEnded(_:))) { target.draggingEnded(sender) }
+        if let target, target.responds(to: #selector(NSDraggingDestination.draggingEnded(_:))) { target.draggingEnded(targetDrag ?? sender) }
         target = nil
+        targetDrag = nil
     }
 
     private func location(of sender: any NSDraggingInfo) -> CGPoint {
@@ -79,12 +82,16 @@ final class PaneDropDestinationNSView: NSView {
     private func update(_ sender: any NSDraggingInfo) -> NSDragOperation {
         guard let handler else { return [] }
         if handler.shouldHandleFileDrop(sender.draggingPasteboard),
-           let view = handler.bonsplitController.fileDropTarget?(handler.pane.id, sender) {
+           let (view, drag) = handler.bonsplitController.fileDropTarget?(handler.pane.id, sender) {
             onZoneChanged?(nil)
-            if view === target { return view.draggingUpdated(sender) }
+            if view === target {
+                targetDrag = drag
+                return allowed(view.draggingUpdated(drag), by: sender)
+            }
             leaveTarget(sender)
             target = view
-            return view.draggingEntered(sender)
+            targetDrag = drag
+            return allowed(view.draggingEntered(drag), by: sender)
         }
         leaveTarget(sender)
         guard let proposal = handler.proposal(for: sender.draggingPasteboard, at: location(of: sender)) else {
@@ -92,14 +99,20 @@ final class PaneDropDestinationNSView: NSView {
             return []
         }
         onZoneChanged?(proposal.zone)
-        // What the source allows: the sidebar's folder tree only offers a move.
-        let allowed = sender.draggingSourceOperationMask
-        if allowed.contains(proposal.operation) { return proposal.operation }
-        return [.copy, .move, .link, .generic].first { allowed.contains($0) } ?? []
+        return allowed(proposal.operation, by: sender)
+    }
+
+    /// `operation`, or another the source offers: AppKit refuses the drop
+    /// otherwise, and the sidebar's folder tree only offers a move.
+    private func allowed(_ operation: NSDragOperation, by sender: any NSDraggingInfo) -> NSDragOperation {
+        let mask = sender.draggingSourceOperationMask
+        if operation == [] || mask.contains(operation) { return operation }
+        return [.copy, .move, .link, .generic].first { mask.contains($0) } ?? []
     }
 
     private func leaveTarget(_ sender: (any NSDraggingInfo)?) {
-        target?.draggingExited(sender)
+        target?.draggingExited(targetDrag ?? sender)
         target = nil
+        targetDrag = nil
     }
 }
