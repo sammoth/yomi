@@ -123,6 +123,32 @@ import Testing
         #expect(try repo.commitChanges() == .nothingToCommit)
         #expect(box.git("ls-tree", "HEAD", "Shared") == before)
     }
+
+    @Test(arguments: ["merge", "rebase", "cherry-pick"])
+    func waitsForConflictsToBeResolved(_ command: String) throws {
+        let box = try Sandbox()
+        let repo = try #require(GitRepository.find(for: box.notes))
+        box.git("checkout", "-q", "-b", "mine")
+        try box.write("one", "a.md")
+        _ = try repo.commitChanges()
+        box.git("checkout", "-q", "-b", "theirs")
+        try box.write("theirs", "a.md")
+        _ = try repo.commitChanges()
+        box.git("checkout", "-q", "mine")
+        try box.write("mine", "a.md")
+        _ = try repo.commitChanges()
+        #expect(try !repo.isUnfinished())
+
+        box.git(command, "theirs")
+        let head = box.git("rev-parse", "HEAD")
+        #expect(try repo.commitChanges() == .waiting)
+        #expect(box.git("rev-parse", "HEAD") == head)
+        #expect(box.git("status", "--short").contains("UU a.md"))
+
+        box.git(command, "--abort")
+        try box.write("mine again", "a.md")
+        #expect(try repo.commitChanges() == .committed(message: "Edit a.md"))
+    }
 }
 
 @Suite struct FileWatcherTests {

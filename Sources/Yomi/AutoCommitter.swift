@@ -16,6 +16,8 @@ final class AutoCommitter {
         case off
         case idle(lastCommit: Date?, message: String?)
         case committing
+        /// For a merge or the like to be finished, outside the app.
+        case waiting
         case failed(String)
     }
 
@@ -27,6 +29,7 @@ final class AutoCommitter {
     static let settleDelay: TimeInterval = 2
     static let minimumInterval: TimeInterval = 10
     static let retryDelay: TimeInterval = 5
+    static let waitingDelay: TimeInterval = 15
 
     let folder: NotesFolder
     private let queue = DispatchQueue(label: "yomi.git", qos: .utility)
@@ -135,7 +138,8 @@ final class AutoCommitter {
         guard let repository, isEnabled, !isCommitting else { return }
         isCommitting = true
         changedDuringCommit = false
-        state = .committing
+        // Not every time it looks whether it can.
+        if state != .waiting { state = .committing }
         queue.async { [weak self] in
             let result = Result { try repository.commitChanges() }
             DispatchQueue.main.async { self?.finishCommit(result) }
@@ -152,6 +156,11 @@ final class AutoCommitter {
             state = .idle(lastCommit: lastCommitAt, message: message)
         case .success(.nothingToCommit):
             state = .idle(lastCommit: lastCommitAt, message: lastMessage)
+        case .success(.waiting):
+            // Finishing it needn't change any notes, so look again.
+            state = .waiting
+            schedule(after: Self.waitingDelay)
+            return
         case .failure(let error):
             if let failure = error as? GitRepository.Failure, failure.isLocked {
                 // Another git (a terminal, an editor) is busy: try again shortly.
@@ -188,6 +197,7 @@ final class AutoCommitter {
         case .notRepository: nil
         case .off: "Auto-commit off"
         case .committing: "Committing…"
+        case .waiting: "Auto-commit is waiting"
         case .failed: "Git commit failed"
         case .idle(let date?, _):
             "Committed " + date.formatted(.relative(presentation: .named, unitsStyle: .abbreviated))
@@ -198,6 +208,7 @@ final class AutoCommitter {
     var statusDetail: String? {
         switch state {
         case .failed(let message): message
+        case .waiting: "A merge or rebase isn\u{2019}t finished in this folder. Changes will be committed once it is."
         case .idle(_, let message?): "Last commit: " + message
         default: nil
         }

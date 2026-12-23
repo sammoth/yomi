@@ -24,6 +24,8 @@ public struct GitRepository: Sendable {
     public enum Outcome: Equatable, Sendable {
         case nothingToCommit
         case committed(message: String)
+        /// A merge or the like isn't finished: see `isUnfinished`.
+        case waiting
     }
 
     /// One staged change, paths relative to the notes folder.
@@ -81,9 +83,21 @@ public struct GitRepository: Sendable {
         ["."] + nestedRepositories().map { ":(exclude)\($0)" }
     }
 
+    /// A merge, rebase, cherry-pick or revert is under way, or files still
+    /// have conflicts. Staging them would call the conflicts resolved, and
+    /// committing them would keep the markers.
+    public func isUnfinished() throws -> Bool {
+        let folder = try check(run(["rev-parse", "--absolute-git-dir"]), "rev-parse").trimmingCharacters(in: .newlines)
+        for name in ["MERGE_HEAD", "rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD", "REVERT_HEAD"]
+        where FileManager.default.fileExists(atPath: folder + "/" + name) { return true }
+        return try !check(run(["ls-files", "--unmerged", "-z"]), "ls-files").isEmpty
+    }
+
     /// Stages everything under the notes folder and commits it, with a
-    /// message that names what changed. Blocking: call off the main thread.
+    /// message that names what changed. Does nothing during a merge or the
+    /// like. Blocking: call off the main thread.
     public func commitChanges() throws -> Outcome {
+        if try isUnfinished() { return .waiting }
         let paths = pathspecs()
         try check(run(["add", "-A", "--"] + paths), "add")
         let staged = try check(run(["-c", "core.quotepath=off", "diff", "--cached", "--name-status", "-M", "-z", "--"] + paths), "diff")
