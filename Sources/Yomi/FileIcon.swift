@@ -20,7 +20,7 @@ struct FileIcon {
     init(kind: NoteKind, name: String) {
         let faint = NSColor(white: 1, alpha: 0.5)
         switch kind {
-        case .markdown: self.init(symbol: "doc.text.fill", color: NSColor(srgbRed: 0.66, green: 0.76, blue: 0.90, alpha: 1))
+        case .markdown: self.init(symbol: "doc.text.fill", color: NSColor(srgbRed: 0.74, green: 0.79, blue: 0.87, alpha: 1))
         case .plainText: self.init(symbol: "doc.plaintext.fill", color: NSColor(white: 1, alpha: 0.62))
         case .richText: self.init(symbol: "doc.richtext.fill", color: FolderColor.purple.color)
         case .html: self.init(symbol: "globe", color: FolderColor.orange.color)

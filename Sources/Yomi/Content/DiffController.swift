@@ -604,8 +604,8 @@ final class DiffController: NSViewController, NoteContentController, WKNavigatio
     #root .box .t, #root .table .t, #root .plain .t { font: 12.5px/21px var(--mono); white-space: pre-wrap; }
     #root .box .t { border-radius: 0; padding: 0 24px 0 10px; }
     .same .t { color: var(--muted); }
-    #root .del .t { background: rgba(255,90,90,.13); border-left-color: #ff6b64; color: var(--text); }
-    #root .add .t { background: rgba(80,210,120,.13); border-left-color: #4fd07a; color: var(--text); }
+    #root .del .t { background: rgba(255,90,90,.13); border-left-color: #f2a09b; color: var(--text); }
+    #root .add .t { background: rgba(80,210,120,.13); border-left-color: #a3d9a9; color: var(--text); }
     mark { color: inherit; border-radius: 3px; }
     .del mark { background: rgba(255,90,90,.42); } .add mark { background: rgba(80,210,120,.38); }
     summary { cursor: pointer; margin: 6px 0; padding: 3px 0 3px 67px; font-size: 11px; color: var(--faint); background: rgba(255,255,255,.03); list-style: none; }

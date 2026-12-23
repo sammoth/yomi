@@ -4,17 +4,17 @@ import Foundation
 public enum FolderColor: String, CaseIterable, Sendable {
     case blue, orange, green, pink, purple, yellow, teal, red
 
-    /// As in CSS. Bright enough for black.
+    /// As in CSS. Pastel shades, light enough for black.
     public var hex: String {
         switch self {
-        case .blue: "#4C9DFF"
-        case .orange: "#FF9F43"
-        case .green: "#4FD07A"
-        case .pink: "#FF7AB6"
-        case .purple: "#B58CFF"
-        case .yellow: "#F2D04B"
-        case .teal: "#3FD0D4"
-        case .red: "#FF6B64"
+        case .blue: "#92BDF5"
+        case .orange: "#F5BE92"
+        case .green: "#A3D9A9"
+        case .pink: "#F2AECB"
+        case .purple: "#C6B2F0"
+        case .yellow: "#F0DE9B"
+        case .teal: "#A5C9CB"
+        case .red: "#F2A09B"
         }
     }
 
