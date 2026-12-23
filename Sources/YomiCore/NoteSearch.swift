@@ -18,6 +18,9 @@ public enum NoteSearch {
         public let matchCount: Int
         /// The first matching line as plain text, trimmed to show the match.
         public let snippet: String?
+        /// All the terms are on one line, or in the title or path. Always so
+        /// for a single term.
+        public let isTogether: Bool
     }
 
     /// Splits a query into terms: whitespace separates, quotes group.
@@ -41,21 +44,22 @@ public enum NoteSearch {
     }
 
     /// Every file whose title, name or text contains all that `pattern`
-    /// looks for, in the order given, but those that match only by allowing
-    /// for typos last. Returns early (with what it has) if the task is
-    /// cancelled.
+    /// looks for. First those with all of it on one line, then the others;
+    /// those that match only by allowing for typos come after both, in the
+    /// same way. Otherwise in the order given. Returns early (with what it
+    /// has) if the task is cancelled.
     public static func search(_ pattern: SearchPattern, entries: [NoteEntry], texts: [String: String],
                               maxLinesPerFile: Int = 200) -> [Hit] {
-        var hits: [Hit] = [], similar: [Hit] = []
+        var ranked: [[Hit]] = [[], [], [], []]
         for entry in entries {
             if Task.isCancelled { break }
             let text = texts[entry.relativePath] ?? ""
             let places = [entry.title + "\n" + entry.relativePath, text]
             guard pattern.matches(places) else { continue }
             let hit = hit(for: entry, text: text, pattern: pattern, maxLines: maxLinesPerFile)
-            if pattern.matchesExactly(places) { hits.append(hit) } else { similar.append(hit) }
+            ranked[(pattern.matchesExactly(places) ? 0 : 2) + (hit.isTogether ? 0 : 1)].append(hit)
         }
-        return hits + similar
+        return ranked.flatMap { $0 }
     }
 
     /// Every match in one note's text; nil without any.
@@ -71,12 +75,23 @@ public enum NoteSearch {
         var snippet: String?
         var fallbackSnippet: String?
         var index = 0
+        let isSingle = pattern.terms.count < 2
+        var isTogether = isSingle || pattern.matches([entry.title]) || pattern.matches([entry.relativePath])
+        // Until a line has all the terms, which is the one to show.
+        var isLooking = !isSingle
         text.enumerateLines { line, stop in
             let found = pattern.ranges(in: line)
             if !found.isEmpty {
                 count += found.count
                 if lines.count < maxLines { lines.append(index) }
                 let plain = NoteText.plainText(ofLine: line)
+                if isLooking, pattern.matches([line]) {
+                    isTogether = true
+                    if plain != entry.title, pattern.matches([plain]) {
+                        isLooking = false
+                        snippet = trimmed(plain, around: pattern)
+                    }
+                }
                 // Prefer a line other than the title, which the row already shows.
                 if snippet == nil, !pattern.ranges(in: plain).isEmpty {
                     if plain == entry.title { fallbackSnippet = fallbackSnippet ?? plain }
@@ -90,7 +105,7 @@ public enum NoteSearch {
             index += 1
         }
         return Hit(relativePath: entry.relativePath, lines: lines, matchCount: count,
-                   snippet: snippet ?? fallbackSnippet.map { trimmed($0, around: pattern) })
+                   snippet: snippet ?? fallbackSnippet.map { trimmed($0, around: pattern) }, isTogether: isTogether)
     }
 
     /// Cuts the start of a long line so the first match is near the front.

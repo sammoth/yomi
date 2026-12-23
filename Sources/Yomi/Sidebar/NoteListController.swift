@@ -14,6 +14,8 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
     private var isSelectingProgrammatically = false
     /// While searching: the matching notes by path, and what they match.
     private var searchHits: [String: NoteSearch.Hit]?
+    /// Where each comes in the list: the best first.
+    private var searchRanks: [String: Int] = [:]
     private var pattern = SearchPattern.none
 
     init(workspace: Workspace) {
@@ -83,7 +85,10 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
         _ = view
         notes = (workspace.snapshot?.entries ?? [])
             .filter { $0.kind.isNote && (searchHits == nil || searchHits?[$0.relativePath] != nil) }
-            .sorted { $0.modified > $1.modified }
+            .sorted {
+                if searchHits != nil { return searchRanks[$0.relativePath] ?? .max < searchRanks[$1.relativePath] ?? .max }
+                return $0.modified > $1.modified
+            }
         tableView.reloadData()
         restoreSelection()
     }
@@ -91,6 +96,7 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
     /// Filter to search hits and highlight the terms; nil shows every note.
     func applySearch(_ hits: [NoteSearch.Hit]?, pattern: SearchPattern) {
         searchHits = hits.map { Dictionary($0.map { ($0.relativePath, $0) }, uniquingKeysWith: { a, _ in a }) }
+        searchRanks = Dictionary((hits ?? []).enumerated().map { ($1.relativePath, $0) }, uniquingKeysWith: { a, _ in a })
         self.pattern = pattern
         reload()
     }

@@ -45,6 +45,23 @@ import Testing
         #expect(hit.snippet!.count < 70)
     }
 
+    @Test func notesWithAllTermsOnOneLineComeFirst() {
+        let entries = [entry("apart.md", title: "Apart"), entry("line.md", title: "Line"), entry("Fence/garlic.md", title: "Beds"), entry("also apart.md", title: "Also")]
+        let texts = ["apart.md": "garlic\nfence", "line.md": "garlic\nA fence\nThe fence by the garlic", "also apart.md": "fence\n\ngarlic"]
+        let hits = NoteSearch.search(.init("garlic fence"), entries: entries, texts: texts)
+        #expect(hits.map(\.relativePath) == ["line.md", "Fence/garlic.md", "apart.md", "also apart.md"])
+        // The line shown is the one with both.
+        #expect(hits[0].snippet == "The fence by the garlic")
+        #expect(hits[2].snippet == "garlic")
+        #expect(NoteSearch.search(.init("garlic"), entries: entries, texts: texts).map(\.relativePath) == entries.map(\.relativePath))
+    }
+
+    @Test func typosComeAfterExactMatchesEvenOnOneLine() {
+        let entries = [entry("typo.md", title: "T"), entry("exact.md", title: "E")]
+        let texts = ["typo.md": "garlci fence", "exact.md": "garlic\nfence"]
+        #expect(NoteSearch.search(.init("garlic fence", mode: .fuzzy), entries: entries, texts: texts).map(\.relativePath) == ["exact.md", "typo.md"])
+    }
+
     @Test func rangesMergeOverlapsAndSort() {
         let ranges = SearchPattern("sea seaside").ranges(in: "the seaside sea")
         #expect(ranges == [NSRange(location: 4, length: 7), NSRange(location: 12, length: 3)])
