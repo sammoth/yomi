@@ -22,8 +22,8 @@ describe("what the preview renders", () => {
   it("previews a PDF as the image that will go on the page", () => {
     // Nothing displays a PDF in an <img>, and re-rendering for the download
     // would let the file differ from what was approved on screen.
-    const opts = { ...withFormat("pdf"), page: "a4" as const, scale: 3 as const };
-    expect(previewOptions(opts)).toEqual({ ...opts, format: "png" });
+    const opts = { ...withFormat("pdf"), page: "a4" as const, scale: 8 as const };
+    expect(previewOptions(opts)).toEqual({ ...opts, format: "png", scale: 4 });
   });
 });
 

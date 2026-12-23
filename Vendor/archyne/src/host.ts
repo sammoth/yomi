@@ -10,7 +10,13 @@ interface Handler {
 }
 declare global {
   interface Window {
-    webkit?: { messageHandlers?: { yomi?: Handler } };
+    webkit?: {
+      messageHandlers?: {
+        yomi?: Handler;
+        /** Answers with a data URL. */
+        yomiDraw?: { postMessage(message: unknown): Promise<string> };
+      };
+    };
   }
 }
 
@@ -25,4 +31,33 @@ export function hostOwnsFile(): boolean {
 
 export function postToHost(message: Record<string, unknown>): void {
   handler()?.postMessage(message);
+}
+
+/** A drawing for Yomi to make a file of. */
+export interface HostDrawing {
+  svg: string;
+  width: number;
+  height: number;
+  format: "png" | "pdf";
+  /** Pixels per unit (PNG). */
+  scale: number;
+  /** Paper (PDF). */
+  page: "fit" | "a4" | "letter";
+  /** `#rrggbb`, or null for none. */
+  background: string | null;
+}
+
+/** The drawing as a data URL, or undefined outside Yomi. */
+export function drawByHost(drawing: HostDrawing): Promise<string> | undefined {
+  return window.webkit?.messageHandlers?.yomiDraw?.postMessage(drawing);
+}
+
+/**
+ * Keep a preference. The page's own storage is gone when Yomi quits, so Yomi
+ * keeps these and puts them back before the page starts.
+ */
+export function remember(key: string, value: string | null): void {
+  if (value === null) localStorage.removeItem(key);
+  else localStorage.setItem(key, value);
+  postToHost({ type: "remember", key, value });
 }

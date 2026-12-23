@@ -45,7 +45,12 @@ icons and pictures from links is gone with it.
   beside the canvas at any width, and the toolbar shows and hides them.
 - `src/styles.css`, `src/render/boxModel.generated.ts` (kept in step by hand):
   Yomi's black. Previews follow the theme.
-- `src/components/CanvasView.tsx`: two fingers move the canvas; opening
+- `src/export.ts`: every export starts as the same SVG with real text;
+  `DiagramPicture.swift` makes the PNG or PDF from it. (Upstream captured
+  the page as a picture and put that in the PDF.)
+- `src/host.ts` `remember`: preferences are kept by Yomi.
+- `src/components/editorHighlight.ts`: the colours of code in Markdown notes.
+- `src/components/CanvasView.tsx`: the dots can be off, faint or strong; two fingers move the canvas; opening
   a small diagram doesn't enlarge it.
 
 ## Tests

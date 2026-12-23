@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { remember } from "./host";
 
 /**
  * Which panels are beside the canvas, and the width of the side panel.
@@ -61,8 +62,8 @@ function load(): number | null {
 
 function persist(sideWidth: number | null) {
   try {
-    if (sideWidth === null) localStorage.removeItem(STORAGE_KEY);
-    else localStorage.setItem(STORAGE_KEY, JSON.stringify({ sideWidth }));
+    if (sideWidth === null) remember(STORAGE_KEY, null);
+    else remember(STORAGE_KEY, JSON.stringify({ sideWidth }));
   } catch {
     // Storage unavailable; the width still holds for this session.
   }
@@ -82,7 +83,7 @@ function loadPanels(): Pick<LayoutState, "paletteOpen" | "sideOpen"> {
 
 function persistPanels({ paletteOpen, sideOpen }: LayoutState) {
   try {
-    localStorage.setItem(PANELS_KEY, JSON.stringify({ paletteOpen, sideOpen }));
+    remember(PANELS_KEY, JSON.stringify({ paletteOpen, sideOpen }));
   } catch {
     // Storage unavailable; it still holds for this tab.
   }

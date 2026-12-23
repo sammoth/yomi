@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { useGraphStore } from "../store";
 import { useThemeStore, type ThemeChoice } from "../theme";
-import { usePrefs } from "../prefs";
+import { usePrefs, type Dots } from "../prefs";
 import { useNarrow, usePanels } from "./useMediaQuery";
 import { useLayoutStore } from "../layoutStore";
 import { readPicked, useFileStore, type PickMode } from "../files";
@@ -72,6 +72,8 @@ export function Toolbar() {
   const t = useT();
   const docActions = documentMenuActions();
   const narrow = useNarrow();
+  const dots = usePrefs((s) => s.dots);
+  const setDots = usePrefs((s) => s.setDots);
 
   /**
    * Prefer a real picker so Save writes back to the file the user opened.
@@ -372,6 +374,14 @@ export function Toolbar() {
               checked={singleKeys}
               onChange={(e) => setSingleKeys(e.target.checked)}
             />
+          </label>
+          <label className="menu-field">
+            {t("prefs.dots")}
+            <select value={dots} onChange={(e) => setDots(e.target.value as Dots)}>
+              <option value="off">{t("prefs.dotsOff")}</option>
+              <option value="faint">{t("prefs.dotsFaint")}</option>
+              <option value="strong">{t("prefs.dotsStrong")}</option>
+            </select>
           </label>
           <label className="menu-field">
             {t("toolbar.theme")}

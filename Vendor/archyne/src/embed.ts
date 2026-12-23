@@ -12,6 +12,7 @@ import { postToHost } from "./host";
  *       file than before, or the first; without, the same one changed on disk.
  *   page → Yomi : { type: "ready" }              it can load
  *                 { type: "loaded", doc }        it's on screen
+ *                 { type: "painted", doc }       and has been drawn there
  *                 { type: "change", doc, code }  an edit, sent at once
  *
  * Yomi posts to the window with `postMessage`; nothing else can, as no other
@@ -57,6 +58,15 @@ export function initEmbedBridge(): void {
     }
     if (token !== loadToken) return;
     postToHost({ type: "loaded", doc });
+    // Boxes are measured, then fitted, then drawn. None of it happens while
+    // the page is hidden, so this comes once it's back on screen.
+    let frames = 4;
+    const frame = () => {
+      if (token !== loadToken) return;
+      if (--frames > 0) requestAnimationFrame(frame);
+      else postToHost({ type: "painted", doc });
+    };
+    requestAnimationFrame(frame);
     if (!msg.fresh && last !== msg.code) postToHost({ type: "change", doc, code: last });
   }
 

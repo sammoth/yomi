@@ -33,6 +33,7 @@ import { useDragGuides } from "./useDragGuides";
 import { useCoarsePointer } from "./useMediaQuery";
 import { GuideLines } from "./GuideLines";
 import { GRID } from "../guides";
+import { usePrefs } from "../prefs";
 import { MermaidPreview } from "./MermaidPreview";
 import { useT } from "../i18n";
 import type { EdgeTypes } from "@xyflow/react";
@@ -122,6 +123,7 @@ export function CanvasView() {
   const selectOnly = useGraphStore((s) => s.selectOnly);
   const { screenToFlowPosition, fitView } = useReactFlow();
   const fitSeq = useGraphStore((s) => s.fitSeq);
+  const dots = usePrefs((s) => s.dots);
   const [menu, setMenu] = useState<MenuState | null>(null);
   /** The node whose picture is being cropped, if any. */
   const [cropping, setCropping] = useState<string | null>(null);
@@ -139,7 +141,7 @@ export function CanvasView() {
     if (fitSeq === 0) return;
     // After the nodes have been measured, or the fit is computed against
     // boxes that do not have their real size yet.
-    const id = requestAnimationFrame(() => void fitView({ duration: 200, maxZoom: 1 }));
+    const id = requestAnimationFrame(() => void fitView({ maxZoom: 1 }));
     return () => cancelAnimationFrame(id);
   }, [fitSeq, fitView]);
 
@@ -364,7 +366,12 @@ export function CanvasView() {
         proOptions={{ hideAttribution: true }}
         deleteKeyCode={["Delete", "Backspace"]}
       >
-        <Background gap={18} />
+        {dots !== "off" && (
+          <Background
+            gap={18}
+            color={`color-mix(in srgb, var(--text) ${dots === "strong" ? 50 : 22}%, transparent)`}
+          />
+        )}
         <GuideLines />
         {kind === "sequence" && <SequenceOverlay />}
         <Controls>

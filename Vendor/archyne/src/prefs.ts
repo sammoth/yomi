@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { remember } from "./host";
 
 /**
  * Preferences that change how input is interpreted, and how the editor reads.
@@ -35,10 +36,14 @@ export const DEFAULT_EDITOR_FONT_SIZE = 12.5;
 export const MIN_EDITOR_FONT_SIZE = 9;
 export const MAX_EDITOR_FONT_SIZE = 32;
 
+/** The grid of dots behind the canvas. */
+export type Dots = "off" | "faint" | "strong";
+
 interface Stored {
   singleKeyShortcuts?: boolean;
   editorFontSize?: number;
   metaFolded?: boolean;
+  dots?: Dots;
 }
 
 interface Prefs {
@@ -48,6 +53,8 @@ interface Prefs {
   editorFontSize: number;
   /** Whether the `%% graph:…` metadata sections start folded. */
   metaFolded: boolean;
+  dots: Dots;
+  setDots: (dots: Dots) => void;
   setSingleKeyShortcuts: (on: boolean) => void;
   setMetaFolded: (folded: boolean) => void;
   /** Absolute size; clamped to the readable range. */
@@ -79,11 +86,11 @@ const stored = load();
 
 export const usePrefs = create<Prefs>((set, get) => {
   const persist = () => {
-    const { singleKeyShortcuts, editorFontSize, metaFolded } = get();
+    const { singleKeyShortcuts, editorFontSize, metaFolded, dots } = get();
     try {
-      localStorage.setItem(
+      remember(
         STORAGE_KEY,
-        JSON.stringify({ singleKeyShortcuts, editorFontSize, metaFolded }),
+        JSON.stringify({ singleKeyShortcuts, editorFontSize, metaFolded, dots }),
       );
     } catch {
       // Storage unavailable; the choice still holds for this session.
@@ -94,6 +101,11 @@ export const usePrefs = create<Prefs>((set, get) => {
     singleKeyShortcuts: stored.singleKeyShortcuts !== false,
     editorFontSize: clampFontSize(stored.editorFontSize ?? DEFAULT_EDITOR_FONT_SIZE),
     metaFolded: stored.metaFolded !== false,
+    dots: stored.dots === "off" || stored.dots === "strong" ? stored.dots : "faint",
+    setDots: (dots) => {
+      set({ dots });
+      persist();
+    },
     setSingleKeyShortcuts: (on) => {
       set({ singleKeyShortcuts: on });
       persist();

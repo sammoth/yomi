@@ -18,7 +18,6 @@ own licence file is in `node_modules/<package>`.
 | @codemirror/lint | 6.9.7 | MIT |
 | @codemirror/search | 6.7.1 | MIT |
 | @codemirror/state | 6.7.1 | MIT |
-| @codemirror/theme-one-dark | 6.1.3 | MIT |
 | @codemirror/view | 6.43.9 | MIT |
 | @iconify/types | 2.0.0 | MIT |
 | @iconify/utils | 3.1.8 | MIT |
@@ -118,7 +117,6 @@ own licence file is in `node_modules/<package>`.
 | es-toolkit | 1.51.0 | MIT |
 | fflate | 0.8.4 | MIT |
 | hachure-fill | 0.5.2 | MIT |
-| html-to-image | 1.11.13 | MIT |
 | iconv-lite | 0.6.3 | MIT |
 | import-meta-resolve | 4.2.0 | MIT |
 | internmap | 1.0.1 | ISC |

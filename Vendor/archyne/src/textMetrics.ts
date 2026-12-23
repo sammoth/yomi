@@ -75,7 +75,7 @@ export interface TextMetrics {
  * says so at both sites.
  */
 export const NODE_FONT: FontSpec = {
-  family: '"Segoe UI", system-ui, sans-serif',
+  family: "-apple-system, system-ui, sans-serif",
   size: LABEL_SIZE,
 };
 

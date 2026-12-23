@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { remember } from "./host";
 import { setResolvedTheme } from "./edgeTheme";
 
 export type ThemeChoice = "dark" | "light" | "system";
@@ -46,7 +47,7 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
 
   setTheme: (choice) => {
     try {
-      localStorage.setItem(KEY, choice);
+      remember(KEY, choice);
     } catch {
       // best-effort
     }

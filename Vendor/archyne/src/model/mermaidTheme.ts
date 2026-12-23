@@ -1,0 +1,19 @@
+// Mermaid's dark theme derives these from its background: on black, the first
+// slice can't be seen.
+const PIE = ["#8ab4f8", "#f6b26b", "#93c98f", "#ea8f8f", "#b9a3e3", "#f2d479", "#a9b4c2", "#e3a3c4"];
+const DARK = {
+  ...Object.fromEntries(PIE.map((color, i) => [`pie${i + 1}`, color])),
+  pieOpacity: "1",
+  pieStrokeColor: "#000000",
+  pieOuterStrokeWidth: "0px",
+  pieSectionTextColor: "#000000",
+};
+
+/** With a theme, unless the diagram names its own; after any front matter. */
+export function themed(code: string, theme: string): string {
+  const config =
+    theme === "dark" ? { theme, themeVariables: DARK } : { theme };
+  const init = `%%{init: ${JSON.stringify(config)}}%%\n`;
+  const front = /^\s*---\n[\s\S]*?\n---[ \t]*\n/.exec(code)?.[0] ?? "";
+  return front + init + code.slice(front.length);
+}

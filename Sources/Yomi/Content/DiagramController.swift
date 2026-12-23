@@ -29,7 +29,12 @@ final class DiagramController: NSViewController, NoteContentController, TextDocu
 
     required init?(coder: NSCoder) { fatalError() }
 
-    /// Only for how wide the panels are and such; gone when Yomi quits.
+    /// How wide the panels are and such, by the page's names for them. The
+    /// page's own storage is gone when Yomi quits.
+    private static var remembered: [String: String] = isTest ? [:] : UserDefaults.standard.dictionary(forKey: "diagram.preferences") as? [String: String] ?? [:] {
+        didSet { if !isTest { UserDefaults.standard.set(remembered, forKey: "diagram.preferences") } }
+    }
+    private static let isTest = ProcessInfo.processInfo.environment["YOMI_SNAPSHOT"] != nil
     private static let store = WKWebsiteDataStore.nonPersistent()
 
     override func loadView() {
@@ -37,6 +42,13 @@ final class DiagramController: NSViewController, NoteContentController, TextDocu
         config.websiteDataStore = Self.store
         config.setURLSchemeHandler(PageFiles(), forURLScheme: PageFiles.scheme)
         config.userContentController.add(Messages(controller: self), name: "yomi")
+        config.userContentController.addScriptMessageHandler(DiagramPicture(), contentWorld: .page, name: "yomiDraw")
+        if let values = try? JSONEncoder().encode(Self.remembered), let json = String(data: values, encoding: .utf8) {
+            config.userContentController.addUserScript(WKUserScript(
+                source: "for (const [key, value] of Object.entries(\(json))) localStorage.setItem(key, value)",
+                injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
+        config.preferences.drawAtDisplayRate()
         webView = WKWebView(frame: .zero, configuration: config)
         webView.setValue(false, forKey: "drawsBackground")
         webView.underPageBackgroundColor = Theme.background
@@ -59,6 +71,9 @@ final class DiagramController: NSViewController, NoteContentController, TextDocu
         documents = documents.filter { $0.key >= number - 1 }
         documents[number] = next
         isLoading = true
+        // Off screen, the page draws nothing: coming back, it would show the
+        // last file until it has.
+        if webView.isHiddenOrHasHiddenAncestor || webView.window == nil { webView.alphaValue = 0 }
         send(isAnother: true)
     }
 
@@ -93,6 +108,14 @@ final class DiagramController: NSViewController, NoteContentController, TextDocu
         }
     }
 
+    func visibilityChanged(_ visible: Bool) {
+        guard visible, webView.alphaValue == 0 else { return }
+        // Should the page never say it has drawn.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            MainActor.assumeIsolated { self?.webView.alphaValue = 1 }
+        }
+    }
+
     private func finishLoading() {
         isLoading = false
         let callbacks = readyCallbacks
@@ -108,6 +131,10 @@ final class DiagramController: NSViewController, NoteContentController, TextDocu
             send(isAnother: true)
         case "loaded":
             if number == self.number { finishLoading() }
+        case "painted":
+            if number == self.number { webView.alphaValue = 1 }
+        case "remember":
+            if let key = message["key"] as? String { Self.remembered[key] = message["value"] as? String }
         case "change":
             if let document = number.flatMap({ documents[$0] }), let code = message["code"] as? String {
                 document.edit(code, from: document === self.document ? self : nil)
@@ -185,4 +212,20 @@ private final class PageFiles: NSObject, WKURLSchemeHandler {
     }
 
     func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {}
+}
+
+private extension WKPreferences {
+    /// WebKit holds pages near 60 frames a second, also on faster displays.
+    /// Only its list of features, which isn't public, can turn that off;
+    /// without it, it stays at 60.
+    func drawAtDisplayRate() {
+        let list = NSSelectorFromString("_features"), set = NSSelectorFromString("_setEnabled:forFeature:")
+        guard WKPreferences.responds(to: list), responds(to: set),
+              let features = (WKPreferences.self as AnyObject).perform(list)?.takeUnretainedValue() as? [NSObject],
+              let feature = features.first(where: {
+                  $0.responds(to: NSSelectorFromString("key")) && $0.value(forKey: "key") as? String == "PreferPageRenderingUpdatesNear60FPSEnabled"
+              }) else { return }
+        typealias SetEnabled = @convention(c) (NSObject, Selector, Bool, NSObject) -> Void
+        unsafeBitCast(method(for: set), to: SetEnabled.self)(self, set, false, feature)
+    }
 }

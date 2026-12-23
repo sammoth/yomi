@@ -4,10 +4,9 @@ import { Annotation, Compartment, EditorState, Prec } from "@codemirror/state";
 import { keymap } from "@codemirror/view";
 import { syntaxHighlighting } from "@codemirror/language";
 import { mermaid } from "codemirror-lang-mermaid";
-import { oneDark } from "@codemirror/theme-one-dark";
 import { useThemeStore } from "../theme";
 import { useGraphStore } from "../store";
-import { lightHighlight } from "./editorHighlight";
+import { darkHighlight, darkTheme, lightHighlight } from "./editorHighlight";
 import { mermaidFallback } from "./mermaidStream";
 import { formatDocument, registerEditorView } from "./editorCommands";
 import { applyMetaFold, metaFold } from "./metaFold";
@@ -108,21 +107,17 @@ export function CodeEditor({
           basicSetup,
           metaFold(),
           useLib ? mermaid() : mermaidFallback,
-          ...(resolved === "dark" ? [oneDark] : [syntaxHighlighting(lightHighlight)]),
+          ...(resolved === "dark" ? [darkTheme, syntaxHighlighting(darkHighlight)] : [syntaxHighlighting(lightHighlight)]),
           EditorView.lineWrapping,
           // The editor is a `role="textbox"`; without a name a screen reader
           // announces it as an unlabelled edit field.
           EditorView.contentAttributes.of({ "aria-label": t("panel.mermaidSource") }),
-          // `Prec.highest` so our background actually wins over oneDark's.
-          // It set #282c34, against which oneDark's own coral token measured
-          // 4.38:1 — under the 4.5:1 floor. On the app background the same
-          // token reaches 5.76:1, so overriding one colour fixes every
-          // token at once rather than patching the palette.
+          // `Prec.highest` so these win over the editor's own.
           Prec.highest([
             EditorView.theme({
               "&": { height: "100%", backgroundColor: "transparent" },
               ".cm-scroller": {
-                fontFamily: '"Cascadia Code", Consolas, monospace',
+                fontFamily: '"SF Mono", Menlo, monospace',
                 lineHeight: "1.55",
               },
               "&.cm-focused": { outline: "none" },

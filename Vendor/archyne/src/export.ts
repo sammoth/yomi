@@ -1,33 +1,32 @@
-import { toPng, toSvg } from "html-to-image";
 import type { AnyNode } from "./model/types";
-import { isGroup, type ClassDefs, type DiagramKind, type FlowEdge } from "./model/types";
-import { measureNode } from "./measureNode";
+import type { ClassDefs, DiagramKind, FlowEdge, SeqItem } from "./model/types";
+import { drawByHost } from "./host";
 import { stripPositions } from "./model/positions";
 import { renderWithMermaid } from "./model/mermaidRender";
-import { canRender } from "./render/renderSvg";
+import { themed } from "./model/mermaidTheme";
+import { render } from "./render/fromCode";
 import { renderSvgWithIcons } from "./render/withIcons";
-import type { PageSize, PdfImage } from "./pdf";
 
 export interface ExportOptions {
   /** What to render: the canvas as-is, or mermaid's own renderer. */
   source: "canvas" | "mermaid";
   format: "png" | "svg" | "pdf";
   background: "dark" | "light" | "transparent";
-  /** PNG pixel density; for PDF, how much detail goes on the page. */
-  scale: 1 | 2 | 3;
+  /** PNG pixel density. */
+  scale: 2 | 4 | 8;
   /** Margin around the diagram (canvas source only). */
   padding: number;
   /** mermaid theme (mermaid source only). */
   theme: "default" | "dark" | "neutral" | "forest" | "base";
   /** Paper to place the diagram on (PDF only). */
-  page: PageSize;
+  page: "fit" | "a4" | "letter";
 }
 
 export const DEFAULT_EXPORT_OPTIONS: ExportOptions = {
   source: "canvas",
   format: "png",
   background: "dark",
-  scale: 2,
+  scale: 4,
   padding: 48,
   theme: "dark",
   page: "fit",
@@ -46,144 +45,6 @@ const BG: Record<ExportOptions["background"], string | undefined> = {
   light: "#ffffff",
   transparent: undefined,
 };
-
-/* ---------- canvas source ---------- */
-
-/**
- * Bounds of all nodes in absolute coordinates. Child positions are
- * parent-relative in our store, so walk the parent chain ourselves.
- */
-function computeBounds(nodes: AnyNode[]) {
-  const byId = new Map(nodes.map((n) => [n.id, n]));
-  let x1 = Infinity;
-  let y1 = Infinity;
-  let x2 = -Infinity;
-  let y2 = -Infinity;
-  for (const n of nodes) {
-    let x = n.position.x;
-    let y = n.position.y;
-    let p = n.parentId;
-    while (p) {
-      const pn = byId.get(p);
-      if (!pn) break;
-      x += pn.position.x;
-      y += pn.position.y;
-      p = pn.parentId;
-    }
-    const est = measureNode(n);
-    const w = n.measured?.width ?? (isGroup(n) ? Number(n.style?.width ?? 320) : est.width);
-    const h = n.measured?.height ?? (isGroup(n) ? Number(n.style?.height ?? 220) : est.height);
-    x1 = Math.min(x1, x);
-    y1 = Math.min(y1, y);
-    x2 = Math.max(x2, x + w);
-    y2 = Math.max(y2, y + h);
-  }
-  return { x: x1, y: y1, width: x2 - x1, height: y2 - y1 };
-}
-
-function frameFor(nodes: AnyNode[], padding: number) {
-  const bounds = computeBounds(nodes);
-  const MAX = 4000;
-  // 1:1 scale with a fixed pixel margin; only scale down if the diagram
-  // would exceed the size cap.
-  const zoom = Math.min(
-    1,
-    (MAX - padding * 2) / bounds.width,
-    (MAX - padding * 2) / bounds.height,
-  );
-  return {
-    width: Math.max(240, Math.ceil(bounds.width * zoom + padding * 2)),
-    height: Math.max(160, Math.ceil(bounds.height * zoom + padding * 2)),
-    viewport: { x: -bounds.x * zoom + padding, y: -bounds.y * zoom + padding, zoom },
-  };
-}
-
-/**
- * Capture the React Flow viewport re-framed around the given transform.
- * Marker defs living outside the viewport are temporarily cloned in so
- * arrowheads survive the capture.
- */
-/**
- * The stylesheet rules that paint SVG, gathered from the live document.
- *
- * html-to-image inlines each element's computed style, but only for HTML
- * elements — SVG children are cloned without one. It does not copy
- * stylesheets either, so a rule like `.shape-fill { fill: … }` simply
- * vanished from the export, and every node shape fell back to the SVG
- * default fill: **black**. Boxes came out solid black on any background.
- *
- * Rather than restate those rules here, where they would drift from the ones
- * that actually paint the app, this collects any rule that sets `fill`,
- * `stroke` or `stroke-width`. That is exactly the set html-to-image drops,
- * and it stays correct as the stylesheet changes.
- */
-function svgPaintRules(): string {
-  const out: string[] = [];
-  for (const sheet of Array.from(document.styleSheets)) {
-    let rules: CSSRuleList;
-    try {
-      rules = sheet.cssRules;
-    } catch {
-      // A cross-origin stylesheet cannot be read. Ours is same-origin; a
-      // browser extension's is not, and is not ours to export anyway.
-      continue;
-    }
-    for (const rule of Array.from(rules)) {
-      if (!(rule instanceof CSSStyleRule)) continue;
-      const s = rule.style;
-      if (s.fill || s.stroke || s.strokeWidth) out.push(rule.cssText);
-    }
-  }
-  return out.join("\n");
-}
-
-async function captureCanvas(
-  format: "png" | "svg",
-  width: number,
-  height: number,
-  viewport: { x: number; y: number; zoom: number },
-  background: string | undefined,
-  scale: number,
-): Promise<string> {
-  const el = document.querySelector<HTMLElement>(".react-flow__viewport");
-  if (!el) return "";
-
-  const SVG_NS = "http://www.w3.org/2000/svg";
-  const temp = document.createElementNS(SVG_NS, "svg");
-  temp.setAttribute("width", "0");
-  temp.setAttribute("height", "0");
-  const defs = document.createElementNS(SVG_NS, "defs");
-  document.querySelectorAll("marker").forEach((m) => defs.appendChild(m.cloneNode(true)));
-  temp.appendChild(defs);
-  el.appendChild(temp);
-
-  // Carried inside the captured element so it is cloned along with it; the
-  // custom properties it relies on are already inlined onto the ancestors.
-  const paint = document.createElement("style");
-  paint.textContent = svgPaintRules();
-  el.appendChild(paint);
-
-  try {
-    const options = {
-      ...(background ? { backgroundColor: background } : {}),
-      width,
-      height,
-      style: {
-        width: `${width}px`,
-        height: `${height}px`,
-        transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})`,
-      },
-      filter: (node: HTMLElement) =>
-        !node.classList?.contains("react-flow__handle") &&
-        !node.classList?.contains("react-flow__resize-control"),
-      ...(format === "png" ? { pixelRatio: scale } : {}),
-    };
-    return format === "png" ? await toPng(el, options) : await toSvg(el, options);
-  } finally {
-    temp.remove();
-    paint.remove();
-  }
-}
 
 /* ---------- mermaid source ---------- */
 
@@ -259,125 +120,78 @@ function svgToPng(
   });
 }
 
-async function renderMermaid(opts: ExportOptions, code: string): Promise<string> {
-  const src = `%%{init: {"theme": "${opts.theme}"}}%%\n${stripPositions(code)}`;
-  const raw = (await renderWithMermaid(`export-${Date.now()}`, src)).svg;
-  const { svg, width, height } = prepareSvg(wellFormedSvg(raw), BG[opts.background]);
-  if (opts.format === "svg") {
-    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-  }
-  return svgToPng(svg, width, height, opts.scale, BG[opts.background]);
-}
-
-/* ---------- pdf source ---------- */
-
-/**
- * Pull the pixels back out of a rendered PNG.
- *
- * The PDF is built from the very image the preview showed rather than from a
- * second capture, so what is downloaded cannot differ from what was on screen.
- */
-function decodePng(dataUrl: string): Promise<PdfImage> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => {
-      const canvas = document.createElement("canvas");
-      canvas.width = img.naturalWidth;
-      canvas.height = img.naturalHeight;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return reject(new Error("no 2d context to read the diagram back from"));
-      ctx.drawImage(img, 0, 0);
-      const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
-
-      const count = canvas.width * canvas.height;
-      const rgb = new Uint8Array(count * 3);
-      const alpha = new Uint8Array(count);
-      let opaque = true;
-      for (let i = 0; i < count; i++) {
-        rgb[i * 3] = data[i * 4];
-        rgb[i * 3 + 1] = data[i * 4 + 1];
-        rgb[i * 3 + 2] = data[i * 4 + 2];
-        alpha[i] = data[i * 4 + 3];
-        if (alpha[i] !== 255) opaque = false;
-      }
-      // A soft mask doubles the object count and every reader has to blend
-      // it; skip it entirely for the two backgrounds that are not see-through.
-      resolve({
-        rgb,
-        width: canvas.width,
-        height: canvas.height,
-        ...(opaque ? {} : { alpha }),
-      });
-    };
-    img.onerror = () => reject(new Error("could not read the rendered diagram back"));
-    img.src = dataUrl;
-  });
-}
-
-/**
- * The options to render a preview with: a PDF is a PNG on a page, so the
- * preview is that PNG and the page is applied on the way out.
- */
-export function previewOptions(opts: ExportOptions): ExportOptions {
-  return opts.format === "pdf" ? { ...opts, format: "png" } : opts;
-}
-
-/**
- * Wrap an already-rendered PNG data URL as a PDF data URL.
- *
- * The writer and the compressor it needs are fetched on demand: PDF is one
- * of three formats behind a dialog most sessions never open, and neither
- * belongs in the bundle everyone downloads.
- */
-export async function pdfFromPng(pngDataUrl: string, opts: ExportOptions): Promise<string> {
-  if (!pngDataUrl) return "";
-  const [{ buildPdf, pdfDataUrl }, image] = await Promise.all([
-    import("./pdf"),
-    decodePng(pngDataUrl),
-  ]);
-  return pdfDataUrl(buildPdf(image, { page: opts.page, pixelRatio: opts.scale }));
-}
-
 /* ---------- public API ---------- */
 
-/** Build the export as a data URL, per the given options. */
+interface Drawing {
+  svg: string;
+  width: number;
+  height: number;
+}
+
+/** What the canvas shows besides its boxes. */
+export interface ExportGraph {
+  edges: FlowEdge[];
+  kind: DiagramKind;
+  classDefs?: ClassDefs;
+  seqItems?: SeqItem[];
+}
+
+/**
+ * The options to render a preview with: nothing shows a PDF in an `<img>`, so
+ * the preview is the same drawing as a PNG.
+ */
+export function previewOptions(opts: ExportOptions): ExportOptions {
+  return opts.format === "pdf" ? { ...opts, format: "png", scale: 4 } : opts;
+}
+
+/**
+ * Build the export as a data URL, per the given options.
+ *
+ * Every format starts as the same SVG, with shapes and real text. Yomi makes
+ * the PDF, which keeps both, and the PNG, drawn at its full size rather than
+ * enlarged from the screen's.
+ */
 export async function buildExport(
   opts: ExportOptions,
   nodes: AnyNode[],
   code: string,
-  graph?: { edges: FlowEdge[]; kind: DiagramKind; classDefs?: ClassDefs },
+  graph: ExportGraph,
 ): Promise<string> {
-  if (opts.format === "pdf") {
-    return pdfFromPng(await buildExport(previewOptions(opts), nodes, code, graph), opts);
+  const ground = opts.format === "svg" ? BG[opts.background] : undefined;
+  let drawing: Drawing;
+  if (opts.source === "mermaid" || nodes.length === 0) {
+    const id = `export-${Date.now()}`;
+    const raw = (await renderWithMermaid(id, themed(stripPositions(code), opts.theme))).svg;
+    drawing = prepareSvg(wellFormedSvg(raw), ground);
+  } else {
+    const svg = await renderSvgWithIcons(nodes, graph.edges, graph.kind, {
+      theme: opts.background === "light" ? "light" : "dark",
+      padding: opts.padding,
+      background: ground !== undefined,
+      // Without these every `class a,b hot` in the document is ignored and
+      // the export comes back in the default palette.
+      classDefs: graph.classDefs,
+      // And without these a sequence diagram is its participants only.
+      seqItems: graph.seqItems,
+    });
+    drawing = prepareSvg(svg, undefined);
   }
-  if (opts.source === "mermaid") return renderMermaid(opts, code);
-  if (nodes.length === 0) return "";
+  if (opts.format === "svg") return svgDataUrl(drawing.svg);
+  return raster(drawing, opts.format, opts.scale, BG[opts.background], opts.page);
+}
 
-  // A vector export goes through the renderer when the renderer can draw this
-  // family. `captureCanvas` produces an SVG only in the loosest sense: it is
-  // html-to-image's serialisation of the live DOM, which is one enormous
-  // `<foreignObject>` full of HTML. That opens in a browser and nowhere else —
-  // not in an `<img>`, not on GitHub, not in Inkscape, not in a PDF tool — so
-  // the file people took away as "the vector one" was the least portable
-  // artifact the app produced. `renderSvg` emits real geometry and real text.
-  if (opts.format === "svg" && opts.source === "canvas" && graph && canRender(graph.kind)) {
-    // The icon-resolving wrapper, because this path is already async and an
-    // architecture diagram exported without its logos is a worse picture than
-    // the capture it replaces.
-    return svgDataUrl(
-      await renderSvgWithIcons(nodes, graph.edges, graph.kind, {
-        theme: opts.background === "light" ? "light" : "dark",
-        padding: opts.padding,
-        background: opts.background !== "transparent",
-        // Without these every `class a,b hot` in the document is ignored and
-        // the export comes back in the default palette.
-        classDefs: graph.classDefs,
-      }),
-    );
-  }
-
-  const { width, height, viewport } = frameFor(nodes, opts.padding);
-  return captureCanvas(opts.format, width, height, viewport, BG[opts.background], opts.scale);
+function raster(
+  drawing: Drawing,
+  format: "png" | "pdf",
+  scale: number,
+  background: string | undefined,
+  page: ExportOptions["page"] = "fit",
+): Promise<string> {
+  const { svg, width, height } = drawing;
+  const drawn = drawByHost({ ...drawing, format, scale, page, background: background ?? null });
+  if (drawn) return drawn;
+  if (format === "pdf") return Promise.reject(new Error("only Yomi can make a PDF"));
+  return svgToPng(svg, width, height, scale, background);
 }
 
 /** An SVG string as the data URL every other export path here returns. */
@@ -453,8 +267,7 @@ export function readDataUrl(blob: Blob): Promise<string> {
  * hands to a slide or a document.
  *
  * Drawn by the renderer from the part alone, so whatever else lies inside its
- * frame stays out of the picture, as it would not in a capture of the canvas.
- * The capture is still the way for a family the renderer does not draw.
+ * frame stays out of the picture.
  *
  * With no ground of its own: pasted onto a slide or into a document, the
  * diagram sits on the page as drawn shapes do, rather than in a dark or white
@@ -465,24 +278,18 @@ export async function picturePng(
   edges: FlowEdge[],
   kind: DiagramKind,
   theme: "dark" | "light",
-  classDefs?: ClassDefs,
+  classDefs: ClassDefs | undefined,
+  /** The part as Mermaid, which has a sequence's messages. */
+  code: string,
 ): Promise<{ dataUrl: string; width: number; height: number }> {
-  if (canRender(kind) && kind !== "sequence") {
-    const raw = await renderSvgWithIcons(nodes, edges, kind, {
-      theme,
-      padding: 16,
-      background: false,
-      classDefs,
-    });
-    const { svg, width, height } = prepareSvg(raw, BG.transparent);
-    return { dataUrl: await svgToPng(svg, width, height, 2, BG.transparent), width, height };
-  }
-  const { width, height, viewport } = frameFor(nodes, 16);
-  return {
-    dataUrl: await captureCanvas("png", width, height, viewport, BG.transparent, 2),
-    width,
-    height,
-  };
+  const look = { theme, padding: 16, background: false, classDefs };
+  const raw =
+    kind === "sequence"
+      ? (await render(code, look)).svg
+      : await renderSvgWithIcons(nodes, edges, kind, look);
+  const drawing = prepareSvg(raw, undefined);
+  const { width, height } = drawing;
+  return { dataUrl: await raster(drawing, "png", 4, undefined), width, height };
 }
 
 export function downloadDataUrl(dataUrl: string, filename: string) {
@@ -490,11 +297,4 @@ export function downloadDataUrl(dataUrl: string, filename: string) {
   a.href = dataUrl;
   a.download = filename;
   a.click();
-}
-
-/** Test hook: canvas PNG with default options. */
-export async function exportDataUrlForTest(nodes: AnyNode[]): Promise<string> {
-  if (nodes.length === 0) return "";
-  const { width, height, viewport } = frameFor(nodes, 48);
-  return captureCanvas("png", width, height, viewport, BG.dark, 2);
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { renderWithMermaid } from "../model/mermaidRender";
+import { themed } from "../model/mermaidTheme";
 import { useThemeStore } from "../theme";
 import { t } from "../i18n";
 
@@ -16,26 +17,6 @@ import { t } from "../i18n";
  * three when a read-only diagram fills the canvas beside the Preview tab.
  */
 let previews = 0;
-
-// Mermaid's dark theme derives these from its background: on black, the first
-// slice can't be seen.
-const PIE = ["#8ab4f8", "#f6b26b", "#93c98f", "#ea8f8f", "#b9a3e3", "#f2d479", "#a9b4c2", "#e3a3c4"];
-const DARK = {
-  ...Object.fromEntries(PIE.map((color, i) => [`pie${i + 1}`, color])),
-  pieOpacity: "1",
-  pieStrokeColor: "#000000",
-  pieOuterStrokeWidth: "0px",
-  pieSectionTextColor: "#000000",
-};
-
-/** The page's theme, unless the diagram names its own; after any front matter. */
-function themed(code: string, theme: "dark" | "light"): string {
-  const config =
-    theme === "dark" ? { theme: "dark", themeVariables: DARK } : { theme: "default" };
-  const init = `%%{init: ${JSON.stringify(config)}}%%\n`;
-  const front = /^\s*---\n[\s\S]*?\n---[ \t]*\n/.exec(code)?.[0] ?? "";
-  return front + init + code.slice(front.length);
-}
 
 /**
  * Render Mermaid code with Mermaid's own renderer.
@@ -57,7 +38,7 @@ export function MermaidPreview({ code, className = "" }: { code: string; classNa
     if (!host) return;
     // Renders are async and racy; only the newest one may write to the DOM.
     const seq = ++seqRef.current;
-    renderWithMermaid(`preview-${instance}-${seq}`, themed(code, theme))
+    renderWithMermaid(`preview-${instance}-${seq}`, themed(code, theme === "dark" ? "dark" : "default"))
       .then(({ svg }) => {
         if (seq === seqRef.current && ref.current) ref.current.innerHTML = svg;
       })

@@ -73,6 +73,7 @@ export function copyToSystem(as: CopyAs = "both"): Promise<void> {
     // not be read.
     "light",
     s.classDefs,
+    part.code,
   );
   return navigator.clipboard.write([
     new ClipboardItem({

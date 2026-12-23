@@ -1,5 +1,41 @@
 import { defaultHighlightStyle, HighlightStyle } from "@codemirror/language";
+import { EditorView } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
+
+/**
+ * The dark theme's syntax colours: those of code in Yomi's Markdown notes
+ * (`CodeHighlightTheme.githubDark`).
+ */
+export const darkHighlight = HighlightStyle.define([
+  { tag: [tags.keyword, tags.typeName, tags.namespace, tags.modifier], color: "#ff7b72" },
+  { tag: tags.variableName, color: "#d2a8ff" },
+  {
+    tag: [tags.number, tags.atom, tags.bool, tags.operator, tags.contentSeparator],
+    color: "#79c0ff",
+  },
+  { tag: [tags.string, tags.content], color: "#a5d6ff" },
+  { tag: tags.comment, color: "#8b949e" },
+  { tag: tags.invalid, color: "#ffdcd7" },
+]);
+
+export const darkTheme = EditorView.theme(
+  {
+    "&": { color: "#c9d1d9" },
+    ".cm-content": { caretColor: "#ffffff" },
+    ".cm-cursor, .cm-dropCursor": { borderLeftColor: "#ffffff" },
+    "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground":
+      { backgroundColor: "#264f78" },
+    ".cm-activeLine, .cm-activeLineGutter": { backgroundColor: "rgba(255, 255, 255, 0.05)" },
+    ".cm-selectionMatch": { backgroundColor: "rgba(255, 255, 255, 0.12)" },
+    "&.cm-focused .cm-matchingBracket": { backgroundColor: "rgba(255, 255, 255, 0.2)" },
+    ".cm-panels, .cm-tooltip": {
+      backgroundColor: "#1c1c1e",
+      color: "#ededed",
+      border: "1px solid #262628",
+    },
+  },
+  { dark: true },
+);
 
 /**
  * The light theme's syntax colours: CodeMirror's own, with one repainted.

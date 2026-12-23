@@ -65,6 +65,7 @@ describe("editor type size", () => {
       singleKeyShortcuts: false,
       editorFontSize: 18,
       metaFolded: true,
+      dots: "faint",
     });
   });
 

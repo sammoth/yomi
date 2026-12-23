@@ -7,7 +7,6 @@ import {
   canCopyImage,
   copyExport,
   downloadDataUrl,
-  pdfFromPng,
   previewOptions,
   DEFAULT_EXPORT_OPTIONS,
   FORMAT_INFO,
@@ -20,6 +19,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
   const edges = useGraphStore((s) => s.edges);
   const kind = useGraphStore((s) => s.kind);
   const classDefs = useGraphStore((s) => s.classDefs);
+  const seqItems = useGraphStore((s) => s.seqItems);
   const code = useGraphStore((s) => s.code);
   const [opts, setOpts] = useState<ExportOptions>(DEFAULT_EXPORT_OPTIONS);
   const [preview, setPreview] = useState("");
@@ -37,9 +37,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
       if (!alive) return;
       setBusy(true);
       setError(null);
-      // A PDF cannot go in an <img>, so the preview is the image that will be
-      // placed on the page. The paper is applied when the button is pressed.
-      buildExport(previewOptions(opts), nodes, code, { edges, kind, classDefs })
+      buildExport(previewOptions(opts), nodes, code, { edges, kind, classDefs, seqItems })
         .then((url) => {
           if (!alive) return;
           setPreview(url);
@@ -55,7 +53,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
       alive = false;
       clearTimeout(t);
     };
-  }, [opts, nodes, edges, kind, classDefs, code]);
+  }, [opts, nodes, edges, kind, classDefs, seqItems, code]);
 
   const failed = (err: unknown) => setError(err instanceof Error ? err.message : String(err));
 
@@ -68,7 +66,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
     };
     if (opts.format !== "pdf") return deliver(preview);
     setBusy(true);
-    pdfFromPng(preview, opts)
+    buildExport(opts, nodes, code, { edges, kind, classDefs, seqItems })
       .then(deliver)
       .catch((err: unknown) => {
         failed(err);
@@ -152,7 +150,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
               </select>
             </label>
           )}
-          {opts.format !== "svg" && (
+          {opts.format === "png" && (
             <label>
               {t("export.quality")}
               <select
@@ -161,9 +159,9 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
                   set({ scale: Number(e.target.value) as ExportOptions["scale"] })
                 }
               >
-                <option value={1}>{t("export.quality1")}</option>
-                <option value={2}>{t("export.quality2")}</option>
-                <option value={3}>{t("export.quality3")}</option>
+                <option value={2}>{t("export.quality1")}</option>
+                <option value={4}>{t("export.quality2")}</option>
+                <option value={8}>{t("export.quality3")}</option>
               </select>
             </label>
           )}
@@ -180,7 +178,6 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
               />
             </label>
           )}
-          {opts.format === "pdf" && <p className="field-hint">{t("export.pdfHint")}</p>}
         </div>
         {/* The preview is regenerated as options change, so announce the
               outcome rather than leaving it to sighted users only. */}

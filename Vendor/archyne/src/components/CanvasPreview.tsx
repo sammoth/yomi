@@ -110,7 +110,7 @@ function Flow({ nodes, edges }: { nodes: AnyNode[]; edges: FlowEdge[] }) {
       elementsSelectable={false}
       proOptions={{ hideAttribution: true }}
     >
-      <Background gap={18} />
+      <Background gap={18} color="color-mix(in srgb, var(--text) 22%, transparent)" />
       <Controls showInteractive={false} />
     </ReactFlow>
   );
