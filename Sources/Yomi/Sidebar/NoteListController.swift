@@ -241,11 +241,13 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
         menu.addItem(withTitle: "New Note" + suffix, action: #selector(newNoteClicked), keyEquivalent: "").target = self
         menu.addItem(withTitle: "New Plain Text Note" + suffix, action: #selector(newPlainTextClicked), keyEquivalent: "").target = self
         menu.addItem(withTitle: "New Rich Text Note" + suffix, action: #selector(newRichTextClicked), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "New Diagram" + suffix, action: #selector(newDiagramClicked), keyEquivalent: "").target = self
     }
 
     @objc private func newNoteClicked() { newNote(.markdown) }
     @objc private func newPlainTextClicked() { newNote(.plainText) }
     @objc private func newRichTextClicked() { newNote(.richText) }
+    @objc private func newDiagramClicked() { newNote(.diagram) }
 
     private func newNote(_ kind: Workspace.NewNoteKind) {
         actions?.newNote(in: clickedEntry?.url.deletingLastPathComponent(), kind: kind)

@@ -60,4 +60,16 @@ import Testing
         let second = scanner.scan()
         #expect(second.entries.first { $0.relativePath == "Work/Plan.md" }?.title == "Plan v2")
     }
+
+    @Test func diagrams() {
+        let text = "flowchart TD\n  a[\"New idea\"] -->|yes| b[Plan]\n%% graph:positions {\"a\":{\"x\":1}}\n  b --> c"
+        let shown = NoteText.diagramWithoutLayout(text)
+        #expect(!shown.contains("positions"))
+        // Lines keep their numbers.
+        #expect(shown.components(separatedBy: "\n").count == 4)
+        let summary = NoteText.summarizeDiagram(shown, fallbackTitle: "Flow")
+        #expect(summary.title == "Flow")
+        #expect(summary.preview == "New idea yes Plan")
+        #expect(NoteKind(url: URL(fileURLWithPath: "/a/Flow.MMD")) == .diagram)
+    }
 }

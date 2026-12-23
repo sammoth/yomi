@@ -532,6 +532,7 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         menu.addItem(withTitle: "New Note", action: #selector(newNoteClicked), keyEquivalent: "").target = self
         menu.addItem(withTitle: "New Plain Text Note", action: #selector(newPlainTextClicked), keyEquivalent: "").target = self
         menu.addItem(withTitle: "New Rich Text Note", action: #selector(newRichTextClicked), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "New Diagram", action: #selector(newDiagramClicked), keyEquivalent: "").target = self
         menu.addItem(withTitle: "New Folder", action: #selector(newFolderClicked), keyEquivalent: "").target = self
         guard let node = clickedNode else {
             // One notes folder alone has no row.
@@ -558,6 +559,7 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
     @objc private func newNoteClicked() { actions?.newNote(in: clickedFolder, kind: .markdown) }
     @objc private func newPlainTextClicked() { actions?.newNote(in: clickedFolder, kind: .plainText) }
     @objc private func newRichTextClicked() { actions?.newNote(in: clickedFolder, kind: .richText) }
+    @objc private func newDiagramClicked() { actions?.newNote(in: clickedFolder, kind: .diagram) }
     @objc private func newFolderClicked() { actions?.newFolder(in: clickedFolder) }
     @objc private func renameClicked() { if let node = clickedNode { actions?.rename(node.url) } }
     @objc private func revealClicked() { if let node = clickedNode { actions?.reveal(node.url) } }

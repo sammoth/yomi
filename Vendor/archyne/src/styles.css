@@ -1,0 +1,4571 @@
+:root {
+  /* Yomi's black window, its greys and the system's blue. */
+  --bg: #000000;
+  --panel: #000000;
+  --panel-2: #1c1c1e;
+  --border: #262628;
+  --text: #ededed;
+  --text-dim: #9e9ea3;
+  --accent: #4a9eff;
+  /* A failure's words: 7:1 on the panel, where the old #d13438 was 3.6:1. */
+  --danger: #ff7b72;
+  /* White on --accent is 3.1:1; this is the darkest tint clearing 4.5:1,
+     for anywhere the accent is a text background. */
+  --accent-strong: #0a6bdc;
+  --node-fill: #17191d;
+  --node-stroke: #7d8794;
+  /* Connections and their labels. Here rather than only in TypeScript because
+     they are theme colours like any other — and because `renderSvg` paints an
+     SVG that has no document to resolve a variable against, so the values are
+     extracted from these declarations at build time. See
+     `scripts/build-box-model.mjs`. */
+  --edge: #8a8f98;
+  --edge-label: #e3e4e7;
+  --edge-label-bg: #101113;
+  /* What a hollow arrowhead is filled with, so the line under it does not
+     show through. The ground, in other words. */
+  --marker-hollow: #000000;
+  --error: #e06c6c;
+  --checker-a: #1c1c1e;
+  --checker-b: #0f0f10;
+  /* Alignment guides are deliberately not the accent: the accent means
+     "selected", and a guide is a hint about where something will land. */
+  --guide: #e08cc0;
+  /* The selection outline on the box-shaped families. Their resting border
+     is already the accent, so selection cannot also be the accent — it is
+     the maximum-contrast neutral against the canvas instead. This was a
+     hard-coded white, which in the light theme drew a white outline on a
+     white node: the selected node was the one you could see *least*. */
+  --selected: #ffffff;
+
+  /* The parts of a control the browser draws itself — the option list a
+     <select> pops up, scrollbars, focus rings on native widgets — take no
+     notice of our variables. Without this they stayed light under the dark
+     theme: opening a select showed a white list with our light text on it. */
+  color-scheme: dark;
+
+  /* One radius for controls, one for surfaces that float. Mixing four
+     values was a large part of what made this look generic. */
+  --r: 3px;
+  --r-lg: 6px;
+  /* Overlays get depth; nothing else does. */
+  --shadow: 0 12px 28px -12px rgba(0, 0, 0, 0.7);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --danger: #c42b1c;
+  --bg: #f6f6f9;
+  --panel: #ffffff;
+  --panel-2: #eff0f5;
+  --border: #d6d7e1;
+  --text: #161827;
+  --text-dim: #5e6173;
+  --accent: #384abc;
+  --accent-strong: #384abc; /* already 7.3:1 against white */
+  --node-fill: #ffffff;
+  --node-stroke: #384abc;
+  --edge: #5f6673;
+  --edge-label: #1c2230;
+  --edge-label-bg: #ffffff;
+  --marker-hollow: #ffffff;
+  --error: #c23c3c;
+  --checker-a: #e6e7ee;
+  --checker-b: #f3f4f8;
+  --guide: #c2418a;
+  --selected: #161827;
+  --shadow: 0 12px 28px -14px rgba(20, 22, 40, 0.35);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  height: 100%;
+  font-family: -apple-system, system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+/* ---------- toolbar ----------
+
+   Controls are grouped and the less-used ones live behind a "⋯" menu. As one
+   flat row of a dozen buttons this wrapped onto two or three lines on an
+   ordinary laptop, which is what made it feel cluttered. */
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  /* Wrapping is now the exception rather than the norm, but it must still
+     degrade rather than overflow. */
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+/* A run of related controls, joined visually and separated from its
+   neighbours by a hairline. */
+.tb-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  /* The bar wraps, but a group that cannot wrap inside itself defeats that:
+     on a 390px phone the document/export run measured 417px, so it widened
+     the whole page and pushed Export off the right-hand edge — the one
+     control that has to be reachable. */
+  flex-wrap: wrap;
+}
+
+.tb-group + .tb-group::before {
+  content: "";
+  width: 1px;
+  align-self: stretch;
+  margin: 3px 6px 3px 2px;
+  background: var(--border);
+}
+
+.tb-identity {
+  gap: 10px;
+  min-width: 0;
+}
+
+/* Show and hide the panels beside the canvas; marked while one is there. */
+.drawer-toggle[aria-expanded="true"] {
+  background: var(--panel-2);
+}
+
+.tb-compact {
+  max-width: 148px;
+}
+
+/* Square, glyph-only controls (undo/redo/menu) share one footprint. */
+.icon-button,
+.menu-button > button {
+  width: 30px;
+  padding: 0 !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.menu-button {
+  position: relative;
+  display: inline-flex;
+}
+
+.menu-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  /* Logical, not physical: in RTL the trigger is at the far left of the bar,
+     and anchoring to the right edge put this off-screen — taking the
+     language selector with it, so the choice could not be undone. */
+  inset-inline-end: 0;
+  z-index: 800;
+  min-width: 210px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow);
+}
+
+.menu-popover > button {
+  text-align: left;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--r);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12.5px;
+  padding: 6px 9px;
+  cursor: pointer;
+}
+.menu-popover > button:hover {
+  background: var(--panel-2);
+}
+.menu-popover > button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+/* The item whose value the canvas already holds — the arrangements menu ticks
+   whichever one last rearranged it. The tick rides at the far end of the row
+   so the names keep their alignment whether or not one of them is marked. */
+.menu-popover > button.current {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.menu-tick {
+  color: var(--accent);
+  font-size: 12px;
+}
+
+/* A heading inside a panel — not an item, so it takes no focus and is not
+   one of the things the arrow keys walk through. */
+.menu-heading {
+  padding: 2px 9px 4px;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+/* What an arrangement does, shown beside the list rather than under it: the
+   panel must not change height as the pointer moves down it, or the item
+   under the pointer slides out from under the pointer. Logical inset, so in
+   RTL it appears on the other side without a second rule. */
+.layout-menu .layout-hint {
+  position: absolute;
+  top: 6px;
+  inset-inline-end: calc(100% + 6px);
+  width: 168px;
+  padding: 8px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow);
+}
+
+.layout-hint p {
+  margin: 6px 2px 0;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--text-dim);
+}
+
+.layout-preview {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: var(--bg);
+  border-radius: var(--r);
+}
+
+/* The schematic speaks the canvas's own vocabulary — a filled box with a
+   border, a dashed frame for a group, a plain line for a connection — so that
+   what it promises is recognisably what arrives. */
+.lp-box {
+  fill: var(--panel-2);
+  stroke: var(--accent);
+  stroke-width: 1;
+}
+.lp-frame {
+  fill: none;
+  stroke: var(--border);
+  stroke-width: 1;
+  stroke-dasharray: 3 2;
+}
+.lp-link {
+  stroke: var(--text-dim);
+  stroke-width: 1.2;
+}
+
+/* The arrangement menu carries a word rather than the overflow glyph, so it
+   opts out of the square footprint the glyph-only triggers share. */
+.layout-menu > button {
+  width: auto;
+  padding: 0 10px !important;
+  font-size: 12.5px;
+}
+
+.menu-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 9px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.menu-field select {
+  flex: 0 1 118px;
+}
+
+.menu-separator {
+  height: 1px;
+  margin: 4px 4px;
+  background: var(--border);
+}
+
+.brand-lockup {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--text);
+}
+
+.brand-logo {
+  width: 20px;
+  height: 20px;
+  border-radius: var(--r);
+}
+
+.brand {
+  font-weight: 600;
+  font-size: 14px;
+  letter-spacing: 0.01em;
+}
+
+/* about dialog */
+.about {
+  width: min(560px, 92vw);
+}
+
+.about-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 30px 18px 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.about-lockup {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.about-mark {
+  width: 56px;
+  height: 56px;
+}
+
+.about-name {
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.about-name {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+}
+
+.about-tagline {
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.about-prose p {
+  margin: 0 0 14px;
+  color: var(--text);
+}
+
+.about-prose {
+  padding: 10px 30px 6px;
+  text-align: left;
+}
+
+.about-version {
+  text-align: center;
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
+.about-body {
+  padding: 4px 22px 8px;
+  overflow-y: auto;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+/* Underlined, because colour alone does not set a link apart from the
+   sentence it sits in: the accent is 2.4:1 against the body text, short of
+   the 3:1 WCAG asks of a link marked by colour only (axe's
+   link-in-text-block). */
+.about-body a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.about-lead {
+  text-align: center;
+  color: var(--text-dim);
+  margin: 6px 0 4px;
+}
+
+.about-body .panel-title {
+  padding-left: 0;
+}
+
+.stack-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.stack-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel-2);
+  font-size: 12px;
+}
+
+.lic-pill {
+  font-size: 9.5px;
+  color: var(--text-dim);
+  letter-spacing: 0.3px;
+}
+
+.lic-pill.special {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.about-callouts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 14px 0 6px;
+}
+
+.callout {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--r-lg);
+  font-size: 11.5px;
+  color: var(--text-dim);
+  line-height: 1.5;
+}
+
+.callout-icon {
+  font-size: 14px;
+  line-height: 1.2;
+}
+
+.brand-sub {
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.toolbar-spacer {
+  flex: 1;
+}
+
+.toolbar-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.toolbar button,
+.toolbar select {
+  background: transparent;
+  color: var(--text);
+  border: 1px solid transparent;
+  border-radius: var(--r);
+  padding: 4px 9px;
+  font-size: 12.5px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+/* Chrome that only asserts itself on approach: a resting toolbar is a row of
+   labels, not a row of boxes. */
+.toolbar button:hover,
+.toolbar select:hover {
+  background: var(--panel-2);
+}
+.toolbar select {
+  border-color: var(--border);
+  /* Opaque on purpose, unlike the buttons beside it. Chromium builds the
+     option list's background out of the select's own: left transparent, the
+     list came out white, and the dark theme's near-white option text landed
+     on it. This is the colour of the bar behind it, so the control looks
+     exactly as it did. */
+  background: var(--panel);
+}
+
+/* Exactly one emphasised action, so the eye has somewhere to land. */
+.toolbar button.primary {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+  color: #fff;
+  font-weight: 500;
+}
+.toolbar button.primary:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.toolbar button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.toolbar button:disabled:hover {
+  border-color: var(--border);
+}
+
+/* ---------- layout ---------- */
+.main:not(.palette-open) .palette,
+.main:not(.side-open) .side,
+.main:not(.side-open) .side-resizer {
+  display: none;
+}
+
+.main {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.canvas-column {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.canvas-wrap {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  /* So the "nothing to draw" note has something to be centred on. */
+  position: relative;
+}
+
+.corner-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* Handles for routing an edge by hand. Only drawn on a selected edge, so
+   they never compete with the diagram itself for attention.
+
+   The dot you see and the disc that catches the pointer are two different
+   circles. A 12px dot sitting on a line is about as much as the diagram can
+   spare, and about half of what a drag target needs to be — so the target
+   is the invisible one, at 24px across. */
+.edge-hit {
+  fill: transparent;
+  pointer-events: all;
+  cursor: grab;
+}
+
+/* The line itself, as a drag target: wide enough to grab without aiming,
+   invisible, and only where the stroke is — a bent edge must not catch
+   pointers inside the bend. */
+.edge-grab {
+  stroke: transparent;
+  stroke-width: 16;
+  pointer-events: stroke;
+  cursor: grab;
+}
+
+.edge-grab:active,
+.edge-hit:active {
+  cursor: grabbing;
+}
+
+/* A corner reached by Tab has to say so. The ring goes on the invisible disc
+   that takes the focus, which is wider than the dot — which is the point,
+   since it is also what the pointer aims at. */
+.edge-hit:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-radius: 50%;
+}
+
+.edge-handle {
+  pointer-events: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
+.edge-handle.corner {
+  fill: var(--accent);
+}
+
+/* A run of an orthogonal route, as a bar lying along it: the shape says
+   which way the thing beneath travels, and the cursor which way it moves. */
+.edge-handle.run {
+  fill: var(--panel);
+}
+.edge-hit.ns {
+  cursor: ns-resize;
+}
+.edge-hit.ew {
+  cursor: ew-resize;
+}
+
+/* An end of a selected connection: grabbed to move that end somewhere else.
+   In the label layer, above the nodes, so it is what a press on the end
+   reaches rather than the node's own connection point under it. Square-ish
+   and outlined, so it does not read as a corner. */
+.edge-end {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--accent);
+  border-radius: 3px;
+  background: var(--panel);
+  pointer-events: all;
+  cursor: move;
+  touch-action: none;
+}
+
+/* Where the moved end is going, while it is on its way. */
+.edge-reconnect {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+  pointer-events: none;
+}
+
+/* Hollow, because it is not a corner yet — dragging it makes one. */
+.edge-handle.add {
+  fill: var(--panel);
+  opacity: 0.75;
+}
+
+/* Hover belongs to the target, but the dot is what shows it. */
+.edge-hit:hover + .edge-handle.add {
+  opacity: 1;
+}
+
+/* Alignment guides. Drawn inside the transformed viewport, so the position
+   comes from a transform and only the length is a dimension. Pointer events
+   are off: a guide sits directly under the cursor mid-drag. */
+.guide-line {
+  position: absolute;
+  top: 0;
+  left: 0;
+  background: var(--guide);
+  pointer-events: none;
+  z-index: 5;
+}
+
+/* `--side-w` is set on `.main` only once the divider has been dragged; the
+   fallback in each breakpoint is the width the layout picks on its own.
+
+   The clamp is what fits a chosen width to the window, rather than the store
+   rewriting it on every resize: a panel dragged wide on an external monitor
+   narrows to fit the laptop and is itself again when the monitor comes back.
+   `clamp()` resolves to its minimum when the two ends cross, which is the
+   behaviour wanted on a very narrow window — the panel keeps its floor.
+   Both floors are duplicated in layoutStore.ts, which clamps the drag. */
+.side {
+  width: clamp(260px, var(--side-w, 380px), max(260px, calc(100vw - 520px)));
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--border);
+  background: var(--panel);
+}
+
+/* The drag handle. Three pixels of hairline that grow into a visible seam
+   under the pointer — a divider you can hit without one you have to look at.
+   The hit area is padded out sideways: 3px is a fair target with a mouse and
+   a poor one with a trackpad. */
+.side-resizer {
+  flex: none;
+  width: 3px;
+  margin-inline: -3px 0;
+  padding-inline: 3px;
+  box-sizing: content-box;
+  cursor: col-resize;
+  background-clip: content-box;
+  background-color: transparent;
+  z-index: 5;
+  transition: background-color 120ms ease;
+  /* A drag that starts here must not also select the code behind it. */
+  touch-action: none;
+  user-select: none;
+}
+
+.side-resizer:hover,
+.side-resizer.dragging,
+.side-resizer:focus-visible {
+  background-color: var(--accent);
+}
+
+.side-resizer:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* While dragging, the pointer owns the whole window: without this, crossing
+   the canvas mid-drag leaves a text cursor and a half-selected editor. */
+body.resizing-side {
+  cursor: col-resize;
+  user-select: none;
+}
+
+.panel-title {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-dim);
+  padding: 12px 12px 6px;
+}
+
+/* ---------- palette ----------
+
+   One width for every diagram family. The architecture palette used to be
+   its own 200px, so picking "Architecture" out of the kind menu widened the
+   left column and shoved the canvas sideways mid-edit — the columns have to
+   hold still across a change that is about the diagram, not the window. */
+.palette {
+  width: 170px;
+  background: var(--panel);
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+}
+
+.palette-hint {
+  font-size: 11px;
+  color: var(--text-dim);
+  padding: 0 12px 8px;
+}
+
+.palette-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 8px 12px;
+}
+
+/* A real <button> so palette items can be activated from the keyboard;
+   these resets keep it looking exactly like the div it replaced. */
+.palette-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border: none;
+  background: none;
+  width: 100%;
+  text-align: left;
+  font-family: inherit;
+  border-radius: var(--r);
+  font-size: 12px;
+  color: var(--text-dim);
+  cursor: grab;
+}
+
+.palette-item:hover {
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.palette-shape {
+  fill: var(--node-fill);
+  stroke: var(--node-stroke);
+  stroke-width: 1.5;
+}
+
+/* ---------- canvas / nodes ----------
+
+   The padding, borders, min-widths and type sizes in this section have a second
+   reader: `src/measureNode.ts` works out how big a node is *before* anything is
+   drawn, which is what a renderer outside the editor needs and what the browser
+   is not there to answer. It restates these numbers, naming each selector it
+   took one from.
+
+   There is no way to make one of the two read the other — these rules are
+   applied by a browser and that file has to run where there may not be one — so
+   changing a number here means changing it there. A tolerance test comparing
+   the two against real diagrams is planned; until it exists, this comment is
+   the link. */
+.react-flow {
+  background: var(--bg);
+}
+
+.react-flow__background {
+  background: var(--bg);
+}
+
+.shape-node {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.shape-svg {
+  position: absolute;
+  inset: 0;
+}
+
+.shape-fill {
+  fill: var(--custom-fill, var(--node-fill));
+  stroke: var(--custom-stroke, var(--node-stroke));
+  stroke-width: var(--custom-stroke-width, 1.5);
+}
+
+.shape-line {
+  stroke: var(--custom-stroke, var(--node-stroke));
+  stroke-width: var(--custom-stroke-width, 1.5);
+}
+
+.shape-node.selected .shape-fill {
+  stroke: var(--selected);
+  stroke-width: 2;
+}
+
+/* The same bargain the picture below strikes, for the words: a node made
+   smaller than its label clips the label rather than letting it hang out of
+   the shape. Only once a size has been chosen by hand — at its default size a
+   node is as big as the shape needs, and clipping there would hide text
+   nobody asked to hide. */
+.shape-node.sized .shape-label {
+  max-height: 100%;
+  overflow: hidden;
+}
+
+.shape-label {
+  position: relative;
+  /* `LABEL_SIZE` in model/types.ts is this number; the inspector needs it to
+     know when a chosen type size has gone back to being no choice at all. */
+  font-size: 12px;
+  text-align: center;
+  padding: 4px 14px;
+  pointer-events: none;
+  max-width: 100%;
+  overflow-wrap: break-word;
+}
+
+/* A node too small for the padding above: draw.io's little 40×20 tags. The
+   words get the room, and a single word is never broken into letters —
+   overflowing a pixel or two reads better than "A" for "AV11". */
+.shape-node.compact .shape-label {
+  padding: 0 2px;
+  line-height: 1.15;
+  overflow-wrap: normal;
+}
+
+/* Words with no box round them. Imported captions are sized as tightly as
+   draw.io sized them, and draw.io lets the words run past the box: so these
+   keep almost no padding and are not clipped to the box. */
+.shape-node.text-only .shape-label {
+  padding: 0 2px;
+  max-height: none;
+  overflow: visible;
+}
+
+/* A node drawn with a picture: mermaid's image shape. The label sits above
+   or below it, as `pos` says, and the picture is loaded from its URL — which
+   is the whole point of the shape, since that URL is what lets another tool
+   draw the same icon. */
+/* Fills the node rather than sitting in the middle of it at whatever height
+   its contents come to. Two reasons: the picture then has a box with a
+   definite height to be `max-height: 100%` *of* — without one the percentage
+   resolves against nothing and the picture kept its full size — and a node
+   resized smaller than its picture now shrinks the picture instead of
+   letting it hang out of the shape. */
+.shape-label.with-image {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px 8px;
+}
+
+.shape-label.with-image.pos-t {
+  flex-direction: column-reverse;
+}
+
+/* A picture with no frame around it. There is no box to fill, so the label
+   block stops filling one and the node shrinks onto the picture and its
+   name — the same shape a bare service node takes, and the same one mermaid
+   draws, tight around the image rather than 200px wide. */
+.shape-node.bare .shape-label.with-image {
+  position: relative;
+  inset: auto;
+}
+
+/* While its handles are dragged, an unframed picture is given the box's size
+   and the picture fills it, kept in proportion, so it grows and shrinks under
+   the pointer; on release the picture takes the size and the box lets go. */
+.shape-node.bare.sized .shape-label.with-image {
+  position: absolute;
+  inset: 0;
+}
+
+.shape-node.bare.sized .shape-image {
+  width: 100%;
+  height: auto;
+  flex: 1 1 0;
+}
+
+/* Selection has to be drawn here: with no frame there is no outline to
+   recolour, and an unframed node with nothing to show for being selected is
+   one you cannot tell you have hold of. Dashed, as a bare service is. */
+.shape-node.bare.selected {
+  outline: 1.5px dashed var(--selected);
+  outline-offset: 3px;
+  border-radius: var(--r);
+}
+
+/* An unframed node is as wide as its contents, so the rename field must not
+   be one of the things deciding that width — or renaming it made it jump
+   wider and back. `size={1}` on the field keeps its own idea of a width (a
+   browser default of about twenty characters) out of the calculation; this
+   fills the width the picture has already settled. */
+.shape-node.bare .shape-image {
+  object-fit: contain;
+  /* A picture that fails to load must not leave a broken-image glyph in the
+     middle of the diagram; the label alone reads as "this one is missing". */
+  max-width: 100%;
+  max-height: 100%;
+  /* A flex item's floor is its content, which for an image is its own size:
+     without this it refuses to shrink and spills out of the shape. */
+  min-height: 0;
+}
+
+/* The rename editor on the canvas, wherever it opens.
+
+   The field is laid over the words rather than put in place of them: the
+   text stays in the layout, unseen, holding the box at the size it already
+   had, and the field sits on top of it. Most of these nodes are the size of
+   what they hold, so a field with a width of its own made seven families
+   out of eight jump the moment they were double-clicked.
+
+   No border either, for the same reason — an outline is drawn without
+   taking room — and no padding beyond the horizontal, so the field is
+   exactly as tall as the line it stands in for. */
+.node-rename-slot {
+  position: relative;
+  display: inline-block;
+  min-width: 2ch;
+  text-align: center;
+}
+
+.node-rename-ghost {
+  visibility: hidden;
+  white-space: pre;
+}
+
+.node-rename {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: auto;
+  resize: none;
+  overflow: hidden;
+  font: inherit;
+  line-height: inherit;
+  text-align: center;
+  padding: 0 2px;
+  border: 0;
+  outline: 1px solid var(--accent);
+  border-radius: 2px;
+  /* The node's own fill where it has one (`--rename-bg`), so text coloured to
+     read on it still does while it is typed. */
+  background: var(--rename-bg, var(--node-fill));
+  color: inherit;
+}
+
+.shape-image {
+  object-fit: contain;
+  /* A picture that fails to load must not leave a broken-image glyph in the
+     middle of the diagram; the label alone reads as "this one is missing". */
+  max-width: 100%;
+  max-height: 100%;
+  /* A flex item's floor is its content, which for an image is its own size:
+     without this it refuses to shrink and spills out of the shape. */
+  min-height: 0;
+}
+
+/* The space a picture that could not be loaded would take: see `Picture` in
+   ShapeNode.tsx. Blank, so nothing reads as broken, and the size it had. */
+.shape-image.missing {
+  display: block;
+  flex: 0 0 auto;
+}
+
+/* state diagram nodes */
+.state-node {
+  min-width: 120px;
+  padding: 12px 18px;
+  background: var(--node-fill);
+  border: 1.5px solid var(--node-stroke);
+  border-radius: var(--r-lg);
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.state-node.selected {
+  border-color: var(--selected);
+}
+
+.choice-state {
+  width: 36px;
+  height: 36px;
+  background: var(--node-fill);
+  border: 1.5px solid var(--node-stroke);
+  transform: rotate(45deg);
+}
+
+.choice-state.selected {
+  border-color: var(--selected);
+}
+
+.forkjoin-state {
+  width: 70px;
+  height: 10px;
+  border-radius: var(--r);
+  background: var(--text);
+}
+
+.forkjoin-state.selected {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.class-annotation {
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--text-dim);
+}
+
+.pseudo-state {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pseudo-state.start {
+  background: var(--text);
+}
+
+.pseudo-state.end {
+  background: transparent;
+  border: 2px solid var(--text);
+}
+
+.pseudo-state .pseudo-inner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--text);
+}
+
+.pseudo-state.selected {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* entity / class table nodes */
+.table-node {
+  min-width: 180px;
+  background: var(--node-fill);
+  border: 1.5px solid var(--node-stroke);
+  border-radius: var(--r);
+  overflow: hidden;
+  font-size: 12px;
+}
+
+.table-node.selected {
+  border-color: var(--selected);
+}
+
+.table-title {
+  padding: 7px 12px;
+  font-weight: 600;
+  text-align: center;
+  background: rgba(91, 141, 239, 0.16);
+  border-bottom: 1px solid var(--node-stroke);
+}
+
+.table-rows {
+  padding: 4px 0;
+}
+
+.table-rows + .table-rows {
+  border-top: 1px solid var(--border);
+}
+
+.table-row {
+  display: flex;
+  gap: 8px;
+  padding: 2px 12px;
+}
+
+.table-row .dim {
+  color: var(--text-dim);
+  min-width: 48px;
+}
+
+.table-row .keys {
+  margin-left: auto;
+  color: var(--accent);
+  font-size: 10px;
+}
+
+/* A requirement row's label — `Id:`, `Risk:` — set back so the value reads
+   first. Colour only: the row is measured as one run of text, and a change of
+   weight or size here would make it wider than the box measured for it. */
+.req-key {
+  color: var(--text-dim);
+}
+
+.table-row.mono {
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 11.5px;
+}
+
+.kind-badge {
+  font-size: 11px;
+  color: var(--text-dim);
+  background: var(--panel-2);
+  border-radius: var(--r);
+  padding: 2px 7px;
+}
+
+.inspector textarea {
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  padding: 6px 8px;
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 12px;
+  resize: vertical;
+}
+
+/* A label is prose, not code, and it grows a row at a time as lines are
+   added — so it keeps the face and the size of the field it replaced rather
+   than the monospace the attribute and member editors beside it want, and
+   has no grip to drag, there being nothing to drag it to. */
+.inspector textarea.label-field {
+  font-family: inherit;
+  font-size: 13px;
+  resize: none;
+}
+
+.inspector label.check {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text);
+}
+
+/* The browser gives a checkbox 4px of its own margin, which put every tick
+   box in the panel 4px to the right of the edge all the labels start on.
+   The row's `gap` already spaces it from its text. */
+.inspector label.check input[type="checkbox"] {
+  margin: 0;
+}
+
+.inspector code {
+  color: var(--accent);
+}
+
+/* React Flow's own stylesheet gives a node of type `group` a padding, a solid
+   border and a grey fill. `.group-node` is the group's frame, so that drew a
+   second frame round it and set the dashed one 11px inside the group's box —
+   where neither the SVG export nor draw.io draws it, and where words placed
+   inside the box as they were in draw.io ran across it. */
+.react-flow__node-group {
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: none;
+}
+
+.react-flow__node-group.selectable:hover,
+.react-flow__node-group.selected,
+.react-flow__node-group.selectable:focus,
+.react-flow__node-group.selectable:focus-visible {
+  box-shadow: none;
+}
+
+/* `--group-fill`, `--group-stroke` and `--group-text` are the colours the
+   diagram gives a container (`style sg fill:…`), set on the element by
+   `GroupNodeView`. Through properties rather than inline paint so that the
+   rules below — a selected frame, a look — still have their say. */
+.group-node {
+  width: 100%;
+  height: 100%;
+  border: 1.5px dashed var(--group-stroke, var(--node-stroke));
+  border-radius: var(--r-lg);
+  background: var(--group-fill, rgba(91, 141, 239, 0.05));
+}
+
+/* Given colours, a container is drawn as mermaid draws it — a solid frame —
+   unless it was given a dash as well. draw.io's panels arrive this way. */
+.group-node.painted {
+  border-style: solid;
+}
+
+.group-node.selected {
+  border-color: var(--selected);
+}
+
+.group-title {
+  font-size: 11px;
+  color: var(--group-text, var(--text-dim));
+  padding: 6px 10px;
+}
+
+.react-flow__handle {
+  width: 9px;
+  height: 9px;
+  background: var(--accent);
+  border: 1px solid var(--bg);
+}
+
+.react-flow__node:hover .react-flow__handle {
+  width: 12px;
+  height: 12px;
+}
+
+/* A connection point is shown when it is wanted, and not before. Four dots
+   on every node at every moment sat over the labels and the icons they were
+   meant to serve — on an icon node, on top of the icon.
+     - the node under the pointer, which is where a connection starts;
+     - the selected node, so the keyboard has the same offer as the mouse;
+     - every node while one is being dragged, because the node you are aiming
+       at is nowhere near the pointer when the drag begins.
+   Dropping does not depend on hitting one: `connectionRadius` is 38, so a
+   line released anywhere near a node takes its nearest point.
+
+   Hidden with `opacity`, never with `display`. React Flow measures a handle
+   to decide where an edge starts, and taking one out of layout leaves every
+   connection with nothing to attach to — the same reason the import preview
+   below hides them this way rather than removing them. */
+.canvas-wrap .react-flow__handle {
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.canvas-wrap .react-flow__node:hover .react-flow__handle,
+.canvas-wrap .react-flow__node.selected .react-flow__handle,
+.canvas-wrap.connecting .react-flow__handle {
+  opacity: 1;
+}
+
+/* React Flow's resizer ships a 5px Google-blue square with a white border:
+   another product's colour, and a target small enough that grabbing it is
+   a matter of luck. Same palette and footprint as the connection handles
+   above, kept square so the two remain tellable apart at a glance. */
+.react-flow__resize-control.handle {
+  width: 10px;
+  height: 10px;
+  border: 1px solid var(--bg);
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+/* The sides between the corners. A hint that the box is grabbable, not a
+   second border competing with the node's own. */
+.react-flow__resize-control.line {
+  border-color: var(--accent);
+  opacity: 0.45;
+}
+
+/* the in-progress connection line while dragging */
+.react-flow__connection-path {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.react-flow__edge-path {
+  stroke: var(--text-dim);
+}
+
+/* !important so selection wins over the explicit inline stroke colors */
+.react-flow__edge.selected .react-flow__edge-path {
+  stroke: var(--accent) !important;
+}
+
+.react-flow__edge-textbg {
+  fill: var(--panel);
+}
+
+.react-flow__edge-text {
+  fill: var(--text);
+  font-size: 11px;
+}
+
+/* React Flow ships light-theme chrome. Left alone it reads as a widget
+   dropped onto the page rather than part of the editor. */
+.react-flow__controls {
+  box-shadow: none;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  overflow: hidden;
+}
+
+.react-flow__controls button {
+  background: var(--panel);
+  border: none;
+  border-bottom: 1px solid var(--border);
+  fill: var(--text-dim);
+  width: 24px;
+  height: 24px;
+}
+.react-flow__controls button:last-child {
+  border-bottom: none;
+}
+.react-flow__controls button:hover {
+  background: var(--panel-2);
+  fill: var(--text);
+}
+/* The tool in use: select or the hand (`useCanvasTool`). */
+.react-flow__controls button.canvas-tool[aria-pressed="true"] {
+  background: var(--panel-2);
+  fill: var(--accent);
+}
+
+/* The cursor says what a press does. React Flow puts the hand on any canvas
+   that pans, and this one pans with the middle and right buttons — so it
+   showed the hand all the time while a left drag drew a selection. The arrow
+   with the select tool; the hand with the hand, and while a pan is going. */
+.canvas-wrap .react-flow__pane.draggable,
+.canvas-wrap .react-flow__pane.selection {
+  cursor: default;
+}
+.canvas-wrap .react-flow__pane.dragging,
+.canvas-wrap.panning .react-flow__pane.dragging {
+  cursor: grabbing;
+}
+.canvas-wrap.panning .react-flow__pane {
+  cursor: grab;
+}
+/* With the hand, nothing on the canvas takes the press: it goes through to
+   the canvas behind, so a drag that starts on a box or a line pans too. */
+.canvas-wrap.panning .react-flow__viewport *,
+.canvas-wrap.panning .react-flow__edgelabel-renderer * {
+  pointer-events: none !important;
+}
+
+.react-flow__minimap {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  /* The size is set on the component instead — React Flow draws the map from
+     the dimensions it is given rather than the ones it ends up with, so a box
+     resized here alone gets a drawing that hangs out of it. */
+  overflow: hidden;
+}
+
+.react-flow__minimap-mask {
+  fill: var(--bg);
+  fill-opacity: 0.6;
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.react-flow__minimap-node {
+  fill: var(--border);
+  stroke: none;
+}
+
+/* ---------- code panel ---------- */
+.code-panel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.tabs {
+  display: flex;
+  border-bottom: 1px solid var(--border);
+}
+
+.tab {
+  flex: 1;
+  background: none;
+  border: none;
+  color: var(--text-dim);
+  padding: 9px;
+  font-size: 12px;
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+}
+
+.tab.active {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+
+/* All three tabpanels pass the panel's height through to their content
+   rather than becoming a fixed-height box, or growing to fit it.
+
+   The preview was missing this class, so it was a plain block that grew to
+   whatever the rendered SVG needed — spilling out of the panel and over the
+   inspector below, then snapping back on the way to another tab. That is
+   what the resizing flicker was. */
+.code-panel .tabpanel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* The editor's own strip: format on one side, type size on the other. */
+.editor-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+}
+
+/* The same strip over the preview, which has one control and puts it on the
+   trailing edge — the corner an expand affordance is looked for in. */
+.preview-bar {
+  justify-content: flex-end;
+}
+
+.editor-zoom {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.editor-action {
+  background: none;
+  border: none;
+  border-radius: var(--r);
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 11px;
+  padding: 3px 7px;
+  cursor: pointer;
+}
+
+.editor-action:hover:not(:disabled) {
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.editor-action:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* Tabular so the strip does not twitch sideways as the number changes. */
+.editor-zoom-value {
+  font-variant-numeric: tabular-nums;
+  min-width: 46px;
+  text-align: center;
+}
+
+.editor-action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.code-editor-cm {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.code-editor-cm .cm-editor {
+  height: 100%;
+}
+
+/* The folded `%% graph:…` block. Styled as a comment rather than as a control
+   so it reads as part of the document — which it is — while the dotted rule
+   says there is something behind it. */
+.code-editor-cm .cm-metaFold {
+  color: var(--text-dim);
+  border-bottom: 1px dotted var(--text-dim);
+  cursor: pointer;
+  font-style: italic;
+}
+
+.code-editor-cm .cm-metaFold:hover {
+  color: var(--text);
+}
+
+.code-editor-cm .cm-gutters {
+  background: var(--panel);
+  border-right: 1px solid var(--border);
+  color: var(--text-dim);
+}
+
+/* architecture diagrams */
+.service-node {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--node-fill);
+  border: 1.5px solid var(--node-stroke);
+  border-radius: var(--r-lg);
+  min-width: 90px;
+}
+
+.service-node.selected {
+  border-color: var(--selected);
+}
+
+.arch-icon {
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.arch-icon svg {
+  width: 100%;
+  height: 100%;
+}
+
+/* 44px is the size an icon wants, not a size it insists on. Once the node has
+   been given a size of its own the icon fits into it — a small service node
+   should read as a small icon with its name under it, not as the top third of
+   a large one. The picture in a flowchart shape strikes the same bargain. */
+.service-node.sized .arch-icon {
+  max-width: 100%;
+  max-height: 100%;
+  min-height: 0;
+}
+
+.service-label {
+  font-size: 11.5px;
+  text-align: center;
+  max-width: 130px;
+  overflow-wrap: break-word;
+}
+
+.junction-node {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--text-dim);
+}
+
+.junction-node.selected {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.palette-icon-slot {
+  width: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.junction-preview {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--text-dim);
+}
+
+/* Only the inner layout: the width comes from `.palette`, deliberately. */
+.palette-arch {
+  display: flex;
+  flex-direction: column;
+}
+
+.icon-search {
+  margin: 0 10px 8px;
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  padding: 6px 9px;
+  font-size: 12px;
+}
+
+.icon-search:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 10px 8px;
+}
+
+.chip {
+  background: var(--panel-2);
+  color: var(--text-dim);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  padding: 3px 10px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.chip:hover {
+  color: var(--text);
+}
+
+.chip.active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.icon-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  padding: 0 10px 12px;
+  overflow-y: auto;
+}
+
+.icon-cell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 7px 0;
+  border-radius: var(--r);
+  cursor: grab;
+}
+
+.icon-cell:hover {
+  background: var(--panel-2);
+}
+/* The icon itself is the "add" control; the cell around it only handles drag. */
+.icon-cell .icon-add {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: none;
+  padding: 0;
+  color: inherit;
+  cursor: grab;
+}
+
+.icon-cell .star {
+  position: absolute;
+  top: -2px;
+  inset-inline-end: 0;
+  background: none;
+  border: none;
+  color: var(--text-dim);
+  font-size: 11px;
+  cursor: pointer;
+  opacity: 0;
+  padding: 2px;
+}
+
+.icon-cell:hover .star {
+  opacity: 1;
+}
+
+.icon-cell .star.active {
+  opacity: 1;
+  color: #e8b93e;
+}
+
+.icon-grid.pinned {
+  max-height: 130px;
+  flex: none;
+}
+
+/* context menu */
+.context-menu {
+  position: fixed;
+  z-index: 1000;
+  min-width: 170px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  padding: 4px;
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+}
+
+.context-item {
+  background: none;
+  border: none;
+  color: var(--text);
+  text-align: left;
+  padding: 7px 12px;
+  border-radius: var(--r);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.context-item:hover {
+  background: var(--panel-2);
+}
+
+.context-item.danger {
+  color: var(--error);
+}
+
+/* export dialog */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  background: rgba(0, 0, 0, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.modal {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  width: min(860px, 92vw);
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  box-shadow: var(--shadow);
+}
+
+.modal-title {
+  /* Now a real <h2> so the dialog has an accessible name and a heading in
+     the document outline; the resets keep it looking as it always did. */
+  margin: 0;
+  font-size: 16px;
+  padding: 14px 18px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--border);
+}
+
+/* The node a keyboard-initiated connection starts from. */
+.react-flow__node.connect-source {
+  outline: 2px dashed var(--accent);
+  outline-offset: 3px;
+  border-radius: var(--r);
+}
+
+/* Keyboard focus must always be visible on the canvas and in the panels. */
+.react-flow__node:focus-visible,
+.palette-item:focus-visible,
+.icon-cell .icon-add:focus-visible,
+.context-item:focus-visible,
+.tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Diagram families we can render but not edit visually. */
+.canvas-wrap.read-only {
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  background: var(--bg);
+}
+
+.read-only-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.read-only-banner strong {
+  color: var(--text);
+  font-size: 13px;
+}
+
+/* Why nothing is drawn. Centred over the canvas and inert: it explains, it
+   does not take the canvas over — panning, dropping a shape and the context
+   menu all still reach through it. */
+.canvas-blank {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 5;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: center;
+  text-align: center;
+  max-width: min(360px, 80%);
+  padding: 14px 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.canvas-blank strong {
+  font-size: 13px;
+  color: var(--text);
+}
+
+/* "Arranging…" — a slow layout must not read as a dead canvas. Inert, so
+   the drawing underneath keeps panning and dropping shapes. */
+/* In the middle of the canvas, not along its foot: at the foot, eleven pixels
+   high, it went unseen, and a drawing that took its time to rearrange read as
+   one that had stopped answering. */
+.canvas-arranging {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 5;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  font-size: 13px;
+  color: var(--text);
+  white-space: nowrap;
+}
+.canvas-arranging-spinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: canvas-arranging-spin 700ms linear infinite;
+}
+@keyframes canvas-arranging-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.read-only-preview {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  overflow: auto;
+}
+
+/* ---------- right-to-left ----------
+
+   `initI18n` sets `<html dir>`, so these apply automatically for Arabic.
+   Only the chrome mirrors: the canvas keeps its own coordinate system,
+   because a diagram's layout is the author's, not the locale's — a flowchart
+   drawn left-to-right must not flip when the UI language changes. The
+   Mermaid source panel stays LTR for the same reason: it is code. */
+
+[dir="rtl"] .palette {
+  border-right: none;
+  border-left: 1px solid var(--border);
+}
+
+[dir="rtl"] .side {
+  border-left: none;
+  border-right: 1px solid var(--border);
+}
+
+/* Code and diagram content are not prose; keep them left-to-right. */
+[dir="rtl"] .code-editor-cm,
+[dir="rtl"] .preview,
+[dir="rtl"] .canvas-wrap {
+  direction: ltr;
+}
+
+/* …but the canvas's own overlay chrome should still follow the UI. */
+[dir="rtl"] .canvas-wrap .context-menu,
+[dir="rtl"] .canvas-wrap .canvas-blank,
+[dir="rtl"] .canvas-wrap .canvas-arranging,
+[dir="rtl"] .canvas-wrap .read-only-banner,
+[dir="rtl"] .canvas-wrap .seq-editor {
+  direction: rtl;
+}
+
+/* ---------- responsive ----------
+
+   A tab can be any width: which panels are there to begin with goes by it
+   too (`usePanels`). */
+
+@media (max-width: 1320px) {
+  .kind-badge {
+    display: none;
+  }
+}
+
+@media (max-width: 1100px) {
+  .palette {
+    width: 148px;
+  }
+  .side {
+    width: clamp(260px, var(--side-w, 300px), max(260px, calc(100vw - 520px)));
+  }
+}
+
+@media (max-width: 900px) {
+  /* A map of a canvas this small is a nineteenth of the canvas, sitting on
+     top of it. Panning is the navigation here. */
+  .react-flow__minimap {
+    display: none;
+  }
+}
+
+/* Phone-sized: the toolbar needs to give up its less-used controls. The
+   controls themselves move into the overflow menu from `useNarrow`, which
+   matches on these same two measurements — width for a phone upright, height
+   for the same phone on its side. What is left here is the chrome. */
+@media (max-width: 760px), (max-height: 420px) {
+  /* On a wrapping bar it would take a line to itself. */
+  .toolbar-spacer {
+    display: none;
+  }
+  .toolbar {
+    padding: 6px 10px;
+    gap: 6px;
+  }
+  .kind-badge,
+  .toolbar-field {
+    display: none;
+  }
+  /* The mark alone still says whose editor this is, and the word costs a
+     row of a screen that has few to spare. */
+  .brand {
+    display: none;
+  }
+}
+
+/* A finger is wider than the line it lands on, and on a touchscreen the same
+   one-finger drag is how the canvas is panned. So bending starts only once
+   the edge has been selected — a swipe that happens to cross an edge pans,
+   as it should. */
+@media (pointer: coarse) {
+  .edge-grab {
+    pointer-events: none;
+  }
+  .react-flow__edge.selected .edge-grab {
+    pointer-events: stroke;
+  }
+}
+
+/* Coarse pointers need bigger targets than a mouse does. */
+@media (pointer: coarse) {
+  .toolbar button,
+  .toolbar select,
+  .drawer-toggle,
+  .tab {
+    min-height: 38px;
+  }
+  .palette-item {
+    padding: 9px 8px;
+  }
+}
+
+/* Archyne's own stylesheet has no animation, but React Flow animates
+   viewport moves, edge dashes and control transitions. Honour the OS setting
+   across everything rather than chasing individual rules. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Available to assistive technology, invisible on screen. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.modal-body {
+  display: flex;
+  gap: 16px;
+  padding: 16px 18px;
+  min-height: 0;
+  flex: 1;
+}
+
+.export-opts {
+  width: 230px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.export-opts label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.export-opts select,
+.export-opts input {
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  padding: 6px 8px;
+  font-size: 13px;
+}
+
+.export-preview {
+  flex: 1;
+  min-height: 320px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+  /* checkerboard shows through transparent exports */
+  background: repeating-conic-gradient(var(--checker-a) 0% 25%, var(--checker-b) 0% 50%) 0 0 /
+    20px 20px;
+}
+
+.export-preview img {
+  max-width: 100%;
+  max-height: 60vh;
+  object-fit: contain;
+}
+
+.export-preview img.stale {
+  opacity: 0.4;
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--border);
+}
+
+.modal-actions button {
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  padding: 7px 16px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.modal-actions button.primary {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+  color: #fff;
+}
+
+.modal-actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* crash screen */
+.crash-screen {
+  max-width: 760px;
+  margin: 40px auto;
+  padding: 0 20px;
+}
+
+.crash-error {
+  background: rgba(224, 92, 92, 0.1);
+  color: var(--error);
+  padding: 12px;
+  border-radius: var(--r-lg);
+  font-size: 12px;
+  overflow: auto;
+  max-height: 220px;
+}
+
+.crash-code {
+  width: 100%;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  padding: 10px;
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 12px;
+}
+
+.crash-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.crash-actions button {
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  padding: 8px 16px;
+  cursor: pointer;
+}
+
+/* C4 diagrams */
+.c4-node {
+  min-width: 170px;
+  max-width: 230px;
+  padding: 12px 16px;
+  background: #2b5797;
+  border: 1.5px solid #1f4177;
+  border-radius: var(--r);
+  text-align: center;
+  color: #fff;
+}
+
+.c4-node.external {
+  background: #6b6b6b;
+  border-color: #525252;
+}
+
+.c4-node.person {
+  border-radius: var(--r-lg);
+  background: #1f4177;
+}
+
+.c4-node.selected {
+  border-color: var(--selected);
+}
+
+.c4-head {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.85;
+  margin: 0 auto 4px;
+}
+
+.c4-tag {
+  font-size: 10px;
+  opacity: 0.75;
+}
+
+.c4-label {
+  font-weight: 600;
+  font-size: 13px;
+  margin: 2px 0;
+}
+
+.c4-descr {
+  font-size: 11px;
+  opacity: 0.85;
+}
+
+/* notes (class diagrams): post-it with a folded corner */
+.note-node {
+  position: relative;
+  min-width: 140px;
+  max-width: 220px;
+  padding: 10px 14px 12px;
+  background: linear-gradient(160deg, #fdf6bd, #f4e491);
+  color: #4a3f10;
+  border-radius: var(--r);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  box-shadow: var(--shadow);
+}
+
+/* Given an explicit size, a node fills it rather than staying inside the
+   width its content asked for. The ceiling has to go with it: a max-width
+   would otherwise quietly refuse a resize past it, and the handle would drag
+   with nothing happening. `overflow: hidden` is the honest consequence of
+   making a box smaller than what is in it. */
+.note-node.sized,
+.state-node.sized,
+.table-node.sized,
+.service-node.sized,
+.c4-node.sized {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  overflow: hidden;
+  /* The `min-width` each of these families declares is how an *unsized* node
+     picks a sensible width for itself. A size chosen by hand has to be able
+     to go under it: without this the drawn box stopped at 170px while the
+     handles, the stored size, the edge anchors and the export box all said
+     48, so the node visibly broke out of its own frame and the drag appeared
+     to stop working partway. */
+  min-width: 0;
+  min-height: 0;
+}
+
+.note-node::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  border-style: solid;
+  border-width: 0 16px 16px 0;
+  border-color: var(--bg) var(--bg) #d9c778 #e9d987;
+}
+
+.note-node.selected {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.note-target {
+  margin-top: 6px;
+  font-size: 10px;
+  font-style: italic;
+  opacity: 0.65;
+}
+
+/* sequence overlay: notes, blocks, activations */
+.seq-note {
+  position: absolute;
+  background: #f7e9a0;
+  color: #4a3f10;
+  border: 1px solid #d9c96e;
+  border-radius: var(--r);
+  padding: 4px 8px;
+  font-size: 11px;
+  text-align: center;
+  pointer-events: none;
+  z-index: 3;
+  overflow-wrap: anywhere;
+  /* one row of the lane: clamp to two lines, ellipsize the rest */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  max-height: 34px;
+}
+
+.seq-block {
+  position: absolute;
+  border: 1.5px solid var(--text-dim);
+  border-radius: var(--r);
+  pointer-events: none;
+  z-index: 1;
+  /* Short enough to read as the frame giving way to the dragged message
+     rather than as an animation. Neutralized by the reduced-motion reset. */
+  transition:
+    top 90ms ease,
+    height 90ms ease;
+}
+
+/* The block a dragged message would land inside, if dropped now. */
+.seq-block.dropping,
+.seq-block.dropping .seq-block-tag {
+  border-color: var(--accent);
+}
+
+.seq-block.dropping .seq-block-tag {
+  color: var(--accent);
+}
+
+/* Where the dragged message will come to rest. */
+.seq-drop-row {
+  position: absolute;
+  border-top: 2px dashed var(--accent);
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* The arrow itself is the drag handle — the label is too small a target,
+   and a message with no label has none at all. */
+.seq-grab {
+  pointer-events: stroke;
+  cursor: grab;
+}
+
+.seq-grab.dragging {
+  cursor: grabbing;
+}
+
+.seq-block-tag {
+  position: absolute;
+  top: -1px;
+  left: -1px;
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--text-dim);
+  border-radius: var(--r) 0 var(--r) 0;
+  padding: 1px 8px;
+  font-size: 10.5px;
+}
+
+.seq-divider {
+  position: absolute;
+  border-top: 1.5px dashed var(--text-dim);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.seq-divider button {
+  position: absolute;
+  left: 8px;
+  top: -9px;
+  background: var(--panel-2);
+  padding: 0 6px;
+  font-size: 10.5px;
+  color: var(--text-dim);
+}
+
+/* Notes, dividers and block tags are real buttons so they can be reached and
+   activated from the keyboard; these resets keep the drawn look unchanged. */
+.seq-note.clickable,
+.seq-block-tag.clickable,
+.seq-divider .clickable {
+  font-family: inherit;
+  appearance: none;
+}
+.seq-divider .clickable {
+  border: none;
+}
+.seq-note.clickable:focus-visible,
+.seq-block-tag.clickable:focus-visible,
+.seq-divider .clickable:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.seq-active {
+  position: absolute;
+  font-size: 9.5px;
+  color: var(--text-dim);
+  pointer-events: none;
+}
+
+.seq-note.clickable,
+.seq-block-tag.clickable,
+.seq-divider .clickable {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+/* screen-fixed editor for sequence items */
+.seq-editor {
+  position: fixed;
+  z-index: 2000;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 230px;
+  box-shadow: var(--shadow);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.seq-editor input,
+.seq-editor select {
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  padding: 6px 8px;
+  font-size: 12.5px;
+}
+
+.seq-editor input:focus,
+.seq-editor select:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.seq-editor-row {
+  display: flex;
+  gap: 6px;
+}
+
+.seq-editor-row select {
+  flex: 1;
+  min-width: 0;
+}
+
+.seq-editor-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.seq-editor-actions button {
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  padding: 5px 12px;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.seq-editor-actions button.danger {
+  color: var(--error);
+}
+
+.message-label.draggable {
+  pointer-events: auto;
+  cursor: grab;
+  /* A drag that starts on the label must not select its text instead. */
+  user-select: none;
+}
+
+.message-label.dragging {
+  cursor: grabbing;
+  opacity: 0.85;
+}
+
+/* sequence diagrams */
+.participant-node {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.participant-head {
+  min-width: 130px;
+  padding: 12px 18px;
+  background: var(--node-fill);
+  border: 1.5px solid var(--node-stroke);
+  border-radius: var(--r-lg);
+  font-size: 12.5px;
+  text-align: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.participant-head.selected {
+  border-color: var(--selected);
+}
+
+.actor-icon {
+  /* A drawn figure, not a glyph: it must not stretch or shrink with the
+     label beside it, however long the participant's name gets. */
+  flex: none;
+  color: var(--node-stroke);
+}
+
+.lifeline {
+  width: 0;
+  border-left: 1.5px dashed var(--border);
+}
+
+.parallel-label {
+  position: absolute;
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: var(--r);
+  pointer-events: none;
+}
+
+.message-label {
+  position: absolute;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: var(--r);
+  pointer-events: none;
+}
+
+.message-label.selected {
+  color: var(--accent);
+}
+
+.parse-warning {
+  padding: 8px 12px;
+  background: rgba(224, 169, 92, 0.12);
+  color: #e0a95c;
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+
+.parse-error {
+  padding: 8px 12px;
+  background: rgba(224, 92, 92, 0.12);
+  color: var(--error);
+  font-size: 12px;
+  white-space: pre-wrap;
+  max-height: 120px;
+  overflow-y: auto;
+}
+
+.preview {
+  flex: 1;
+  overflow: auto;
+  /* Reserve the scrollbar's width whether or not it is there.
+     The preview is the only tab whose content routinely overflows, so it is
+     the only one where a classic scrollbar — the Windows default, unlike the
+     overlay scrollbars a headless browser uses — appears partway through
+     rendering and takes ~15px from the content box, shifting the diagram
+     sideways as it lands. Reserving the gutter means nothing moves. */
+  scrollbar-gutter: stable;
+  padding: 12px;
+}
+
+.preview-error {
+  color: var(--error);
+  font-size: 12px;
+}
+
+/* The preview, out of the side panel and across the window. */
+.modal.preview-modal {
+  width: min(1400px, 96vw);
+  height: 92vh;
+  max-height: 92vh;
+}
+
+.preview-full {
+  flex: 1;
+  /* A flex child's floor is its content; without this the SVG below cannot
+     be told to fit a box that is itself sized by the SVG. */
+  min-height: 0;
+  padding: 16px;
+  overflow: hidden;
+}
+
+/* Mermaid ships its SVG with `width="100%"` and an inline
+   `style="max-width: <natural>px"`, so a diagram stays at its drawn size
+   however much room it is given — which is the whole reason this view
+   exists. `!important` because that cap is an inline style and nothing else
+   beats one. The viewBox keeps the proportions, so nothing is stretched. */
+.preview-full svg {
+  max-width: none !important;
+  width: 100%;
+  height: 100%;
+}
+
+/* ---------- inspector ---------- */
+.inspector {
+  padding-bottom: 12px;
+  max-height: 40%;
+  overflow-y: auto;
+}
+
+/* Below the drawer breakpoint the code panel and the inspector share one
+   overlay instead of a tall column, and 40% of that is 245px: tapping an
+   element gave you its properties cut off below the fold, under an editor
+   holding three lines and a great deal of nothing.
+
+   Still a cap rather than a share — it only bites when the inspector has
+   something to show, so with nothing selected the editor keeps the room.
+   The rule sits here rather than with the other drawer styles because it
+   has to come after the 40% it overrides. */
+@media (max-width: 900px) {
+  .inspector {
+    max-height: 65%;
+  }
+}
+
+.inspector label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-dim);
+  padding: 6px 12px 0;
+}
+
+.inspector input,
+.inspector select {
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  padding: 6px 8px;
+  font-size: 13px;
+}
+
+.inspector input:focus,
+.inspector select:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.color-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  padding: 6px 12px 0;
+}
+
+.color-row label {
+  padding: 0;
+  flex-direction: column;
+}
+
+/* The type size, in among the colours. A number field would otherwise take
+   a text field's width and push the row past the edge of the panel. */
+.color-row .type-size input {
+  width: 58px;
+}
+
+/* 29px is what a field in this panel comes out at — 13px of text in 6px of
+   padding inside a 1px border. A swatch has no text to be sized by, so it is
+   told the number, or the row has one control 3px shorter than the rest. */
+.color-row input[type="color"] {
+  width: 42px;
+  height: 29px;
+  padding: 2px;
+  cursor: pointer;
+}
+
+/* No rule for `.mini` in here: this row used to carry its own, written
+   before the shared one existed and left behind when it arrived — 11px of
+   dimmed text in a 23px box, beside 29px fields and 26px swatches, three
+   heights in a row four controls long. The shared `.mini` matches the
+   fields it stands next to, which is the whole point of having one. */
+
+.inspector-empty {
+  font-size: 12px;
+  color: var(--text-dim);
+  padding: 4px 12px;
+  line-height: 1.6;
+}
+
+/* Open-file indicator in the toolbar. */
+.file-name {
+  font-size: 11.5px;
+  color: var(--text-dim);
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-dirty {
+  font-style: normal;
+  color: var(--accent);
+  font-size: 15px;
+  line-height: 0;
+}
+
+/* ---------- document tabs ---------- */
+
+/* A slim strip along the foot of the canvas column. It is the one thing on
+   screen that says "there is more than one diagram here", which a menu on the
+   name did not. */
+.doc-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 0 8px;
+  height: 30px;
+  background: var(--panel);
+  border-top: 1px solid var(--border);
+  flex: 0 0 auto;
+  /* Not `overflow: hidden`, however tempting: the document list opens out of
+     this row and would be clipped to thirty pixels of itself. Nothing here
+     can spill anyway — everything but the scrolling strip and the hint is
+     fixed-width, and those two are the ones that give way. */
+  overflow: visible;
+}
+
+/* Only the tabs scroll. `+` and "close all" sit outside the scrolling box so
+   they stay where the hand left them instead of drifting off the end.
+
+   The wrapper exists to hang the chevrons off: they are positioned against
+   it rather than against the strip, which scrolls and would carry them away
+   with the tabs. It takes only the width the tabs need, so `+` stays beside
+   the last tab rather than being pushed to the far end of an empty strip,
+   and it is the only thing in the row that gives way when they stop
+   fitting. */
+.doc-tab-scroller {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+/* The scrollbar is hidden: a thirty-pixel strip has no eight pixels to give a
+   Windows scrollbar, and letting the strip grow when one appeared would shove
+   the canvas down as the sixth tab opened. */
+.doc-tab-strip {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.doc-tab-strip::-webkit-scrollbar {
+  display: none;
+}
+
+/* What says there is more of the strip than fits: the edge that has more of
+   it fades out, and a chevron sits on the fade.
+
+   Three rules and not two: a mask is one image, so the case with both edges
+   fading has to be written out rather than accumulated. The flags are set as
+   `left` and `right` because that is what a gradient understands; which end
+   of the list each one is gets worked out before it gets here. */
+.doc-tab-strip[data-fade~="left"] {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 24px);
+  mask-image: linear-gradient(to right, transparent 0, #000 24px);
+}
+.doc-tab-strip[data-fade~="right"] {
+  -webkit-mask-image: linear-gradient(to left, transparent 0, #000 24px);
+  mask-image: linear-gradient(to left, transparent 0, #000 24px);
+}
+.doc-tab-strip[data-fade~="left"][data-fade~="right"] {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 24px,
+    #000 calc(100% - 24px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 24px,
+    #000 calc(100% - 24px),
+    transparent 100%
+  );
+}
+
+/* Over the tabs, not beside them. Laid out in the row it appeared only once
+   you had scrolled, and the 24px it took shunted every tab sideways at the
+   moment you were reaching for one — so it floats, and the strip underneath
+   never changes width.
+
+   24px square, which is the WCAG 2.5.8 floor, and as round as that allows.
+   `inset-inline`, so the end of the list it belongs to is the end it appears
+   at whichever way the text runs. Specificity has to beat `.doc-tabs button`,
+   which flattens every control in the strip. */
+.doc-tabs .doc-tab-scroll {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 2;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  line-height: 1;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  cursor: pointer;
+}
+/* 2px off the edge, to match the 3px the 24px circle leaves above and below
+   it in a 30px strip. Flush looked wedged in. */
+.doc-tabs .doc-tab-scroll.at-start {
+  inset-inline-start: 2px;
+}
+.doc-tabs .doc-tab-scroll.at-end {
+  inset-inline-end: 2px;
+}
+.doc-tabs .doc-tab-scroll:hover {
+  color: var(--text);
+  background: var(--panel);
+  border-color: var(--text-dim);
+}
+/* The chevrons point along the list, and the list runs the other way here. */
+[dir="rtl"] .doc-tab-scroll span {
+  display: inline-block;
+  transform: scaleX(-1);
+}
+
+.doc-tab {
+  display: flex;
+  align-items: center;
+  /* Tabs give way to each other, but only this far. The floor is set from
+     what is left for the name once the badge and the close button have taken
+     theirs: about ten characters, enough to tell "billing-er" from
+     "billing-events". Below that a name is an ellipsis and half a letter,
+     which says no more than the tab being off-screen would — so past the
+     floor the strip scrolls rather than shrinking further. */
+  flex: 0 1 auto;
+  min-width: 132px;
+  border-radius: 0 0 var(--r) var(--r);
+}
+/* One tab is one target to the eye, even though it is two buttons. The hover
+   used to be painted on each button, so the highlight came out the shape of
+   whichever half the pointer was over — most visibly a small block under the
+   × alone. It belongs on the tab. */
+.doc-tab:not(.active):hover {
+  background: var(--panel-2);
+}
+.doc-tab.active {
+  background: var(--bg);
+  /* The marker sits on the edge the strip is attached to, so the active tab
+     reads as continuous with the canvas above it. */
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+
+.doc-tabs button {
+  background: transparent;
+  border: 0;
+  color: var(--text-dim);
+  font-size: 12px;
+  padding: 0 6px;
+  height: 100%;
+  border-radius: 0;
+}
+.doc-tab.active .doc-tab-name {
+  color: var(--text);
+}
+/* The controls that stand alone in the strip — `+`, the count, "close all" —
+   each light up on their own. */
+.doc-tabs button:hover {
+  color: var(--text);
+  background: var(--panel-2);
+}
+/* The name is not one of them: the tab around it is already lit, and a second
+   fill over part of it is what made the highlight look like a fragment. */
+.doc-tabs .doc-tab-name:hover {
+  background: none;
+}
+/* The × does keep one, a step stronger than the tab under it, because it does
+   something different from the rest of the tab and has to say so before it is
+   clicked. Rounded, so it reads as a control on the tab rather than a slab
+   cut out of it. */
+.doc-tabs .doc-tab-close:hover {
+  background: var(--border);
+  border-radius: var(--r);
+}
+
+.doc-tab-name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 190px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+/* The name needs a box of its own: as a bare text node it is an anonymous
+   flex item, which `text-overflow` does not reach, so a squeezed tab used to
+   cut the name mid-letter with nothing to say it had been cut. */
+.doc-tab-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The badge and the unsaved dot are already as small as they read at. */
+.doc-kind,
+.doc-tab .file-dirty {
+  flex: 0 0 auto;
+}
+
+/* Kept at 24px square so it clears the WCAG 2.5.8 target-size floor even
+   though it is a small glyph. */
+.doc-tab-close,
+.doc-tab-add {
+  min-width: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+}
+.doc-tab-add {
+  flex: 0 0 auto;
+}
+.doc-tab-close {
+  flex: 0 0 auto;
+}
+
+/* Dragging a tab to a new place in the strip.
+
+   The marker is a pseudo-element and not a border or a box-shadow: the active
+   tab already spends its box-shadow on the accent line along its top edge,
+   and the two would have had to be written as one rule that knew about both.
+   Logical insets, so the "before" edge is the leading one in either
+   direction of text. */
+.doc-tab {
+  position: relative;
+}
+.doc-tab.dragging {
+  opacity: 0.45;
+}
+.doc-tab[data-drop]::after {
+  content: "";
+  position: absolute;
+  inset-block: 3px;
+  width: 2px;
+  background: var(--accent);
+  border-radius: 1px;
+}
+.doc-tab[data-drop="before"]::after {
+  inset-inline-start: -2px;
+}
+.doc-tab[data-drop="after"]::after {
+  inset-inline-end: -2px;
+}
+
+/* ---------- the list of every open document ---------- */
+
+/* The count on its face, so it is answered even when the strip is showing
+   four tabs of twenty. */
+.doc-list {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  flex: 0 0 auto;
+}
+.doc-tabs .doc-tab-list {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 32px;
+  margin-inline-start: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.doc-list-caret {
+  font-size: 9px;
+  line-height: 1;
+}
+
+/* Upwards, unlike every other panel in the app: this one hangs off a strip at
+   the *foot* of the canvas column, and `menu-popover`'s own `top` put it below
+   the bottom of the window — where the only way to see it was to scroll the
+   application itself off its own screen. */
+.doc-list-panel {
+  top: auto;
+  bottom: calc(100% + 6px);
+  min-width: 250px;
+  max-width: min(340px, 90vw);
+}
+
+.doc-list-sort {
+  display: flex;
+  gap: 4px;
+  padding-bottom: 4px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+}
+.doc-list-sort button {
+  flex: 1 1 0;
+  padding: 5px 8px;
+  font-family: inherit;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  cursor: pointer;
+}
+.doc-list-sort button:hover {
+  color: var(--text);
+  background: var(--panel-2);
+}
+
+/* Capped and scrolling: twenty documents is a list, not a wall. The height is
+   about eight rows, which is where a list stops being scannable anyway. */
+.doc-list-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 264px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.doc-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: var(--r);
+}
+.doc-row:hover,
+.doc-row.active {
+  background: var(--panel-2);
+}
+/* Which one you are in, marked on the leading edge — the same accent line the
+   active tab wears along its top, so the two surfaces say it the same way.
+   It is what separates the current row from a merely hovered one. */
+.doc-row.active::before {
+  content: "";
+  position: absolute;
+  inset-block: 4px;
+  inset-inline-start: 0;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+}
+
+.doc-row-name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 6px 8px;
+  font-family: inherit;
+  font-size: 12.5px;
+  text-align: start;
+  color: var(--text-dim);
+  background: none;
+  border: 0;
+  border-radius: var(--r);
+  cursor: pointer;
+}
+.doc-row.active .doc-row-name {
+  color: var(--text);
+}
+.doc-row-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Same 24px target as everything else that is a small glyph on a control. */
+.doc-row-move,
+.doc-row-close {
+  flex: 0 0 auto;
+  min-width: 24px;
+  min-height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  color: var(--text-dim);
+  background: none;
+  border: 0;
+  border-radius: var(--r);
+  cursor: pointer;
+}
+/* `--border` and not `--panel-2`: the row underneath is already that, so a
+   hovered control on it needs the next step, not the same one. */
+.doc-row-move:hover:not(:disabled),
+.doc-row-close:hover {
+  color: var(--text);
+  background: var(--border);
+}
+.doc-row-move:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+/* How to do this from the keyboard, said once at the foot of the panel: the
+   arrows on the rows are a pointer affordance and cannot say it themselves. */
+.doc-list-hint {
+  margin: 6px 2px 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-dim);
+}
+
+/* Says what the strip is, once, for anyone who has only ever had one
+   diagram open and would otherwise read a lone tab as decoration. */
+.doc-tabs-hint {
+  display: flex;
+  align-items: center;
+  margin-inline-start: 10px;
+  font-size: 11px;
+  /* No `opacity` here. Dimming an already-dim colour took this to 2.86:1 on
+     the light theme, which the audit caught. `--text-dim` is the token that
+     is chosen to clear 4.5:1; anything quieter has to come from the token,
+     not from a filter over it. */
+  color: var(--text-dim);
+  white-space: nowrap;
+  /* Last in line for space: a cramped window should spend its width on the
+     tab, which names a document, rather than on the label above it. */
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- toasts ---------- */
+.toasts {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 900;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+  pointer-events: none;
+}
+
+.toast {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(560px, 90vw);
+  padding: 9px 10px 9px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 12.5px;
+  box-shadow: var(--shadow);
+  pointer-events: auto;
+}
+
+.toast-error {
+  border-color: var(--error);
+}
+
+.toast-close {
+  border: none;
+  background: none;
+  color: var(--text-dim);
+  font-size: 16px;
+  line-height: 1;
+  padding: 2px 6px;
+  cursor: pointer;
+  border-radius: var(--r);
+}
+.toast-close:hover {
+  color: var(--text);
+}
+.toast-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* ---------- shortcuts sheet ---------- */
+.shortcuts {
+  width: min(680px, 92vw);
+}
+
+.shortcuts-body {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 4px 24px;
+  padding: 4px 18px 14px;
+  overflow-y: auto;
+}
+
+.shortcut-list {
+  margin: 0 0 10px;
+}
+
+.shortcut-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 3px 0;
+  font-size: 12.5px;
+}
+
+.shortcut-row dt {
+  flex: 0 0 auto;
+  min-width: 112px;
+}
+
+.shortcut-row dd {
+  margin: 0;
+  color: var(--text-dim);
+}
+
+.shortcut-row kbd {
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 11px;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: var(--r);
+  background: var(--panel);
+  color: var(--text);
+}
+
+/* ---------- diagram outline ---------- */
+.outline-panel {
+  overflow-y: auto;
+}
+
+.outline {
+  padding: 10px 12px 14px;
+  font-size: 12.5px;
+}
+
+.outline-filter {
+  width: 100%;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  padding: 5px 8px;
+  font-size: 12px;
+  font-family: inherit;
+}
+
+.outline-summary {
+  margin: 8px 0 6px;
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
+.outline-list,
+.outline-links {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.outline-list > li {
+  margin-bottom: 4px;
+}
+
+.outline-node {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--r);
+  padding: 4px 8px;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.outline-node:hover {
+  background: var(--panel-2);
+}
+.outline-node.selected {
+  border-color: var(--accent);
+  background: var(--panel-2);
+}
+.outline-node:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.outline-name {
+  overflow-wrap: anywhere;
+}
+
+.outline-count {
+  flex: 0 0 auto;
+  color: var(--text-dim);
+  font-size: 10.5px;
+}
+
+.outline-links {
+  padding: 0 8px 2px 22px;
+  color: var(--text-dim);
+  font-size: 11.5px;
+}
+.outline-links li {
+  padding: 1px 0;
+  overflow-wrap: anywhere;
+}
+.outline-links em {
+  font-style: normal;
+  color: var(--text);
+}
+
+/* ---------- command palette ---------- */
+.command-palette {
+  width: min(560px, 92vw);
+  align-self: flex-start;
+  margin-top: 12vh;
+  max-height: 70vh;
+}
+
+.command-input {
+  width: 100%;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  background: none;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 14px;
+  padding: 14px 16px;
+}
+.command-input:focus {
+  outline: none;
+}
+
+.command-empty {
+  padding: 16px;
+}
+
+.command-list {
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  overflow-y: auto;
+}
+
+.command-group {
+  padding: 8px 8px 4px;
+}
+
+.command-row {
+  width: 100%;
+  border: none;
+  background: none;
+  color: var(--text);
+  font-family: inherit;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 10px;
+  border-radius: var(--r);
+  font-size: 13px;
+  cursor: pointer;
+}
+.command-row.active {
+  background: var(--panel-2);
+}
+.command-row kbd {
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 10.5px;
+  color: var(--text-dim);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  padding: 1px 5px;
+}
+
+/* ---------- template gallery ---------- */
+.templates {
+  width: min(720px, 92vw);
+}
+
+.template-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 8px 12px;
+  overflow-y: auto;
+}
+
+.template-card {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 16px;
+  align-items: baseline;
+  text-align: left;
+  padding: 9px 10px;
+  border: none;
+  border-radius: var(--r);
+  background: none;
+  color: var(--text);
+  font-family: inherit;
+  cursor: pointer;
+}
+.template-card:hover {
+  background: var(--panel-2);
+}
+.template-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.template-kind {
+  grid-column: 2;
+  grid-row: 1;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.template-name {
+  grid-column: 1;
+  grid-row: 1;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.template-desc {
+  grid-column: 1;
+  grid-row: 2;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  line-height: 1.45;
+}
+
+.about-tagline {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+/* Legal notice: present and readable, but not competing with the prose. */
+.about-trademark {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-dim);
+}
+
+/* Splash after React mounts — matches the pre-mount markup in index.html. */
+.splash-mark {
+  width: 92px;
+  height: 92px;
+}
+
+.splash-name {
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+/* Two numeric fields side by side, for group width and height. */
+/* The row owns the inset and its labels give theirs up — the same
+   arrangement as `.color-row`. With the padding left on the labels, anything
+   in the row that is *not* a label (the remove button) sat outside it, hard
+   against the edge of the panel while every control above it was indented. */
+.size-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 6px 12px 0;
+}
+.size-row label {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+}
+
+/* The small buttons in the inspector. They had no rules at all, so they took
+   the toolbar's sizing and spilled out of the panel.
+
+   Two shapes share the class, and they must not share a size: one is a word
+   ("Add corner", and in Italian "Aggiungi angolo", which is half again as
+   long), the other a single ×. Sizing them alike squashed the word into a
+   30px box and printed it over the button beside it. */
+.mini {
+  flex: 0 0 auto;
+  padding: 6px 10px;
+  font-family: inherit;
+  font-size: 12px;
+  /* 1.25 rather than 1.2 so the box comes out at 29px, which is what a field
+     in this panel measures — these buttons always stand beside one. */
+  line-height: 1.25;
+  white-space: nowrap;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  cursor: pointer;
+}
+
+/* The one that removes the row it sits in: square, and only as wide as the
+   glyph, so the fields beside it keep the width. */
+.mini.glyph {
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  font-size: 15px;
+  line-height: 1;
+  color: var(--text-dim);
+}
+
+.mini:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+/* Align and distribute, for a multi-selection: a strip of pictured buttons
+   rather than a grid of words. The words were the browser's own grey
+   buttons, the only ones in the panel, and two rows of them for what is a
+   toolbar's worth of commands. Each set of three is one axis — left, centre,
+   right; then top, middle, bottom — joined so the axis reads as a unit. */
+.arrange {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  padding: 8px 12px 0;
+}
+.arrange-label {
+  font-size: 11px;
+  color: var(--text-dim);
+  margin-bottom: 6px;
+}
+.arrange-sets {
+  display: flex;
+  gap: 6px;
+}
+.arrange-set {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+}
+.arrange-tool {
+  width: 30px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  color: var(--text-dim);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--r);
+  cursor: pointer;
+}
+.arrange-tool svg path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+}
+.arrange-tool svg rect {
+  fill: currentColor;
+}
+.arrange-tool:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--panel);
+  border-color: var(--accent);
+}
+.arrange-tool:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.arrange-tool:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+/* The colours for a selection come after the strip under a heading of
+   their own, set apart from the arranging above. */
+.inspector .arrange-heading {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+/* A colour the selected nodes do not share: striped, as no single colour
+   could honestly be shown. The swatch is the browser's own element, so it is
+   reached through each engine's pseudo-element. */
+.inspector input[type="color"].mixed::-webkit-color-swatch {
+  background: repeating-linear-gradient(
+    135deg,
+    var(--panel-2) 0 4px,
+    var(--text-dim) 4px 5px
+  ) !important;
+}
+.inspector input[type="color"].mixed::-moz-color-swatch {
+  background: repeating-linear-gradient(
+    135deg,
+    var(--panel-2) 0 4px,
+    var(--text-dim) 4px 5px
+  ) !important;
+}
+
+/* Grouping is an action rather than an arrangement, so it is a word on its
+   own line under the strip, not another picture in it. */
+.arrange-actions {
+  padding: 10px 12px 0;
+}
+/* The inspector has no inset of its own: every row carries one, so that a
+   colour swatch and a text field line up down a single edge. Three blocks
+   were written for the dialogs, where the modal body supplies that inset,
+   and put in the panel without it — so the hint under a field, and the whole
+   align-and-distribute pane, sat 12px to the left of everything they belong
+   to, hard against the edge of the panel. */
+.inspector .field-hint {
+  padding: 6px 12px 0;
+}
+
+/* The patch that takes a drag on an edge's label. Invisible: the label under
+   it is React Flow's own, and this only has to catch the pointer. */
+/* React Flow stacks the label layer between the connections and the nodes, so
+   a label that lands on a box is painted behind it and simply disappears —
+   which is what a diagram imported from draw.io is full of. Lifted above the
+   lot: a connection may pass behind a box, but what it is called has to stay
+   readable. Above 1000 because that is what React Flow elevates a *selected*
+   node by, on top of its nesting depth. The viewport's transform boxes this
+   stacking context in, so it cannot reach past the editor's own chrome. */
+.react-flow__edgelabel-renderer {
+  z-index: 1100;
+}
+
+/* An edge's label, in the layer above the nodes. The padding and type size
+   are the plate `labels.ts` reserves for it and the emitter draws — the three
+   have to agree or a label is nudged clear of a box it then overlaps. */
+.edge-label {
+  position: absolute;
+  font-size: 11px;
+  line-height: 1.35;
+  padding: 3px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.edge-label.draggable {
+  pointer-events: all;
+  cursor: grab;
+  /* A drag that starts on the label must not select its text instead. */
+  user-select: none;
+}
+.edge-label.draggable:active {
+  cursor: grabbing;
+}
+.edge-label.selected {
+  color: var(--accent);
+}
+
+/* A service showing its icon alone, with the name beneath it — the stencil
+   look of Visio and draw.io, where the shape *is* the icon and no frame is
+   drawn round it. The footprint is unchanged, so connections still meet it
+   where they did and nothing on the canvas shifts when the look is changed. */
+.service-node.bare {
+  background: none;
+  border-color: transparent;
+}
+
+.service-node.bare.selected {
+  border-color: var(--accent);
+  border-style: dashed;
+}
+
+/* A container's header: its icon, then its name. Laid out as a row so the
+   two sit together whichever is present, and pinned to the top-left corner
+   where a container's identity belongs — the same place draw.io puts it on
+   an Azure or AWS boundary. */
+.group-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.group-title svg,
+.group-title img {
+  flex: 0 0 auto;
+}
+
+/* A container drawn as a solid frame: what an Azure or AWS boundary looks
+   like in draw.io, where the outer ring is definite and the inner ones are
+   not. The header keeps its tint so the name still reads as a caption. */
+.group-node.solid {
+  border-style: solid;
+  background: var(--group-fill, rgba(91, 141, 239, 0.08));
+}
+
+/* And a hairline, for a grouping that is real but should recede: the fill
+   goes entirely and the border states itself once. */
+.group-node.plain {
+  border-style: solid;
+  border-width: 1px;
+  border-color: var(--group-stroke, var(--border));
+  background: var(--group-fill, none);
+}
+
+/* "Close all", at the end of the tab strip. Quiet by default: it is the most
+   destructive thing on the bar and should not draw the eye that a new-tab
+   button does. */
+.doc-tab-close-all {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  margin-inline-start: 8px;
+  padding: 3px 8px;
+  font-size: 11.5px;
+  font-family: inherit;
+  color: var(--text-dim);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--r);
+  cursor: pointer;
+}
+.doc-tab-close-all:hover {
+  color: var(--text);
+  border-color: var(--border);
+}
+
+/* The diagrams a close would lose, named rather than counted. */
+.doc-unsaved-list {
+  margin: 8px 0 0;
+  padding-inline-start: 20px;
+  color: var(--text);
+  font-size: 13px;
+}
+
+/* The import control in the palette, above the icon grid. */
+.icon-import {
+  padding: 0 12px 8px;
+}
+
+/* A dialog that is a form rather than a workbench. The body is a row by
+   default, which is what the export dialog wants — options beside a preview —
+   and exactly wrong for a label above a field: it put the hint alongside the
+   input and left the two touching. */
+.modal-body.stacked {
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* `.field` and `.field-hint` were used in the dialogs and styled nowhere, so
+   the label ran into its input and the input kept the browser's own look
+   while every other field in the application had the app's. */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.field input,
+.field textarea {
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  padding: 6px 8px;
+}
+
+.field input:focus,
+.field textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.field-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+/* The icon picker. Its own scroll, so the search box and the buttons stay
+   put while seven hundred imported icons move under them. */
+.icon-picker-scroll {
+  overflow-y: auto;
+  max-height: min(52vh, 420px);
+  padding-inline-end: 4px;
+}
+
+/* Four columns is right in a 170px palette and absurd in an 800px dialog,
+   where it made each icon a quarter of the width. Here the cells are a fixed
+   size and the dialog fits as many as it can. */
+.icon-picker-scroll .icon-grid {
+  grid-template-columns: repeat(auto-fill, minmax(46px, 1fr));
+  gap: 2px;
+  padding: 0 0 12px;
+}
+
+/* What the pointer is over, spelled out: a search for "postgres" answers with
+   the same logo from four collections, and they are only told apart by name.
+   Reserves its line so the grid does not jump when the readout appears. */
+.icon-readout {
+  min-height: 18px;
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 11px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.icon-picker-scroll .panel-title {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel);
+}
+
+/* An icon in a grid, as a control.
+ *
+ * This had no rules of its own: the only ones were `.icon-cell .icon-add`,
+ * which is the palette, so everywhere else — the picker's grid, and every
+ * cell in it — fell through to the browser's default button. In a dark
+ * interface that is a grey slab with a white outset border, stretched to the
+ * full width of its grid column: 197px of system chrome around a 26px icon.
+ */
+.icon-add {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 1;
+  padding: 6px;
+  background: none;
+  color: inherit;
+  border: 1px solid transparent;
+  border-radius: var(--r);
+  cursor: pointer;
+}
+
+.icon-add:hover {
+  background: var(--panel-2);
+  border-color: var(--border);
+}
+
+/* Icons that add a container rather than a node, marked so the difference is
+   visible before you click rather than after: a dashed frame, which is how a
+   group is drawn on the canvas. */
+.icon-add.container {
+  border: 1px dashed var(--border);
+}
+
+.icon-add.container:hover {
+  border-color: var(--accent);
+}
+
+/* The icon already on the node, so the picker opens showing where you are. */
+.icon-add.current {
+  border-color: var(--accent);
+  background: var(--panel-2);
+}
+
+/* Same chrome as the Import buttons beside it. It is the *primary* way to
+   set an icon and was the only one of the three drawn as a system button,
+   which read as the odd one out — or as something broken. */
+.icon-choose {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* The three icon controls as one row that wraps, rather than three buttons
+   left to land wherever the column puts them.
+
+   The padding is the inspector's field rhythm — `.inspector label` and the
+   other rows in the panel all carry the same `6px 12px 0` — and it has to be
+   repeated here because the inset lives on each field rather than on the
+   panel. Without it this row started 12px to the left of every input above
+   and below it, and sat flush against the field it belongs to. */
+.icon-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding: 6px 12px 0;
+}
+
+/* Sized to the line box of the text beside it (12px × 1.2), so the preview
+   does not make this button two pixels taller than the two next to it —
+   which, in a row of three, reads as one of them being misaligned. */
+.icon-choose-preview {
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+  align-items: center;
+  justify-content: center;
+}
+
+/* The picture form of the same preview: a URL, which may be any shape. */
+.icon-choose-img {
+  width: 14px;
+  height: 14px;
+  object-fit: contain;
+}
+
+/* Pushes what follows to the far end of the dialog's button row. */
+.modal-actions .spacer {
+  flex: 1;
+}
+
+/* A list of pasted links. Monospaced because that is what a URL is, and
+   `pre-wrap` rather than the default so a long one wraps where it is instead
+   of scrolling the field sideways while it is being checked. */
+.link-list {
+  min-height: 96px;
+  resize: vertical;
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+/* A dialog that asks one question. The default width suits the export
+   dialog, which has a preview to show; a name field in the same frame is
+   mostly empty space with the field lost in the middle of it. */
+.modal.narrow {
+  width: min(440px, 92vw);
+}
+
+/* The family badge on a document tab.
+   A hue each, so the strip can be read at a glance without reading, and the
+   letters underneath for when two hues are close or the eye is not. Muted on
+   purpose: a tab is named by its name, and this only qualifies it. */
+.doc-kind {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  margin-inline-end: 6px;
+  padding: 1px 3px;
+  border-radius: 2px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  /* Fixed, not `--bg`: the hues below are mid-tone, and the light theme's
+     near-white on them measured 2.9:1 — the audit was right to refuse it.
+     Near-black clears 4.5:1 against every one of them, in both themes. */
+  color: #101018;
+  background: var(--text-dim);
+}
+
+.doc-kind.k-flowchart {
+  background: #7e8bdd;
+}
+.doc-kind.k-state {
+  background: #6fb4c9;
+}
+.doc-kind.k-er {
+  background: #8ec07c;
+}
+.doc-kind.k-class {
+  background: #d8a657;
+}
+.doc-kind.k-sequence {
+  background: #d38b8b;
+}
+.doc-kind.k-architecture {
+  background: #b48ead;
+}
+.doc-kind.k-c4 {
+  background: #9aa5b1;
+}
+.doc-kind.k-requirement {
+  background: #e8956a;
+}
+
+/* The import preview: the same two-column body as the export dialog, with
+   the summary on the left and the converted diagram on the right. */
+.import-summary {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.import-preview {
+  padding: 12px;
+  background: var(--panel-2);
+}
+
+/* Block rather than flex: a centred flex item that overflows its container
+   cannot be scrolled back to, so zooming in walked the picture off the edge.
+   An auto margin centres it while it fits and collapses once it does not. */
+/* Mermaid renders with its own light theme and, for some families, draws no
+   background at all — so on the dark panel its labels came out grey on grey.
+   The pane provides the page that rendering expects. */
+.import-render {
+  position: relative;
+  background: #fbfbfd;
+  width: 100%;
+  height: 66vh;
+  min-height: 340px;
+  overflow: hidden;
+}
+
+/* Pan and zoom, matching the canvas: the picture moves under a fixed frame
+   rather than the frame scrolling over it. */
+.panzoom {
+  position: relative;
+  /* A drag is a pan, not a text selection — without this, moving the picture
+     highlighted every label it passed over. */
+  user-select: none;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+}
+
+.panzoom:active {
+  cursor: grabbing;
+}
+
+.panzoom-viewport {
+  width: 100%;
+  height: 100%;
+}
+
+.panzoom-content {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  /* Shrink-to-fit, so the natural size can be measured for the fit. */
+  width: max-content;
+}
+
+.panzoom-content svg {
+  display: block;
+  max-width: none;
+}
+
+/* Where React Flow puts its own, doing the same three things. */
+.panzoom-controls {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  overflow: hidden;
+  background: var(--panel-2);
+}
+
+.panzoom-controls button {
+  width: 28px;
+  height: 28px;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--text);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+
+.panzoom-controls button + button {
+  border-top: 1px solid var(--border);
+}
+
+.panzoom-controls button:hover {
+  background: var(--panel);
+}
+
+.import-source {
+  width: 100%;
+  max-height: 60vh;
+  margin: 0;
+  overflow: auto;
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-dim);
+  white-space: pre;
+}
+
+/* The import preview's three views. */
+.import-views {
+  display: flex;
+  gap: 0;
+}
+
+.import-views button {
+  flex: 1;
+  padding: 6px 8px;
+  font-size: 12px;
+  background: var(--panel-2);
+  color: var(--text-dim);
+  border: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.import-views button:first-child {
+  border-radius: var(--r) 0 0 var(--r);
+}
+
+.import-views button:last-child {
+  border-radius: 0 var(--r) var(--r) 0;
+}
+
+.import-views button + button {
+  border-left: none;
+}
+
+.import-views button[aria-pressed="true"] {
+  background: var(--accent-strong);
+  color: #fff;
+  border-color: var(--accent-strong);
+}
+
+/* React Flow needs a sized box; it brings its own zoom and pan. */
+/* Diagrams are wider than they are tall, and the preview was a portrait
+   box — so a landscape drawing was shrunk to fit the narrow side with empty
+   space above and below it. The import dialog gets the width instead. */
+.modal.import-modal {
+  width: min(1240px, 94vw);
+  max-width: none;
+}
+
+.import-canvas {
+  width: 100%;
+  height: 66vh;
+  min-height: 340px;
+}
+
+/* The preview is read-only, so the connection points are noise in it — but
+   they are hidden rather than removed: React Flow measures a handle to work
+   out where an edge should start, and `display: none` takes it out of layout,
+   which leaves every connection with nowhere to attach and nothing drawn. */
+.import-canvas .react-flow__handle,
+.import-canvas .react-flow__resize-control {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Sits over the rendering, not in the flow, so the picture keeps the pane. */
+.import-render-note {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  margin: 0;
+  padding: 6px 10px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #444;
+  background: #eef0f4;
+  border-bottom: 1px solid #d8dbe2;
+}
+
+/* Ready-made fill-and-border pairs above the pickers: a click each, where the
+   pickers alone meant choosing two colours that go together by hand. */
+.colour-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 12px 0;
+}
+
+.colour-preset {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 2px solid;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.colour-preset:hover,
+.colour-preset:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* The pages to import, one tick each, under the page on show. */
+.import-pages {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.import-pages legend {
+  padding: 0 0 4px;
+}
+
+.export-opts .import-pages label {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+/* A tick 16px across, in a row 24px tall: the least a pointer or a finger
+   can be asked to hit (WCAG 2.5.8), which a browser's 13px box is not. */
+.export-opts .import-pages label {
+  min-height: 24px;
+}
+
+.export-opts .import-pages input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+/* About eight rows, then it scrolls: a file with dozens of pages keeps the
+   summary and the hints below in sight. A long page name wraps rather than
+   pushing the column wider; the padding keeps the focus ring unclipped. */
+.import-page-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 220px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px;
+}
+
+.export-opts .import-page-list label {
+  overflow-wrap: anywhere;
+  /* In a box of fixed height a row would otherwise squeeze to 24px and its
+     second line run over the next one. */
+  flex-shrink: 0;
+}
+
+/* Whatever is left over on a short window scrolls with the column rather
+   than spilling out of the dialog. */
+.import-modal .export-opts {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* ---------- crop dialog ---------- */
+
+.crop-modal .modal-body {
+  align-items: center;
+}
+
+/* The picture at the size it is cropped at, with the part to keep framed
+   and everything outside the frame dimmed. */
+.crop-stage {
+  position: relative;
+  /* Room for the handles, which stand half outside the picture. */
+  margin: 8px;
+  user-select: none;
+  touch-action: none;
+  background: repeating-conic-gradient(var(--panel-2) 0% 25%, var(--panel) 0% 50%) 0 0 / 16px
+    16px;
+}
+
+.crop-stage img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.crop-shade {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.crop-shade > div {
+  position: absolute;
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.55);
+}
+
+.crop-frame {
+  position: absolute;
+  outline: 1px dashed #ffffff;
+  cursor: move;
+}
+
+.crop-grip {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+  background: var(--accent);
+  border: 1px solid #ffffff;
+  border-radius: 2px;
+}
+
+.crop-grip-nw,
+.crop-grip-w,
+.crop-grip-sw {
+  left: 0;
+}
+.crop-grip-n,
+.crop-grip-s {
+  left: 50%;
+}
+.crop-grip-ne,
+.crop-grip-e,
+.crop-grip-se {
+  left: 100%;
+}
+.crop-grip-nw,
+.crop-grip-n,
+.crop-grip-ne {
+  top: 0;
+}
+.crop-grip-w,
+.crop-grip-e {
+  top: 50%;
+}
+.crop-grip-sw,
+.crop-grip-s,
+.crop-grip-se {
+  top: 100%;
+}
+.crop-grip-nw,
+.crop-grip-se {
+  cursor: nwse-resize;
+}
+.crop-grip-ne,
+.crop-grip-sw {
+  cursor: nesw-resize;
+}
+.crop-grip-n,
+.crop-grip-s {
+  cursor: ns-resize;
+}
+.crop-grip-e,
+.crop-grip-w {
+  cursor: ew-resize;
+}
+
+.crop-fields {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  width: 100%;
+  max-width: 520px;
+}
+
+.crop-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.crop-fields input {
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  padding: 6px 8px;
+  font-size: 13px;
+  min-width: 0;
+}
+
+/* ---------- the icon section of the palette ---------- */
+
+.palette-divided {
+  display: flex;
+  flex-direction: column;
+  margin-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.icon-search-wrap {
+  position: relative;
+  display: flex;
+  margin: 0 10px 8px;
+}
+
+.icon-search-wrap .icon-search {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding-inline: 25px 6px;
+}
+
+/* Room for the clear button only when there is one, or the placeholder lost
+   its last word to empty space. */
+.icon-search-wrap.has-query .icon-search {
+  padding-inline-end: 26px;
+}
+
+.icon-search-glass {
+  position: absolute;
+  inset-inline-start: 8px;
+  top: 50%;
+  width: 13px;
+  height: 13px;
+  transform: translateY(-50%);
+  fill: none;
+  stroke: var(--text-dim);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+
+.icon-search-clear {
+  position: absolute;
+  inset-inline-end: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  border: none;
+  background: none;
+  color: var(--text-dim);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  border-radius: var(--r);
+}
+
+.icon-search-clear:hover {
+  color: var(--text);
+}
+
+/* Six categories, two even rows, rather than whatever wrapping made of them. */
+.palette .chip-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.palette .chip {
+  padding: 4px 2px;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.icon-readout-line {
+  min-height: 15px;
+  padding: 0 12px 4px;
+  font-size: 10.5px;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Each icon on a light tile: vendor logos are drawn for a white page, and on
+   the dark panel the black ones — Next.js, GitHub, Vercel — were not there. */
+.palette .icon-grid {
+  gap: 6px;
+}
+
+.palette .icon-cell {
+  aspect-ratio: 1;
+  padding: 0;
+  /* Single-colour icons draw in the text colour, which on the tile has to
+     be a dark one. */
+  color: #1f2430;
+  background: #eef0f4;
+  border: 1px solid transparent;
+  border-radius: 6px;
+}
+
+.palette .icon-cell:hover {
+  background: #ffffff;
+  border-color: var(--accent);
+}
+
+/* `.arch-icon` paints in the text colour, which is the light one in the
+   dark theme: a single-colour logo drawn in it vanished into the tile. */
+.palette .icon-cell .arch-icon {
+  color: #1f2430;
+}
+
+.palette .icon-cell .star {
+  color: #6b7280;
+}
+
+/* Below the grid and quiet: two buttons of their own widths, one above the
+   other, were the first thing the section showed. Here they are the way out
+   for an icon the search did not find. */
+.palette .icon-import {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 10px 12px;
+}
+
+.palette .icon-import .mini {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 6px;
+  font-size: 11.5px;
+  text-align: start;
+  color: var(--text-dim);
+  background: none;
+  border-color: transparent;
+}
+
+.palette .icon-import .mini::before {
+  content: "+";
+  width: 12px;
+  font-size: 13px;
+  line-height: 1;
+  text-align: center;
+  color: var(--accent);
+}
+
+.palette .icon-import .mini:hover {
+  color: var(--text);
+  background: var(--panel-2);
+}
+
+/* Forgetting an imported icon: the corner opposite the favourite star, and
+   only on hover, like the star. */
+.icon-cell .remove {
+  position: absolute;
+  top: -2px;
+  inset-inline-start: 0;
+  background: none;
+  border: none;
+  color: var(--text-dim);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  padding: 2px;
+}
+.icon-cell:hover .remove,
+.icon-cell .remove:focus-visible {
+  opacity: 1;
+}
+.icon-cell .remove:hover {
+  color: var(--danger, #d64545);
+}

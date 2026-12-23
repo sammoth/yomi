@@ -34,6 +34,7 @@ struct FileIcon {
         case .plainText: self.init(symbol: "doc.plaintext.fill", color: NSColor(white: 1, alpha: 0.62))
         case .richText: self.init(symbol: "doc.richtext.fill", color: FolderColor.purple.color)
         case .html: self.init(symbol: "globe", color: FolderColor.orange.color)
+        case .diagram: self.init(symbol: "point.3.connected.trianglepath.dotted", color: FolderColor.blue.color)
         case .image: self.init(symbol: "photo.fill", color: FolderColor.green.color)
         case .pdf: self.init(symbol: "doc.fill", color: FolderColor.red.color)
         case .other:
@@ -58,6 +59,7 @@ struct FileIcon {
         case .plainText: return rgb(0xE08A3C)
         case .richText: return rgb(0xB3263E)
         case .html: return rgb(0x6A9FD8)
+        case .diagram: return rgb(0x5B8DEF)
         case .image: return rgb(0x3FB25A)
         case .pdf: return rgb(0xDB7093)
         case .other:

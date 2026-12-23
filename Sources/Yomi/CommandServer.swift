@@ -141,7 +141,7 @@ final class CommandServer {
                 line = found
             }
         }
-        if inNeovim, ![.markdown, .plainText, .html].contains(kind) { throw CommandProblem("\(self.address(of: url)) can\u{2019}t be edited in Neovim.") }
+        if inNeovim, ![.markdown, .plainText, .html, .diagram].contains(kind) { throw CommandProblem("\(self.address(of: url)) can\u{2019}t be edited in Neovim.") }
         return (url, place, line)
     }
 

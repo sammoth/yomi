@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <!--
+      The page can reach nothing but its own files, which Yomi serves: no host
+      is named here, and none may be added.
+
+        style-src 'unsafe-inline'  mermaid injects a <style> per render
+        img-src data: blob:        pictures carried in a diagram, and exports
+        font-src data:             html-to-image inlines fonts as data URLs
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="
+        default-src 'self';
+        script-src 'self';
+        style-src 'self' 'unsafe-inline';
+        img-src 'self' data: blob:;
+        font-src 'self' data:;
+        connect-src 'self' data: blob:;
+        worker-src 'self' blob:;
+        object-src 'none';
+        base-uri 'none';
+        form-action 'none'
+      "
+    />
+    <title>Diagram</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

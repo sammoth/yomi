@@ -413,7 +413,7 @@ final class DiffController: NSViewController, NoteContentController, WKNavigatio
         func plain(_ data: Data) -> String? { String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) }
         switch NoteKind(url: URL(fileURLWithPath: Comparison.shownPath(file.path))) {
         case .markdown: return compare(isMarkdown: true, isProse: true, plain)
-        case .plainText, .html: return compare(plain)
+        case .plainText, .html, .diagram: return compare(plain)
         case .richText: return compare(isProse: true) { NSAttributedString(rtf: $0, documentAttributes: nil)?.string }
         case .image: return section(.images(old: old, new: new))
         case .pdf, .other: return section(.other(old: old?.count, new: new?.count))

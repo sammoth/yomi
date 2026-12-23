@@ -454,6 +454,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     @objc func newNote(_ sender: Any?) { newNote(kind: .markdown) }
     @objc func newPlainTextNote(_ sender: Any?) { newNote(kind: .plainText) }
     @objc func newRichTextNote(_ sender: Any?) { newNote(kind: .richText) }
+    @objc func newDiagram(_ sender: Any?) { newNote(kind: .diagram) }
 
     private func newNote(kind: Workspace.NewNoteKind) { newNote(in: folderForNewNote, kind: kind) }
 

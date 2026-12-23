@@ -1,0 +1,2379 @@
+import { create } from "zustand";
+import {
+  applyNodeChanges,
+  applyEdgeChanges,
+  type Connection,
+  type EdgeChange,
+  type NodeChange,
+} from "@xyflow/react";
+import type {
+  AnyNode,
+  ArchDir,
+  SeqItem,
+  C4Node,
+  ClassDefs,
+  ClassNode,
+  DiagramKind,
+  Direction,
+  EntityNode,
+  FlowEdge,
+  FlowEdgeData,
+  GroupNode,
+  JunctionNode,
+  NodeSeed,
+  NoteNode,
+  ParticipantNode,
+  RequirementNode,
+  ServiceNode,
+  ShapeNode,
+  StateNode,
+} from "./model/types";
+import { IMG_SIZE, isFrameless, isGroup } from "./model/types";
+
+/** `.shape-label.with-image`'s padding, left plus right. */
+const PICTURE_PAD_X = 16;
+/** The smallest a picture is made by dragging, so it cannot vanish. */
+const MIN_PICTURE = 8;
+
+/**
+ * A frameless picture made to fill a w×h box. It has no frame to size, so
+ * the picture itself is scaled — keeping its proportions, which is why the
+ * tighter of the two directions decides — and the node hugs it again.
+ */
+function pictureAt(node: AnyNode, w: number, h: number): AnyNode {
+  if (node.type !== "shape" || !node.data.img) return node;
+  const img = { w: node.data.imgWidth ?? IMG_SIZE, h: node.data.imgHeight ?? IMG_SIZE };
+  // What the node adds round the picture when it hugs it: the label's
+  // padding, and its name under or over it.
+  const hug = measureNode({
+    ...node,
+    style: undefined,
+    width: undefined,
+    height: undefined,
+    measured: undefined,
+  });
+  const across = Math.max(1, w - PICTURE_PAD_X);
+  const down = Math.max(1, h - (hug.height - img.h));
+  const scale = Math.min(across / img.w, down / img.h);
+  return {
+    ...node,
+    data: {
+      ...node.data,
+      imgWidth: Math.max(MIN_PICTURE, Math.round(img.w * scale)),
+      imgHeight: Math.max(MIN_PICTURE, Math.round(img.h * scale)),
+    },
+    style: { ...node.style, width: undefined, height: undefined },
+    width: undefined,
+    height: undefined,
+    measured: undefined,
+  } as AnyNode;
+}
+import { measureNode } from "./measureNode";
+import {
+  defaultEdgeData,
+  parseDiagram,
+  presentEdge,
+  serializeDiagram,
+  UnsupportedDiagramError,
+} from "./model/diagram";
+import {
+  patchPositions,
+  readPositions,
+  type PositionMap,
+} from "./model/positions";
+import {
+  patchWaypoints,
+  waypointKeys,
+  type Waypoint,
+  type WaypointMap,
+} from "./model/waypoints";
+import { isPlain, patchEdgeStyles, type EdgeStyle, type EdgeStyleMap } from "./model/edgeStyle";
+import {
+  isPlainNode,
+  patchNodeStyles,
+  type NodeStyle,
+  type NodeStyleMap,
+} from "./model/nodeStyle";
+import {
+  patchIconLibrary,
+  readIconLibrary,
+  usedIcons,
+  type IconLibrary,
+} from "./model/iconLibrary";
+import { setCarriedIcons } from "./icons";
+import { removeSeqItemAt } from "./model/kinds/sequence";
+import { SEQ_SPACING, SEQ_TOP } from "./seqLayout";
+import {
+  autoLayout,
+  withRoutes,
+  type Arrangement,
+  type LayoutStyle,
+} from "./layout/autoLayout";
+import { toast } from "./toast";
+import { EMBEDDED, loadWorkspace, touchActive, useWorkspace, writeDocCode } from "./workspace";
+import { carryWaypoints, type Side } from "./orthogonal";
+
+/** Smallest a group may be, whether dragged or typed. */
+export const GROUP_MIN = { width: 140, height: 100 };
+
+/**
+ * Smallest anything else may be. Well under any default size, because the
+ * point of resizing a node is often to make it small — but not to zero,
+ * which would leave nothing to grab hold of again.
+ */
+export const NODE_MIN = { width: 48, height: 28 };
+
+/** The floor for one node: groups have their own, everything else shares. */
+export function minSize(n: AnyNode): { width: number; height: number } {
+  return isGroup(n) ? GROUP_MIN : NODE_MIN;
+}
+
+/** True when this node has been given a size, rather than taking its own. */
+export function hasCustomSize(n: AnyNode): boolean {
+  return !isGroup(n) && n.style?.width !== undefined;
+}
+
+export type AlignEdge = "left" | "centerX" | "right" | "top" | "middleY" | "bottom";
+
+// `boxOf` and `absoluteBoxes` used to be defined here. They moved to
+// `./boxes` because they are arithmetic over the node list and nothing more,
+// while this module reaches the workspace, the file bindings and `window` —
+// which meant a renderer could not ask where a node was without booting the
+// editor. Re-exported so the components that reach for them here still can.
+export { absoluteBoxes } from "./boxes";
+// `annotateParallel` and `placeNodes` moved to `./graph` for the reason
+// `absoluteBoxes` did: they are pure functions of a parse, and a renderer has
+// to reach them without importing a module that touches `window` on its way
+// past the workspace. Re-exported so the callers here keep working.
+export { annotateParallel, placeNodes, withStoredLooks } from "./graph";
+import { absoluteBoxes, boxOf, type Box } from "./boxes";
+import { annotateParallel, placeNodes, withStoredLooks } from "./graph";
+import { cornersAfterMove } from "./reconnect";
+
+/**
+ * Mermaid's architecture renderer takes one connection per ordered pair of
+ * services; a second is refused with this rather than written.
+ */
+const onlyOneConnection = (source: string, target: string) =>
+  `mermaid's architecture renderer allows only one connection from ${source} to ${target} — edit the existing edge instead.`;
+
+/**
+ * A connection from a node to itself, in the two families whose own mermaid
+ * renderer makes a mess of one. Both accept it — it parses and it renders —
+ * but what comes out is an arrowhead and a label at the corner of the box
+ * rather than a loop. The file is right and Archyne draws the loop, so this
+ * is not a refusal: refusing valid mermaid is not ours to do, and it is the
+ * silent disagreement that is worth saying out loud.
+ *
+ * Said when one is made, not when a file carrying one is opened: an edge you
+ * did not just draw is not a decision waiting on you.
+ */
+const loopWarning = (kind: DiagramKind, source: string, target: string): string | null =>
+  source === target && (kind === "c4" || kind === "architecture")
+    ? `mermaid's ${kind === "c4" ? "C4" : "architecture"} renderer draws a connection from ${source} to itself as a stub at the corner of the node rather than as a loop — the file is valid, and Archyne draws the loop.`
+    : null;
+
+/** A face, as the letter an architecture diagram writes it with. */
+const ARCH_DIR: Record<Side, ArchDir> = { left: "L", right: "R", top: "T", bottom: "B" };
+
+/**
+ * The space left between two nodes that aligning would otherwise overlap —
+ * the same 40px auto-layout leaves between neighbours (`elk.spacing.nodeNode`
+ * in `layout/autoLayout.ts`), so a row turned into a column looks laid out.
+ */
+const ARRANGE_GAP = 40;
+
+/** The room auto-layout leaves inside a group's right and bottom edges. */
+const GROUP_INSET = 16;
+
+/**
+ * The selected nodes, but only when they can be reasoned about together.
+ *
+ * React Flow keeps a child's position relative to its parent, so aligning a
+ * top-level node against one inside a group would be comparing two different
+ * coordinate systems and would move things somewhere nobody asked for. When
+ * the selection spans parents there is no sensible answer, so there is no
+ * answer: the commands are hidden rather than silently doing half the job.
+ */
+export function alignableSelection(nodes: AnyNode[]): AnyNode[] {
+  const selected = nodes.filter((n) => n.selected);
+  if (selected.length < 2) return [];
+  const parent = selected[0].parentId;
+  return selected.every((n) => n.parentId === parent) ? selected : [];
+}
+
+/**
+ * The families with a container to put nodes in: a subgraph, a composite
+ * state, an architecture group, a C4 boundary, a class namespace. Asked by
+ * the store, the right-click menu and the selection panel alike, so the
+ * three cannot disagree — the menu once left class diagrams out while the
+ * store grouped them happily.
+ */
+export function canGroup(kind: DiagramKind): boolean {
+  return (
+    kind === "flowchart" ||
+    kind === "state" ||
+    kind === "architecture" ||
+    kind === "c4" ||
+    kind === "class"
+  );
+}
+
+/**
+ * What grouping the selection would put in the new group, or nothing when
+ * it cannot: the members must share a parent, as aligned nodes must.
+ */
+export function groupableSelection(nodes: AnyNode[]): AnyNode[] {
+  // Groups may be grouped. A VNet holding a Subnet holding its machines
+  // is the ordinary shape of a cloud diagram, and excluding groups here
+  // meant the only way to nest one was to write it in the source by hand.
+  const chosen = nodes.filter((n) => n.selected);
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const inside = (n: AnyNode, ancestor: string): boolean => {
+    for (let p = n.parentId; p; p = byId.get(p)?.parentId) {
+      if (p === ancestor) return true;
+    }
+    return false;
+  };
+  // A selected group brings its contents with it; taking those in as
+  // members of their own accord would move them twice.
+  const selected = chosen.filter(
+    (n) => !chosen.some((other) => other.id !== n.id && inside(n, other.id)),
+  );
+  if (selected.length === 0) return [];
+  const parent = selected[0].parentId;
+  return selected.every((n) => n.parentId === parent) ? selected : [];
+}
+
+/**
+ * The selected nodes that can be made one size: the leaves, or the groups
+ * when nothing but groups is selected. A box matched to the group it sits
+ * beside would swallow its neighbours, so the two never set each other's
+ * size.
+ */
+export function sizableSelection(nodes: AnyNode[]): AnyNode[] {
+  const selected = nodes.filter((n) => n.selected);
+  const leaves = selected.filter((n) => !isGroup(n));
+  const pick = leaves.length === 0 ? selected : leaves;
+  return pick.length >= 2 ? pick : [];
+}
+
+export const SAMPLE = `flowchart TD
+  start(["Start"])
+  input[/"User request"/]
+  check{"Valid?"}
+  work["Process request"]
+  err["Show error"]
+  db[("Database")]
+  done(["Done"])
+
+  start --> input
+  input --> check
+  check -->|"yes"| work
+  check -->|"no"| err
+  work --> db
+  db --> done
+  err --> done
+`;
+
+export const NEW_DIAGRAM: Record<DiagramKind, string> = {
+  flowchart: 'flowchart TD\n  a["Start"] --> b["Next step"]\n',
+  state: "stateDiagram-v2\n  [*] --> Idle\n  Idle --> Working : start\n  Working --> [*]\n",
+  er: 'erDiagram\n  CUSTOMER {\n    string name PK\n  }\n  CUSTOMER ||--o{ ORDER : "places"\n',
+  class:
+    "classDiagram\n  class Animal {\n    +int age\n    +makeSound() void\n  }\n  Animal <|-- Dog\n",
+  sequence:
+    "sequenceDiagram\n  actor U as User\n  participant S as Server\n  U->>S: request\n  S-->>U: response\n",
+  architecture:
+    "architecture-beta\n  group vpc(cloud)[VPC]\n  service web(internet)[Web] in vpc\n  service db(database)[Database] in vpc\n\n  web:R --> L:db\n",
+  c4: 'C4Context\n  title System Context\n  Person(user, "User")\n  System(app, "Application")\n\n  Rel(user, app, "Uses")\n',
+  requirement:
+    'requirementDiagram\n  requirement Need {\n    id: "1"\n    text: "The system shall do one thing."\n  }\n  element Design {\n    type: "block"\n  }\n\n  Design - satisfies -> Need\n',
+};
+
+/**
+ * A requirement's name as it can be written back: on one line, and with no
+ * double quote, which a quoted name in `requirementDiagram` cannot escape.
+ */
+function requirementName(label: string): string {
+  return label
+    .replace(/"/g, "'")
+    .replace(/\s*\n\s*/g, " ")
+    .trim();
+}
+
+/**
+ * Renames that change a requirement's identity, applied to the graph.
+ *
+ * In `requirementDiagram` the name is the identifier — there is no alias, as
+ * there is for a class or a state — so a requirement renamed on the canvas has
+ * to be renamed everywhere it is referred to, or the next save writes the
+ * relationships against a name that no longer exists. A name that is empty or
+ * already taken is refused rather than merged: two requirements with one name
+ * are one requirement to mermaid.
+ */
+export function renameRequirements(
+  nodes: AnyNode[],
+  edges: FlowEdge[],
+  renames: Array<[string, string]>,
+): { nodes: AnyNode[]; edges: FlowEdge[] } {
+  const map = new Map<string, string>();
+  const taken = new Set(nodes.map((n) => n.id));
+  for (const [from, label] of renames) {
+    const to = requirementName(label);
+    if (to === from) continue;
+    if (!to || taken.has(to)) {
+      map.set(from, from);
+      continue;
+    }
+    taken.delete(from);
+    taken.add(to);
+    map.set(from, to);
+  }
+  if (map.size === 0) return { nodes, edges };
+  const to = (id: string) => map.get(id) ?? id;
+  return {
+    nodes: nodes.map((n) =>
+      n.type === "requirement" && map.has(n.id)
+        ? ({ ...n, id: to(n.id), data: { ...n.data, label: to(n.id) } } as AnyNode)
+        : n,
+    ),
+    edges: edges.map((e) =>
+      map.has(e.source) || map.has(e.target)
+        ? { ...e, source: to(e.source), target: to(e.target) }
+        : e,
+    ),
+  };
+}
+
+export interface GraphState {
+  code: string;
+  kind: DiagramKind;
+  nodes: AnyNode[];
+  edges: FlowEdge[];
+  direction: Direction;
+  classDefs: ClassDefs;
+  parseError: string | null;
+  warning: string | null;
+  /**
+   * Set when the code is valid Mermaid of a family we cannot edit visually.
+   * The canvas swaps to a read-only render rather than refusing the file.
+   */
+  unsupported: string | null;
+  canUndo: boolean;
+  canRedo: boolean;
+  /** False until the first diagram has been parsed and laid out. */
+  booted: boolean;
+  /**
+   * True while the diagram is being rearranged. Arranging runs the layout
+   * engine, which takes its time on a large file — the canvas shows it as
+   * work in progress so a slow drawing does not look like a dead one.
+   */
+  arranging: boolean;
+  /**
+   * Bumped whenever the drawing changed enough to be worth looking at again.
+   *
+   * The viewport belongs to the canvas — React Flow's `fitView` only exists
+   * inside its provider — so the store cannot move it and says this instead.
+   * A counter rather than a flag: two replacements in a row are two requests,
+   * and a boolean would collapse them into one and fit only once.
+   */
+  fitSeq: number;
+  /**
+   * Which arrangement the canvas last rearranged with, when a real one was
+   * asked for. `auto` hides the winner, so the run records it here — the
+   * only place that knows. Cleared when a different document is loaded,
+   * because then it would be a claim about a picture that is no longer on
+   * screen; typed edits keep it, they happen after the arrangement, on top
+   * of it. Null until the first rearrange of the current document.
+   */
+  lastArranged: LayoutStyle | null;
+  c4Flavor: string;
+  title: string;
+  accTitle: string;
+  accDescr: string;
+  /** Sequence: ordered statement stream (messages reference edge ids). */
+  seqItems: SeqItem[];
+
+  /** Ask the canvas to fit the drawing into view. */
+  requestFit: () => void;
+
+  setCodeFromEditor: (code: string) => void;
+  applyCode: (
+    code: string,
+    opts?: {
+      forceLayout?: boolean;
+      record?: boolean;
+      /**
+       * This is the document already on screen, being typed into.
+       *
+       * Half a line is broken code, so the canvas would blank and come back
+       * on nearly every keystroke; with this the last picture that parsed
+       * stays up until the next one does. Every other caller is replacing
+       * the document — switching to another, opening a file, taking one from
+       * disk — and there the last picture belongs to something else.
+       */
+      editing?: boolean;
+    },
+  ) => Promise<void>;
+  /**
+   * Resolves once the restored code has been re-parsed. The UI ignores the
+   * promise, but anything sequencing edits (tests, the embed bridge) needs a
+   * way to wait rather than guess.
+   */
+  undo: () => Promise<void>;
+  redo: () => Promise<void>;
+  copySelection: () => void;
+  pasteClipboard: () => void;
+  /**
+   * What a copy hands to other applications: the selection — a group with
+   * what it holds — or the whole diagram when nothing is selected, and the
+   * Mermaid that draws just that.
+   */
+  copiedPart: () => { nodes: AnyNode[]; edges: FlowEdge[]; code: string };
+  /**
+   * Put a picture on the canvas, centred on `at`. Only a flowchart can hold
+   * one — Mermaid's image shape is a flowchart's — so false elsewhere.
+   */
+  pasteImage: (
+    picture: { src: string; width: number; height: number; label?: string },
+    at: { x: number; y: number },
+  ) => boolean;
+  /**
+   * Swap a node's picture for a cropped one, drawn at `width`×`height`. A
+   * node that was given a size grows or shrinks by what the picture did, so
+   * the room round the picture stays as it was.
+   */
+  cropImage: (id: string, picture: { src: string; width: number; height: number }) => void;
+  onNodesChange: (changes: NodeChange<AnyNode>[]) => void;
+  onEdgesChange: (changes: EdgeChange<FlowEdge>[]) => void;
+  onConnect: (conn: Connection) => void;
+  /**
+   * Move one end of an existing connection to `node`. `side` pins it to that
+   * face; without one, the router chooses — except in an architecture
+   * diagram, where the face is part of the file and the caller always names
+   * one.
+   */
+  reconnectEdge: (
+    edgeId: string,
+    end: "source" | "target",
+    node: string,
+    side: Side | null,
+  ) => void;
+  /** True while the end of a connection is being dragged somewhere else. */
+  reconnecting: boolean;
+  setReconnecting: (on: boolean) => void;
+  onNodeDragStop: (dragged?: AnyNode) => void;
+  setNodeSize: (id: string, w: number, h: number, x: number, y: number) => void;
+  /**
+   * Resize a node to an exact size and persist it.
+   *
+   * `setNodeSize` is the live half of a drag; this is the whole gesture in
+   * one call, for the inspector's width and height fields — the way to
+   * resize without dragging a handle (WCAG 2.5.7).
+   */
+  resizeNode: (id: string, w: number, h: number) => void;
+  /**
+   * Give a node its content-driven size back.
+   *
+   * Resizing is one-way otherwise: nothing about a 300×90 box says what it
+   * would have been, and dragging a handle cannot land back on "whatever
+   * this label needs". Groups are excluded — they have no size of their own
+   * to return to.
+   */
+  resetNodeSize: (id: string) => void;
+  /**
+   * Resize a picture with no frame round it — the box being the picture, it
+   * is the picture that is made bigger or smaller, to fit `w`×`h` with its
+   * proportions kept, and the box goes back to hugging it. Otherwise the box
+   * grew and the picture sat small in the middle of it, and the Mermaid,
+   * whose image shape knows only the picture's size, kept the old one.
+   */
+  fitPictureTo: (id: string, w: number, h: number) => void;
+  /**
+   * Insert a corner into an edge's route, at `index` among the existing ones.
+   *
+   * The index is what makes this usable: a waypoint dragged out of the
+   * segment between the second and third corners has to land between them,
+   * not at the end, or the path folds back on itself.
+   */
+  addWaypoint: (edgeId: string, index: number, point: Waypoint, commit?: boolean) => void;
+  moveWaypoint: (edgeId: string, index: number, point: Waypoint, commit?: boolean) => void;
+  removeWaypoint: (edgeId: string, index: number) => void;
+  /**
+   * Replace an edge's corners outright.
+   *
+   * Sliding a run of an orthogonal route can add corners, drop them and move
+   * others all at once — the arithmetic in `orthogonal.ts` returns the whole
+   * new path — so there is nothing sensible to express as one insertion or
+   * one move.
+   */
+  setWaypoints: (edgeId: string, points: Waypoint[], commit?: boolean) => void;
+  /**
+   * Change how one edge is presented — where its label sits, how it routes.
+   * Merged into whatever is already there, so moving a label does not undo a
+   * routing choice made a moment before.
+   */
+  setEdgeStyle: (edgeId: string, patch: EdgeStyle, commit?: boolean) => void;
+  /** Change how one node is drawn — a box with its icon, or the icon alone. */
+  setNodeStyle: (nodeId: string, patch: NodeStyle) => void;
+  /** The icons this document carries, by name, already sanitised. */
+  iconLibrary: IconLibrary;
+  /**
+   * Add a corner at the middle of the edge's last segment.
+   *
+   * The pointer-free way in: the inspector has no geometry of its own, so
+   * the midpoint is worked out here, from where the two ends actually are.
+   */
+  appendWaypoint: (edgeId: string) => void;
+  /** Straighten an edge: drop every corner at once. */
+  clearWaypoints: (edgeId: string) => void;
+  /**
+   * Write a dragged route out, once.
+   *
+   * Dragging a corner passes `commit: false` on every pointer move: writing
+   * the comment at 60fps would fill the undo stack with one entry per frame
+   * and rewrite the document each time. The gesture ends here instead.
+   */
+  commitWaypoints: () => void;
+  addNode: (seed: NodeSeed, position: { x: number; y: number }) => void;
+  /**
+   * Change what a node holds. `burst` names a gesture that sends many
+   * changes — dragging through a colour picker sends one per pointer move —
+   * so the gesture is one step of undo rather than one per colour passed.
+   */
+  updateNodeData: (
+    id: string,
+    patch: Record<string, unknown>,
+    opts?: { burst?: string },
+  ) => void;
+  /**
+   * The same for several nodes at once, each with its own patch: colouring
+   * a selection is one change, and one step of undo, not one per node.
+   */
+  updateNodesData: (
+    patches: Array<[id: string, patch: Record<string, unknown>]>,
+    opts?: { burst?: string },
+  ) => void;
+  updateEdgeData: (id: string, patch: Partial<FlowEdgeData>) => void;
+  setDirection: (d: Direction) => void;
+  setDiagramMeta: (patch: { title?: string; accTitle?: string; accDescr?: string }) => void;
+  /**
+   * Rearrange the whole diagram.
+   *
+   * The style is chosen at the moment it is asked for and is not remembered:
+   * Mermaid has syntax for a direction and none for an arrangement, so what
+   * the document keeps is the positions this produced.
+   */
+  runAutoLayout: (style?: Arrangement) => Promise<void>;
+  newDiagram: (kind: DiagramKind) => void;
+  /**
+   * Stash the current undo history under `outgoingId` and adopt the one
+   * belonging to `incomingId`. Called when the workspace switches documents.
+   */
+  swapHistory: (outgoingId: string, incomingId: string) => void;
+  groupSelection: () => void;
+  ungroupSelection: () => void;
+  moveMessage: (id: string, delta: number) => void;
+  /**
+   * Put a message on a given row of the statement stream.
+   *
+   * Blocks live in that same stream as an opening row and a matching `end`,
+   * so landing between the two is what puts a message inside a loop / alt /
+   * opt — there is no separate containment to maintain.
+   */
+  moveMessageTo: (id: string, index: number) => void;
+  updateSeqItem: (index: number, item: SeqItem) => void;
+  removeSeqItem: (index: number) => void;
+  selectOnly: (id: string, target: "node" | "edge") => void;
+  /**
+   * Select exactly these nodes, as a Ctrl or Shift click in a list does.
+   * Edges are left as they were, as a Ctrl-click on the canvas leaves them.
+   */
+  selectNodes: (ids: string[]) => void;
+  selectAll: () => void;
+  /** Move every selected node by a pixel delta (keyboard nudging). */
+  nudgeSelection: (dx: number, dy: number) => void;
+  /**
+   * Line the selected nodes up on one edge, or on their shared centre.
+   *
+   * Dragging can get two boxes nearly level; only arithmetic gets them
+   * actually level. It is also a way to arrange a diagram without dragging
+   * anything, which is the same reason the group size fields exist.
+   */
+  alignSelection: (edge: AlignEdge) => void;
+  /** Even the gaps between the selected nodes along one axis. */
+  distributeSelection: (axis: "x" | "y") => void;
+  /** Make the selection as wide, or as tall, as the largest of it. */
+  matchSelectionSize: (dim: "width" | "height") => void;
+  deleteSelection: () => void;
+  /** Re-derive edge presentation (colors) — used on theme change. */
+  refreshEdges: () => void;
+  deleteElement: (id: string, target: "node" | "edge") => void;
+  duplicateNode: (id: string) => void;
+  removeFromGroup: (id: string) => void;
+}
+
+let parseTimer: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * The document whose source the store holds — not always the active one.
+ *
+ * Opening a document sets it active at once and loads its source after, and
+ * loading takes a while: mermaid parses, a diagram with no positions is laid
+ * out, and on the first load of the page mermaid itself has to be fetched.
+ * Saving "the active document" in that window wrote whatever was on screen
+ * — nothing at all, just after a reload, or the document being left — into
+ * the one being opened or the one being left. A diagram was found empty in
+ * the morning that had been full the night before, and an imported page was
+ * empty the moment it arrived. Everything that saves the store's source now
+ * saves it to the document it was loaded for, and nothing saves it before it
+ * has been loaded for one.
+ */
+let loadedDoc: string | null = null;
+
+/** Which document the store's source belongs to, once one has been loaded. */
+export function codeOwner(): string | null {
+  return loadedDoc;
+}
+
+/** Write a document's source, and note that it changed. */
+function persist(code: string, doc: string | null = loadedDoc) {
+  if (EMBEDDED || !doc) return;
+  writeDocCode(doc, code);
+  if (doc === useWorkspace.getState().activeId) touchActive();
+}
+
+/** Each `applyCode` in turn, so one that a later one overtook can stand down. */
+let applySeq = 0;
+
+export function loadInitialCode(): string {
+  let fromUrl: string | null = null;
+  try {
+    // ?code=<urlencoded mermaid> loads a diagram from the URL (shareable links).
+    fromUrl = new URLSearchParams(location.search).get("code");
+  } catch {
+    // no URL access (tests)
+  }
+
+  // The workspace is built either way, so that a shared link opens into a
+  // real document the user can then keep, rename or save.
+  const { state, code } = loadWorkspace(SAMPLE);
+  useWorkspace.setState(state);
+
+  if (fromUrl) {
+    persist(fromUrl, state.activeId);
+    return fromUrl;
+  }
+  return code;
+}
+
+/**
+ * Move every connection's corners to keep up with the nodes that moved.
+ *
+ * Reads the absolute geometry twice — before the change and after — because
+ * a node inside a group moves when the group is dragged without its own
+ * position changing at all, and the corners have to follow that too.
+ */
+function carryEdges(before: AnyNode[], after: AnyNode[], edges: FlowEdge[]): FlowEdge[] {
+  const was = absoluteBoxes(before);
+  const now = absoluteBoxes(after);
+  const shift = (id: string) => {
+    const a = was.get(id);
+    const b = now.get(id);
+    return a && b ? { x: b.x - a.x, y: b.y - a.y } : { x: 0, y: 0 };
+  };
+
+  let touched = false;
+  const next = edges.map((e) => {
+    const points = e.data?.points;
+    if (!points || points.length === 0) return e;
+    const carried = carryWaypoints(
+      points,
+      shift(e.source),
+      shift(e.target),
+      was.get(e.source),
+      was.get(e.target),
+    );
+    if (carried === points) return e;
+    touched = true;
+    return { ...e, data: { ...(e.data ?? { label: "" }), points: carried } };
+  });
+  return touched ? next : edges;
+}
+
+export const useGraphStore = create<GraphState>((set, get) => {
+  /**
+   * Undo/redo: because the mermaid code is the single source of truth, the
+   * history is just a stack of code snapshots replayed through applyCode.
+   */
+  let past: string[] = [];
+  let future: string[] = [];
+  let lastEditorEdit = 0;
+  /** The last change sent as part of a gesture, and when — see `updateNodeData`. */
+  let lastBurst: { key: string; at: number } | null = null;
+  const syncHistoryFlags = () => set({ canUndo: past.length > 0, canRedo: future.length > 0 });
+
+  /**
+   * One history per document, kept in memory only.
+   *
+   * With a single shared stack, undoing after switching documents would
+   * replay a snapshot belonging to a different diagram over the one on
+   * screen — silent, and destructive. Histories are deliberately not
+   * persisted: a stack of full-document snapshots is large, and nobody
+   * expects undo to reach across a reload.
+   */
+  const histories = new Map<string, { past: string[]; future: string[] }>();
+
+  const record = (oldCode: string) => {
+    if (!oldCode || past[past.length - 1] === oldCode) return;
+    past.push(oldCode);
+    if (past.length > 100) past.shift();
+    future.length = 0;
+    syncHistoryFlags();
+  };
+
+  /** Clipboard for copy/paste, kept out of react state. */
+  let clipboard: { nodes: AnyNode[]; edges: FlowEdge[] } | null = null;
+
+
+  // The collectors read the canvas unless handed a part of it: a copy writes
+  // the Mermaid of the selection alone, with the same layout comments.
+  const collectPositions = (nodes = get().nodes): PositionMap => {
+    const positions: PositionMap = {};
+    for (const n of nodes) {
+      positions[n.id] = {
+        x: n.position.x,
+        y: n.position.y,
+        // A group has no natural size, so its own is always recorded. Every
+        // other node keeps whatever its content asks for unless it has been
+        // resized on purpose — writing the measured size of every node would
+        // bloat the comment and freeze labels at the width they happened to
+        // render at.
+        ...(isGroup(n)
+          ? {
+              w: Number(n.style?.width ?? n.measured?.width ?? 320),
+              h: Number(n.style?.height ?? n.measured?.height ?? 220),
+            }
+          : hasCustomSize(n)
+            ? { w: Number(n.style?.width), h: Number(n.style?.height) }
+            : {}),
+      };
+    }
+    return positions;
+  };
+
+  const collectWaypoints = (edges = get().edges): WaypointMap => {
+    const keys = waypointKeys(edges);
+    const map: WaypointMap = {};
+    for (const e of edges) {
+      const points = e.data?.points;
+      if (points?.length) map[keys.get(e.id)!] = points;
+    }
+    return map;
+  };
+
+  /** The icons the document should keep: the ones its nodes still name. */
+  const collectIcons = (nodes = get().nodes): IconLibrary => {
+    const referenced = nodes
+      .map((n) => (n.data as { icon?: string }).icon)
+      .filter((i): i is string => typeof i === "string");
+    return usedIcons(get().iconLibrary, referenced);
+  };
+
+  const collectNodeStyles = (nodes = get().nodes): NodeStyleMap => {
+    const map: NodeStyleMap = {};
+    for (const n of nodes) {
+      const style = (n.data as { style?: NodeStyle }).style;
+      if (!isPlainNode(style)) map[n.id] = style!;
+    }
+    return map;
+  };
+
+  const collectEdgeStyles = (edges = get().edges): EdgeStyleMap => {
+    const keys = waypointKeys(edges);
+    const map: EdgeStyleMap = {};
+    for (const e of edges) {
+      const style = e.data?.style;
+      if (!isPlain(style)) map[keys.get(e.id)!] = style!;
+    }
+    return map;
+  };
+
+  /**
+   * Apply an edit to one edge's corners and write the result out.
+   *
+   * Going through `repatchPositions` rather than `regenerate` is the point:
+   * a corner is layout, so the user's own text is left exactly as it is.
+   */
+  const patchWaypointList = (
+    edgeId: string,
+    edit: (points: Waypoint[]) => Waypoint[],
+    commit = true,
+  ): void => {
+    const edge = get().edges.find((e) => e.id === edgeId);
+    if (!edge) return;
+    const next = edit(edge.data?.points ?? []);
+    // Back through `annotateParallel` so the edge type is decided in one
+    // place: a straightened edge that overlaps another goes back to being
+    // fanned out, which nothing here would otherwise undo.
+    set({
+      edges: annotateParallel(
+        get().kind,
+        get().edges.map((e) =>
+          e.id === edgeId
+            ? {
+                ...e,
+                data: {
+                  ...(e.data ?? { label: "" }),
+                  ...(next.length > 0 ? { points: next } : { points: undefined }),
+                },
+              }
+            : e,
+        ),
+      ),
+    });
+    if (commit) repatchPositions();
+  };
+
+  /** Rebuild the mermaid text from the canvas (structural change). */
+  const regenerate = (opts?: { record?: boolean }) => {
+    // A read-only diagram has no parsed graph behind it. Serializing from the
+    // empty node list would silently replace the user's gantt (or pie, or
+    // mindmap) with a blank diagram of whatever kind was loaded before it.
+    // Guarding here covers every edit path at once.
+    if (get().unsupported) return;
+    // Nor does text that can't be read: what's on the canvas is from before
+    // it, or nothing, and would replace it.
+    if (get().parseError && get().code.trim()) {
+      toast("toast.unreadable", "error");
+      return;
+    }
+    if (opts?.record !== false) record(get().code);
+    const code = codeFor(get().nodes, get().edges);
+    set({ code, parseError: null });
+    persist(code);
+  };
+
+  /** The Mermaid for these nodes and edges, layout comments and all. */
+  const codeFor = (nodes: AnyNode[], edges: FlowEdge[]): string => {
+    const { kind, direction, classDefs, c4Flavor, title, accTitle, accDescr, seqItems } = get();
+    const serialized = serializeDiagram({
+      kind,
+      direction,
+      nodes,
+      edges,
+      classDefs,
+      c4Flavor,
+      title,
+      accTitle,
+      accDescr,
+      items: seqItems,
+      positions: collectPositions(nodes),
+    });
+    return patchIconLibrary(
+      patchNodeStyles(
+        patchEdgeStyles(
+          patchWaypoints(serialized, collectWaypoints(edges)),
+          collectEdgeStyles(edges),
+        ),
+        collectNodeStyles(nodes),
+      ),
+      collectIcons(nodes),
+    );
+  };
+
+  /**
+   * Only the layout changed (a drag, a resize, a waypoint) — leave the
+   * user's text alone and rewrite the two trailing comments.
+   */
+  const repatchPositions = () => {
+    // The layout in text that can't be read stays as it is.
+    if (get().parseError && get().nodes.length === 0) return;
+    record(get().code);
+    const code = patchIconLibrary(
+      patchNodeStyles(
+        patchEdgeStyles(
+          patchWaypoints(patchPositions(get().code, collectPositions()), collectWaypoints()),
+          collectEdgeStyles(),
+        ),
+        collectNodeStyles(),
+      ),
+      collectIcons(),
+    );
+    set({ code });
+    persist(code);
+  };
+
+  /** Move every node to where a layout pass says it should be. */
+  const applyPositions = (positions: PositionMap, dropCorners: boolean) => {
+    if (Object.keys(positions).length === 0) return;
+    const { nodes, edges } = get();
+    set({
+      ...(dropCorners
+        ? {
+            edges: edges.map((e) =>
+              e.data?.points?.length ? { ...e, data: { ...e.data, points: [] } } : e,
+            ),
+          }
+        : {}),
+      nodes: nodes.map((n) => {
+        const p = positions[n.id];
+        if (!p) return n;
+        return {
+          ...n,
+          position: { x: p.x, y: p.y },
+          // A group's new size has to be written everywhere the size lives,
+          // not just into `style`. React Flow sizes the element it draws from
+          // `width`/`height` and only falls back to the style, so a frame
+          // whose style said 327 and whose `width` still said 920 was drawn
+          // at 920: every container came out at its imported size in its
+          // newly computed place, which is why the boxes spilled out of their
+          // groups and the groups overlapped each other. `measured` is
+          // dropped so React Flow takes the new size from the DOM rather than
+          // keeping what it had measured of the old one.
+          ...(isGroup(n) && p.w !== undefined
+            ? {
+                style: { ...n.style, width: p.w, height: p.h },
+                width: p.w,
+                height: p.h,
+                measured: undefined,
+              }
+            : {}),
+        };
+      }),
+    });
+    repatchPositions();
+  };
+
+  const freshId = (prefix: string): string => {
+    let max = 0;
+    const re = new RegExp(`^${prefix}(\\d+)$`);
+    for (const n of get().nodes) {
+      const m = n.id.match(re);
+      if (m) max = Math.max(max, Number(m[1]));
+    }
+    return `${prefix}${max + 1}`;
+  };
+
+  return {
+    code: "",
+    kind: "flowchart",
+    nodes: [],
+    edges: [],
+    direction: "TD",
+    classDefs: {},
+    parseError: null,
+    warning: null,
+    unsupported: null,
+    canUndo: false,
+    canRedo: false,
+    booted: false,
+    arranging: false,
+    reconnecting: false,
+    fitSeq: 0,
+    lastArranged: null,
+    c4Flavor: "C4Context",
+    title: "",
+    accTitle: "",
+    accDescr: "",
+    seqItems: [],
+
+    setCodeFromEditor: (code) => {
+      // Group typing bursts into one history entry.
+      const now = Date.now();
+      if (now - lastEditorEdit > 900) record(get().code);
+      lastEditorEdit = now;
+      set({ code });
+      persist(code);
+      clearTimeout(parseTimer);
+      // Read back for the document it was typed in, and only while that one
+      // is still on screen. Switching within the pause used to let it run
+      // anyway, for whichever document was active by then: it overtook that
+      // document's own load and saved the text typed in the other into it.
+      const doc = loadedDoc;
+      parseTimer = setTimeout(() => {
+        if (doc !== loadedDoc || doc !== (useWorkspace.getState().activeId || null)) return;
+        void get().applyCode(code, { editing: true });
+      }, 400);
+    },
+
+    applyCode: async (code, opts) => {
+      if (opts?.record) record(get().code);
+      // What was typed and not read yet is overtaken by this, or in it.
+      clearTimeout(parseTimer);
+      // The document this source is for: the one active now, when the load
+      // starts. Not when it ends — by then another may have been opened.
+      const doc = useWorkspace.getState().activeId || null;
+      const seq = ++applySeq;
+      // Overtaken by a later load — another document opened, or more typed —
+      // while this one was being parsed or laid out. Its result is stale and
+      // would land on the wrong document, so it is dropped.
+      const overtaken = () => seq !== applySeq;
+      // This is a replacement only when it is not a re-parse of a half-typed
+      // line. A fresh document has not been rearranged, whatever the previous
+      // one was — see the note on `lastArranged`.
+      if (!opts?.editing) set({ lastArranged: null });
+      try {
+        const parsed = await parseDiagram(code);
+        if (overtaken()) return;
+        let positions = opts?.forceLayout ? null : readPositions(code);
+        let nodes = placeNodes(parsed.nodes, positions ?? {}, parsed.kind);
+        if (!positions && parsed.kind !== "sequence") {
+          positions = (await autoLayout(nodes, parsed.edges, parsed.direction)).positions;
+          if (overtaken()) return;
+          nodes = placeNodes(parsed.nodes, positions, parsed.kind);
+        }
+        // Carry the selection across the re-parse.
+        //
+        // Re-parsing rebuilds every node from the text, and the rebuilt ones
+        // arrived unselected. Any position-only edit rewrites the positions
+        // comment, which schedules a re-parse 400ms later — so moving a node
+        // with the arrow keys deselected it a moment afterwards and the next
+        // press did nothing. Aligning a selection had the same fate, and made
+        // it obvious. A node that is still there keeps its selection; one
+        // that the edit removed cannot.
+        const selectedIds = new Set(
+          get()
+            .nodes.filter((n) => n.selected)
+            .map((n) => n.id),
+        );
+        if (selectedIds.size > 0) {
+          nodes = nodes.map((n) => (selectedIds.has(n.id) ? { ...n, selected: true } : n));
+        }
+
+        // How a node is drawn lives in its own comment, keyed by id, and is
+        // matched back on here rather than surviving on the node objects,
+        // which a re-parse replaces.
+        const carried = readIconLibrary(code) ?? {};
+        setCarriedIcons(carried);
+
+        // Node looks, corners and connection styles live in comments, matched
+        // back onto the fresh parse — the same way the preview and the
+        // renderer do it.
+        const looked = withStoredLooks(code, nodes, parsed.edges);
+        nodes = looked.nodes;
+        const routed = looked.edges;
+
+        set({
+          iconLibrary: carried,
+          kind: parsed.kind,
+          nodes,
+          edges: annotateParallel(parsed.kind, routed),
+          direction: parsed.direction,
+          classDefs: parsed.classDefs,
+          warning: parsed.warning ?? null,
+          c4Flavor: parsed.c4Flavor ?? "C4Context",
+          title: parsed.title ?? "",
+          accTitle: parsed.accTitle ?? "",
+          accDescr: parsed.accDescr ?? "",
+          seqItems: parsed.items ?? [],
+          parseError: null,
+          unsupported: null,
+          code,
+        });
+        loadedDoc = doc;
+        persist(code, doc);
+      } catch (err) {
+        if (overtaken()) return;
+        if (err instanceof UnsupportedDiagramError) {
+          // Not an error from the user's point of view: the file is fine, we
+          // just can't offer visual editing for it. Drop the stale graph so
+          // the canvas can't be edited into the wrong diagram, and keep the
+          // code so it still renders, saves and round-trips untouched.
+          set({
+            unsupported: err.diagramType,
+            nodes: [],
+            edges: [],
+            seqItems: [],
+            parseError: null,
+            warning: null,
+            code,
+          });
+          loadedDoc = doc;
+          persist(code, doc);
+        } else {
+          // Not saved: the text came from the document and is still in it.
+          // But it is that document's text the editor now shows, and what is
+          // typed into it from here belongs there.
+          loadedDoc = doc;
+          set({
+            parseError: err instanceof Error ? err.message : String(err),
+            code,
+            // Both belong to the parse that last succeeded, and it was not
+            // this one: a warning about the previous code reads as a warning
+            // about this, and a read-only family left set would put the
+            // canvas into a preview of a document that is no longer here.
+            warning: null,
+            unsupported: null,
+            // Nothing to show, unless this is the document already on screen
+            // and the code is mid-keystroke. Switching from a diagram that
+            // parses to one that does not used to leave the first one on the
+            // canvas: you were in Untitled 9, looking at Untitled 10.
+            ...(opts?.editing ? {} : { nodes: [], edges: [], seqItems: [] }),
+          });
+        }
+      } finally {
+        if (!get().booted) set({ booted: true });
+      }
+    },
+
+    onNodesChange: (changes) => {
+      if (get().kind === "sequence") {
+        // Participants stay on the top row — only horizontal dragging.
+        for (const c of changes) {
+          if (c.type === "position" && c.position) c.position.y = 0;
+        }
+      }
+      const removed = new Set(changes.filter((c) => c.type === "remove").map((c) => c.id));
+      let nodes = applyNodeChanges(changes, get().nodes);
+      if (removed.size > 0) {
+        nodes = nodes.map((n) =>
+          n.parentId && removed.has(n.parentId)
+            ? { ...n, parentId: undefined, extent: undefined }
+            : n,
+        );
+        const ids = new Set(nodes.map((n) => n.id));
+        const edges = annotateParallel(
+          get().kind,
+          get().edges.filter((e) => ids.has(e.source) && ids.has(e.target)),
+        );
+        set({ nodes, edges });
+        regenerate();
+      } else {
+        // A connection's corners are absolute positions, so moving a node
+        // would otherwise leave them exactly where they were and send the
+        // line off on an errand. Carry them the same way instead — each
+        // corner following the end it is nearer.
+        const moved = changes.some((c) => c.type === "position" && c.position);
+        set({
+          nodes,
+          ...(moved ? { edges: carryEdges(get().nodes, nodes, get().edges) } : {}),
+        });
+      }
+    },
+
+    onEdgesChange: (changes) => {
+      const hadRemove = changes.some((c) => c.type === "remove");
+      let edges = applyEdgeChanges(changes, get().edges);
+      if (hadRemove) edges = annotateParallel(get().kind, edges);
+      const ids = new Set(edges.map((e) => e.id));
+      set({
+        edges,
+        ...(hadRemove
+          ? {
+              seqItems: get().seqItems.filter(
+                (it) => it.kind !== "message" || ids.has(it.edgeId),
+              ),
+            }
+          : {}),
+      });
+      if (hadRemove) regenerate();
+    },
+
+    onConnect: (conn) => {
+      if (!conn.source || !conn.target) return;
+      const kind = get().kind;
+      if (
+        kind === "architecture" &&
+        get().edges.some((e) => e.source === conn.source && e.target === conn.target)
+      ) {
+        set({ warning: onlyOneConnection(conn.source, conn.target) });
+        return;
+      }
+      const loop = loopWarning(kind, conn.source, conn.target);
+
+      const data = defaultEdgeData(kind);
+      if (kind === "architecture" && data.arch) {
+        data.arch.lhsDir = (conn.sourceHandle as ArchDir) || "R";
+        data.arch.rhsDir = (conn.targetHandle as ArchDir) || "L";
+      }
+      const edge = presentEdge(kind, {
+        id: `e${get().edges.length}_${conn.source}_${conn.target}_${Date.now()}`,
+        source: conn.source,
+        target: conn.target,
+        ...(kind === "architecture"
+          ? { sourceHandle: data.arch!.lhsDir, targetHandle: data.arch!.rhsDir }
+          : {}),
+        data,
+      });
+      set({
+        edges: annotateParallel(kind, [...get().edges, edge]),
+        ...(kind === "sequence"
+          ? { seqItems: [...get().seqItems, { kind: "message" as const, edgeId: edge.id }] }
+          : {}),
+        ...(loop ? { warning: loop } : {}),
+      });
+      // `regenerate` rewrites the code and clears `parseError`; it leaves
+      // `warning` alone, which is what lets the note above survive the save
+      // it triggers.
+      regenerate();
+    },
+
+    reconnectEdge: (edgeId, end, node, side) => {
+      const { kind, nodes, edges } = get();
+      const edge = edges.find((e) => e.id === edgeId);
+      if (!edge) return;
+      const source = end === "source" ? node : edge.source;
+      const target = end === "target" ? node : edge.target;
+      if (
+        kind === "architecture" &&
+        edges.some((e) => e.id !== edgeId && e.source === source && e.target === target)
+      ) {
+        set({ warning: onlyOneConnection(source, target) });
+        return;
+      }
+      const boxes = absoluteBoxes(nodes);
+      const kept = boxes.get(end === "source" ? target : source);
+      const moved = boxes.get(node);
+      if (!kept || !moved) return;
+
+      const data: FlowEdgeData = { ...(edge.data ?? { label: "" }) };
+      let handles: Pick<FlowEdge, "sourceHandle" | "targetHandle"> = {};
+      if (kind === "architecture" && data.arch) {
+        // The face is written into the file here, so it is the face, not a
+        // corner, that holds the end — and the corners go, having been laid
+        // out for the face it left.
+        const dir = ARCH_DIR[side ?? "right"];
+        data.arch = { ...data.arch, ...(end === "source" ? { lhsDir: dir } : { rhsDir: dir }) };
+        data.points = undefined;
+        handles = { sourceHandle: data.arch.lhsDir, targetHandle: data.arch.rhsDir };
+      } else {
+        const corners = cornersAfterMove(data.points ?? [], end, kept, moved, side);
+        data.points = corners.length > 0 ? corners : undefined;
+      }
+      const loop = loopWarning(kind, source, target);
+      set({
+        edges: annotateParallel(
+          kind,
+          edges.map((e) =>
+            e.id === edgeId ? presentEdge(kind, { ...e, source, target, ...handles, data }) : e,
+          ),
+        ),
+        ...(loop ? { warning: loop } : {}),
+      });
+      regenerate();
+    },
+
+    setReconnecting: (on) => set({ reconnecting: on }),
+
+    onNodeDragStop: (dragged) => {
+      // Draw.io-style reparenting: dropping a node inside a group joins it,
+      // dropping it outside leaves it.
+      const { kind, nodes } = get();
+      if (dragged && kind !== "sequence") {
+        const byId = new Map(nodes.map((n) => [n.id, n]));
+        const absOf = (n: AnyNode): { x: number; y: number } => {
+          let x = n.position.x;
+          let y = n.position.y;
+          let p = n.parentId;
+          while (p) {
+            const pn = byId.get(p);
+            if (!pn) break;
+            x += pn.position.x;
+            y += pn.position.y;
+            p = pn.parentId;
+          }
+          return { x, y };
+        };
+        const node = byId.get(dragged.id);
+        if (node && !isGroup(node)) {
+          const size = measureNode(node);
+          const w = node.measured?.width ?? size.width;
+          const h = node.measured?.height ?? size.height;
+          const abs = { ...absOf(node) };
+          const cx = abs.x + w / 2;
+          const cy = abs.y + h / 2;
+          let target: AnyNode | undefined;
+          let targetDepth = -1;
+          for (const g of nodes) {
+            if (!isGroup(g)) continue;
+            const ga = absOf(g);
+            const gw = Number(g.style?.width ?? g.measured?.width ?? 320);
+            const gh = Number(g.style?.height ?? g.measured?.height ?? 220);
+            if (cx >= ga.x && cx <= ga.x + gw && cy >= ga.y && cy <= ga.y + gh) {
+              let depth = 0;
+              let p = g.parentId;
+              while (p) {
+                depth++;
+                p = byId.get(p)?.parentId;
+              }
+              if (depth > targetDepth) {
+                targetDepth = depth;
+                target = g;
+              }
+            }
+          }
+          if ((target?.id ?? undefined) !== node.parentId) {
+            const base = target ? absOf(target) : { x: 0, y: 0 };
+            const updated: AnyNode = {
+              ...node,
+              parentId: target?.id,
+              extent: undefined,
+              position: { x: abs.x - base.x, y: abs.y - base.y },
+            };
+            // Keep parents before children in the array.
+            set({ nodes: [...nodes.filter((n) => n.id !== node.id), updated] });
+            regenerate();
+            return;
+          }
+        }
+      }
+      repatchPositions();
+    },
+
+    setNodeSize: (id, w, h, x, y) => {
+      set({
+        nodes: get().nodes.map((n) =>
+          n.id === id
+            ? {
+                ...n,
+                position: { x, y },
+                style: { ...n.style, width: w, height: h },
+                width: w,
+                height: h,
+              }
+            : n,
+        ),
+      });
+    },
+
+    resizeNode: (id, w, h) => {
+      const node = get().nodes.find((n) => n.id === id);
+      if (!node) return;
+      if (node.type === "shape" && node.data.img && isFrameless(node.data.styles)) {
+        get().fitPictureTo(id, w, h);
+        return;
+      }
+      const min = minSize(node);
+      get().setNodeSize(
+        id,
+        Math.max(min.width, Math.round(w)),
+        Math.max(min.height, Math.round(h)),
+        node.position.x,
+        node.position.y,
+      );
+      repatchPositions();
+    },
+
+    fitPictureTo: (id, w, h) => {
+      const node = get().nodes.find((n) => n.id === id);
+      if (!node || node.type !== "shape" || !node.data.img) return;
+      set({ nodes: get().nodes.map((n) => (n.id === id ? pictureAt(n, w, h) : n)) });
+      regenerate();
+    },
+
+    resetNodeSize: (id) => {
+      const node = get().nodes.find((n) => n.id === id);
+      if (!node || isGroup(node)) return;
+      set({
+        nodes: get().nodes.map((n) =>
+          n.id === id
+            ? {
+                ...n,
+                style: { ...n.style, width: undefined, height: undefined },
+                width: undefined,
+                height: undefined,
+                measured: undefined,
+              }
+            : n,
+        ),
+      });
+      repatchPositions();
+    },
+
+    addWaypoint: (edgeId, index, point, commit = true) => {
+      patchWaypointList(
+        edgeId,
+        (points) => [
+          ...points.slice(0, index),
+          { x: Math.round(point.x), y: Math.round(point.y) },
+          ...points.slice(index),
+        ],
+        commit,
+      );
+    },
+
+    moveWaypoint: (edgeId, index, point, commit = true) => {
+      patchWaypointList(
+        edgeId,
+        (points) =>
+          points.map((p, i) =>
+            i === index ? { x: Math.round(point.x), y: Math.round(point.y) } : p,
+          ),
+        commit,
+      );
+    },
+
+    setWaypoints: (edgeId, points, commit = true) => {
+      patchWaypointList(
+        edgeId,
+        () => points.map((q) => ({ x: Math.round(q.x), y: Math.round(q.y) })),
+        commit,
+      );
+    },
+
+    iconLibrary: {},
+
+    setNodeStyle: (nodeId, patch) => {
+      set({
+        nodes: get().nodes.map((n) =>
+          n.id === nodeId
+            ? {
+                ...n,
+                data: {
+                  ...n.data,
+                  style: { ...(n.data as { style?: NodeStyle }).style, ...patch },
+                },
+              }
+            : n,
+        ) as AnyNode[],
+      });
+      repatchPositions();
+    },
+
+    setEdgeStyle: (edgeId, patch, commit = true) => {
+      set({
+        edges: get().edges.map((e) =>
+          e.id === edgeId
+            ? {
+                ...e,
+                data: {
+                  ...(e.data ?? { label: "" }),
+                  style: { ...(e.data?.style ?? {}), ...patch },
+                },
+              }
+            : e,
+        ),
+      });
+      if (commit) repatchPositions();
+    },
+
+    commitWaypoints: () => repatchPositions(),
+
+    removeWaypoint: (edgeId, index) => {
+      patchWaypointList(edgeId, (points) => points.filter((_, i) => i !== index));
+    },
+
+    appendWaypoint: (edgeId) => {
+      const edge = get().edges.find((e) => e.id === edgeId);
+      if (!edge) return;
+      const boxes = absoluteBoxes(get().nodes);
+      const centre = (id: string): Waypoint | null => {
+        const b = boxes.get(id);
+        return b ? { x: b.x + b.w / 2, y: b.y + b.h / 2 } : null;
+      };
+      const from = centre(edge.source);
+      const to = centre(edge.target);
+      if (!from || !to) return;
+      const points = edge.data?.points ?? [];
+      const last = points[points.length - 1] ?? from;
+      get().addWaypoint(edgeId, points.length, {
+        x: (last.x + to.x) / 2,
+        y: (last.y + to.y) / 2,
+      });
+    },
+
+    clearWaypoints: (edgeId) => {
+      patchWaypointList(edgeId, () => []);
+    },
+
+    addNode: (seed, position) => {
+      const { direction } = get();
+      if (seed.type === "seqnote" || seed.type === "seqblock") {
+        if (get().kind !== "sequence") return;
+        const items = [...get().seqItems];
+        const row = Math.max(
+          0,
+          Math.min(items.length, Math.round((position.y - SEQ_TOP) / SEQ_SPACING)),
+        );
+        if (seed.type === "seqnote") {
+          let nearest = "";
+          let best = Infinity;
+          for (const n of get().nodes) {
+            if (n.type !== "participant") continue;
+            const w = n.measured?.width ?? measureNode(n).width;
+            const d = Math.abs(n.position.x + w / 2 - position.x);
+            if (d < best) {
+              best = d;
+              nearest = n.id;
+            }
+          }
+          if (!nearest) return;
+          items.splice(row, 0, {
+            kind: "note",
+            placement: "over",
+            a: nearest,
+            text: "Note",
+          });
+        } else {
+          // Wrap the message at the drop row, if any; otherwise insert empty.
+          const wrapEnd = items[row]?.kind === "message" ? row + 1 : row;
+          items.splice(wrapEnd, 0, { kind: "end" });
+          if (seed.op === "alt") {
+            items.splice(wrapEnd, 0, { kind: "divider", op: "else", label: "" });
+          }
+          items.splice(row, 0, { kind: "block", op: seed.op, label: "condition" });
+        }
+        set({ seqItems: items });
+        regenerate();
+        return;
+      }
+      let node: AnyNode;
+      switch (seed.type) {
+        case "shape":
+          node = {
+            id: freshId("n"),
+            type: "shape",
+            position,
+            data: { label: "New node", shape: seed.shape, direction },
+          } satisfies ShapeNode;
+          break;
+        case "state": {
+          const prefix = seed.stateType === "normal" ? "s" : seed.stateType;
+          node = {
+            id: freshId(prefix),
+            type: "state",
+            position,
+            data: {
+              label: seed.stateType === "normal" ? "NewState" : "",
+              stateType: seed.stateType,
+              direction,
+            },
+          } satisfies StateNode;
+          break;
+        }
+        case "entity":
+          node = {
+            id: freshId("ENTITY"),
+            type: "entity",
+            position,
+            data: {
+              label: freshId("ENTITY"),
+              attributes: [{ type: "string", name: "id", keys: ["PK"], comment: "" }],
+              direction,
+            },
+          } satisfies EntityNode;
+          break;
+        case "class":
+          node = {
+            id: freshId("Class"),
+            type: "class",
+            position,
+            data: {
+              label: freshId("Class"),
+              members: [],
+              methods: [],
+              annotations: [],
+              direction,
+            },
+          } satisfies ClassNode;
+          break;
+        case "participant": {
+          const id = freshId(seed.ptype === "actor" ? "actor" : "p");
+          node = {
+            id,
+            type: "participant",
+            position: { x: position.x, y: 0 },
+            data: { label: id, ptype: seed.ptype, direction },
+          } satisfies ParticipantNode;
+          break;
+        }
+        case "service": {
+          const id = freshId("svc");
+          node = {
+            id,
+            type: "service",
+            position,
+            data: { label: id, icon: seed.icon, direction },
+          } satisfies ServiceNode;
+          break;
+        }
+        case "junction":
+          node = {
+            id: freshId("j"),
+            type: "junction",
+            position,
+            data: {},
+          } satisfies JunctionNode;
+          break;
+        case "requirement": {
+          const element = seed.reqType === "element";
+          const id = freshId(element ? "Element" : "Requirement");
+          node = {
+            id,
+            type: "requirement",
+            position,
+            data: element
+              ? { label: id, reqType: "element", elementType: "block", direction }
+              : { label: id, reqType: seed.reqType, text: "The system shall …", direction },
+          } satisfies RequirementNode;
+          break;
+        }
+        case "c4": {
+          const id = freshId("el");
+          node = {
+            id,
+            type: "c4",
+            position,
+            data: { label: id, c4Shape: seed.c4Shape, descr: "", direction },
+          } satisfies C4Node;
+          break;
+        }
+        case "note":
+          node = {
+            id: freshId("note"),
+            type: "note",
+            position,
+            data: { text: "Note", direction },
+          } satisfies NoteNode;
+          break;
+        case "group": {
+          const kind = get().kind;
+          const gid = freshId("g");
+          node = {
+            id: gid,
+            type: "group",
+            position,
+            data: {
+              label: gid,
+              subgraphId: gid,
+              // A named icon when the palette gave one — dropping the
+              // Azure "Virtual Networks" icon should make a VNet, not a
+              // generic cloud with the wrong picture on it.
+              ...(kind === "architecture" ? { icon: seed.icon ?? "cloud" } : {}),
+              ...(kind === "c4" ? { boundaryType: "SYSTEM" } : {}),
+            },
+            style: { width: 340, height: 240 },
+          } satisfies GroupNode;
+          break;
+        }
+      }
+      if (seed.type === "entity" || seed.type === "class") {
+        node = { ...node, data: { ...node.data, label: node.id } } as AnyNode;
+      }
+      node.selected = true;
+      set({ nodes: [...get().nodes.map((n) => ({ ...n, selected: false })), node] });
+      regenerate();
+    },
+
+    updateNodeData: (id, patch, opts) => get().updateNodesData([[id, patch]], opts),
+
+    updateNodesData: (patches, opts) => {
+      if (patches.length === 0) return;
+      const byId = new Map(patches);
+      // A change in the same gesture as the one before it, and soon after,
+      // joins that one's step of undo — the same 900ms the code editor
+      // groups typing by.
+      const now = Date.now();
+      const key = opts?.burst ? `${[...byId.keys()].join(",")}:${opts.burst}` : null;
+      const joins = key !== null && lastBurst?.key === key && now - lastBurst.at < 900;
+      lastBurst = key ? { key, at: now } : null;
+      let nodes = get().nodes.map((n) => {
+        const patch = byId.get(n.id);
+        return patch ? ({ ...n, data: { ...n.data, ...patch } } as AnyNode) : n;
+      });
+      let edges = get().edges;
+      if (get().kind === "requirement") {
+        const renames = patches.flatMap(([id, patch]): Array<[string, string]> =>
+          typeof patch.label === "string" ? [[id, patch.label]] : [],
+        );
+        ({ nodes, edges } = renameRequirements(nodes, edges, renames));
+      }
+      set({ nodes, edges });
+      regenerate({ record: !joins });
+    },
+
+    updateEdgeData: (id, patch) => {
+      const kind = get().kind;
+      const mapped = get().edges.map((e) => {
+        if (e.id !== id || !e.data) return e;
+        const data: FlowEdgeData = {
+          ...e.data,
+          ...patch,
+          ...(patch.er ? { er: { ...e.data.er!, ...patch.er } } : {}),
+          ...(patch.cls ? { cls: { ...e.data.cls!, ...patch.cls } } : {}),
+          ...(patch.arch ? { arch: { ...e.data.arch!, ...patch.arch } } : {}),
+        };
+        const next = { ...e, data };
+        if (data.arch) {
+          next.sourceHandle = data.arch.lhsDir;
+          next.targetHandle = data.arch.rhsDir;
+        }
+        return presentEdge(kind, next);
+      });
+      // presentEdge resets the edge type — re-derive parallel fan-out.
+      set({ edges: annotateParallel(kind, mapped) });
+      regenerate();
+    },
+
+    setDiagramMeta: (patch) => {
+      set(patch);
+      regenerate();
+    },
+
+    setDirection: (direction) => {
+      set({
+        direction,
+        nodes: get().nodes.map((n) =>
+          isGroup(n) ? n : ({ ...n, data: { ...n.data, direction } } as AnyNode),
+        ),
+      });
+      regenerate();
+    },
+
+    runAutoLayout: async (style = "auto") => {
+      const { nodes, edges, direction, kind } = get();
+      // Arranging a large drawing takes seconds, and another document may be
+      // opened meanwhile: the arrangement is for this one, and dropped if it
+      // is no longer the one on screen when it is ready.
+      const doc = loadedDoc;
+      set({ arranging: true });
+      try {
+        if (kind === "sequence") {
+          set({
+            nodes: nodes.map((n, i) => ({ ...n, position: { x: i * 220, y: 0 } })),
+          });
+          repatchPositions();
+          // A sequence gets a column of participants, not one of the five
+          // arrangements — the menu's claim would be a lie, so none is made.
+          set({ lastArranged: null });
+          return;
+        }
+        const { positions, arranged, routes } = await autoLayout(
+          nodes,
+          edges,
+          direction,
+          style,
+          kind,
+        );
+        if (loadedDoc !== doc) return;
+        // The old corners go. A corner is layout — the store patches it back
+        // into the document through `repatchPositions` for that very reason —
+        // and rearranging replaces the layout. Kept, they stay at the
+        // coordinates they were dropped at while every node moves out from
+        // under them, so a connection sets off sideways to a point that means
+        // nothing any more and comes back: a visible spur to nowhere. Undo
+        // brings them back with the arrangement they belonged to.
+        //
+        // In their place, the corners the arrangement routed each line through,
+        // where it routed them (`autoLayout`): the boxes were placed so those
+        // lines would have room, and a line routed afresh went its own way.
+        set({ edges: withRoutes(get().edges, routes) });
+        applyPositions(positions, false);
+        set({ lastArranged: arranged });
+      } finally {
+        set({ arranging: false });
+      }
+    },
+
+    swapHistory: (outgoingId, incomingId) => {
+      if (outgoingId) histories.set(outgoingId, { past, future });
+      const next = histories.get(incomingId) ?? { past: [], future: [] };
+      past = next.past;
+      future = next.future;
+      syncHistoryFlags();
+    },
+
+    newDiagram: (kind) => {
+      void get().applyCode(NEW_DIAGRAM[kind], { forceLayout: true, record: true });
+    },
+
+    undo: async () => {
+      if (past.length === 0) return;
+      future.push(get().code);
+      const prev = past.pop()!;
+      syncHistoryFlags();
+      await get().applyCode(prev);
+    },
+
+    redo: async () => {
+      if (future.length === 0) return;
+      past.push(get().code);
+      const next = future.pop()!;
+      syncHistoryFlags();
+      await get().applyCode(next);
+    },
+
+    requestFit: () => set({ fitSeq: get().fitSeq + 1 }),
+
+    copySelection: () => {
+      const nodes = get().nodes.filter((n) => n.selected && !isGroup(n));
+      if (nodes.length === 0) return;
+      const ids = new Set(nodes.map((n) => n.id));
+      const edges = get().edges.filter((e) => ids.has(e.source) && ids.has(e.target));
+      clipboard = {
+        nodes: structuredClone(nodes),
+        edges: structuredClone(edges),
+      };
+    },
+
+    pasteClipboard: () => {
+      if (!clipboard || clipboard.nodes.length === 0) return;
+      const { kind } = get();
+      const taken = new Set(get().nodes.map((n) => n.id));
+      const idMap = new Map<string, string>();
+      const uniquify = (id: string) => {
+        let i = 2;
+        let candidate = `${id}_${i}`;
+        while (taken.has(candidate)) candidate = `${id}_${++i}`;
+        taken.add(candidate);
+        return candidate;
+      };
+      const newNodes = clipboard.nodes.map((n) => {
+        const id = uniquify(n.id);
+        idMap.set(n.id, id);
+        const copy = structuredClone(n);
+        // A requirement's name is its id: the copy is saved as `speed_2`,
+        // so it has to be shown as that too, not as the `speed` it came from.
+        if (copy.type === "requirement") copy.data.label = id;
+        return {
+          ...copy,
+          id,
+          parentId: undefined,
+          extent: undefined,
+          selected: true,
+          position: {
+            x: n.position.x + 36,
+            y: kind === "sequence" ? 0 : n.position.y + 36,
+          },
+        } as AnyNode;
+      });
+      const newEdges = clipboard.edges.map((e, i) =>
+        presentEdge(kind, {
+          ...structuredClone(e),
+          id: `e${Date.now()}_${i}`,
+          source: idMap.get(e.source)!,
+          target: idMap.get(e.target)!,
+        }),
+      );
+      set({
+        nodes: [...get().nodes.map((n) => ({ ...n, selected: false })), ...newNodes],
+        edges: annotateParallel(kind, [...get().edges, ...newEdges]),
+      });
+      regenerate();
+    },
+
+    copiedPart: () => {
+      const { nodes: all, edges: allEdges, kind, code } = get();
+      const chosen = all.filter((n) => n.selected);
+      // A sequence diagram's rows are a stream that names its participants;
+      // a few of them torn out of it is not a diagram. It goes whole.
+      if (chosen.length === 0 || kind === "sequence")
+        return { nodes: all, edges: allEdges, code };
+      const keep = new Set(chosen.map((n) => n.id));
+      // A group brings what it holds, at any depth.
+      for (let grew = true; grew;) {
+        grew = false;
+        for (const n of all) {
+          if (n.parentId && keep.has(n.parentId) && !keep.has(n.id)) {
+            keep.add(n.id);
+            grew = true;
+          }
+        }
+      }
+      const byId = new Map(all.map((n) => [n.id, n]));
+      const absolute = (n: AnyNode) => {
+        let { x, y } = n.position;
+        for (
+          let p = n.parentId && byId.get(n.parentId);
+          p;
+          p = p.parentId && byId.get(p.parentId)
+        ) {
+          x += p.position.x;
+          y += p.position.y;
+        }
+        return { x, y };
+      };
+      // A node taken out of its group stands where it stood, on its own.
+      const nodes = all
+        .filter((n) => keep.has(n.id))
+        .map((n) =>
+          n.parentId && !keep.has(n.parentId)
+            ? ({
+                ...n,
+                parentId: undefined,
+                extent: undefined,
+                position: absolute(n),
+              } as AnyNode)
+            : n,
+        );
+      const edges = allEdges.filter((e) => keep.has(e.source) && keep.has(e.target));
+      return { nodes, edges, code: codeFor(nodes, edges) };
+    },
+
+    pasteImage: (picture, at) => {
+      const { kind, direction } = get();
+      if (kind !== "flowchart") return false;
+      const node: ShapeNode = {
+        id: freshId("img"),
+        type: "shape",
+        position: { x: at.x - picture.width / 2, y: at.y - picture.height / 2 },
+        selected: true,
+        // Drawn as draw.io pictures are: the picture, with no box round it.
+        data: {
+          label: picture.label ?? "",
+          shape: "square",
+          direction,
+          img: picture.src,
+          imgWidth: picture.width,
+          imgHeight: picture.height,
+          styles: ["fill:none", "stroke:none"],
+        },
+      };
+      set({ nodes: [...get().nodes.map((n) => ({ ...n, selected: false })), node] });
+      regenerate();
+      return true;
+    },
+
+    cropImage: (id, picture) => {
+      set({
+        nodes: get().nodes.map((n) => {
+          if (n.id !== id || n.type !== "shape" || !n.data.img) return n;
+          const was = { w: n.data.imgWidth ?? IMG_SIZE, h: n.data.imgHeight ?? IMG_SIZE };
+          const sized = n.style?.width != null && n.style?.height != null;
+          return {
+            ...n,
+            data: {
+              ...n.data,
+              img: picture.src,
+              imgWidth: picture.width,
+              imgHeight: picture.height,
+            },
+            ...(sized
+              ? {
+                  style: {
+                    ...n.style,
+                    width: Math.max(1, Number(n.style!.width) - was.w + picture.width),
+                    height: Math.max(1, Number(n.style!.height) - was.h + picture.height),
+                  },
+                }
+              : {}),
+          };
+        }),
+      });
+      regenerate();
+    },
+
+    groupSelection: () => {
+      const { kind, nodes } = get();
+      if (!canGroup(kind)) return;
+      const selected = groupableSelection(nodes);
+      if (selected.length === 0) return;
+      const parent = selected[0].parentId;
+
+      const PAD = 28;
+      const TITLE = 34;
+      const boxes = selected.map((n) => {
+        const s = measureNode(n);
+        // A container is as big as it was drawn, which is in its style; only
+        // a leaf can be estimated from its contents. `Number(undefined)` is
+        // NaN rather than nullish, so the fallback has to be explicit.
+        const styled = (v: unknown): number | null => {
+          const parsed = Number(v);
+          return Number.isFinite(parsed) ? parsed : null;
+        };
+        const w = n.measured?.width ?? styled(n.style?.width) ?? s.width;
+        const h = n.measured?.height ?? styled(n.style?.height) ?? s.height;
+        return {
+          x1: n.position.x,
+          y1: n.position.y,
+          x2: n.position.x + w,
+          y2: n.position.y + h,
+        };
+      });
+      const x1 = Math.min(...boxes.map((b) => b.x1)) - PAD;
+      const y1 = Math.min(...boxes.map((b) => b.y1)) - PAD - TITLE;
+      const x2 = Math.max(...boxes.map((b) => b.x2)) + PAD;
+      const y2 = Math.max(...boxes.map((b) => b.y2)) + PAD;
+
+      const gid = freshId("g");
+      const group: GroupNode = {
+        id: gid,
+        type: "group",
+        position: { x: x1, y: y1 },
+        data: {
+          label: gid,
+          subgraphId: gid,
+          ...(kind === "architecture" ? { icon: "cloud" } : {}),
+          ...(kind === "c4" ? { boundaryType: "SYSTEM" } : {}),
+        },
+        style: { width: x2 - x1, height: y2 - y1 },
+        ...(parent ? { parentId: parent } : {}),
+      };
+      const selectedIds = new Set(selected.map((n) => n.id));
+      const rest = nodes.map((n) =>
+        selectedIds.has(n.id)
+          ? ({
+              ...n,
+              parentId: gid,
+              position: { x: n.position.x - x1, y: n.position.y - y1 },
+              selected: false,
+            } as AnyNode)
+          : n,
+      );
+      // Parents must precede children: insert the group before its members.
+      const firstChild = rest.findIndex((n) => selectedIds.has(n.id));
+      rest.splice(firstChild, 0, { ...group, selected: true });
+      set({ nodes: rest });
+      regenerate();
+    },
+
+    updateSeqItem: (index, item) => {
+      const items = [...get().seqItems];
+      if (!items[index]) return;
+      items[index] = item;
+      set({ seqItems: items });
+      regenerate();
+    },
+
+    removeSeqItem: (index) => {
+      set({ seqItems: removeSeqItemAt(get().seqItems, index) });
+      regenerate();
+    },
+
+    selectOnly: (id, target) => {
+      set({
+        nodes: get().nodes.map((n) => ({ ...n, selected: target === "node" && n.id === id })),
+        edges: get().edges.map((e) => ({ ...e, selected: target === "edge" && e.id === id })),
+      });
+    },
+
+    selectNodes: (ids) => {
+      const chosen = new Set(ids);
+      set({
+        // Only what changes gets a new object, for the reason the arranging
+        // commands give: replacing every node makes React Flow re-sync.
+        nodes: get().nodes.map((n) =>
+          !!n.selected === chosen.has(n.id) ? n : { ...n, selected: chosen.has(n.id) },
+        ),
+      });
+    },
+
+    selectAll: () => {
+      set({
+        nodes: get().nodes.map((n) => ({ ...n, selected: true })),
+        edges: get().edges.map((e) => ({ ...e, selected: true })),
+      });
+    },
+
+    nudgeSelection: (dx, dy) => {
+      const nodes = get().nodes;
+      if (!nodes.some((n) => n.selected)) return;
+      set({
+        nodes: nodes.map((n) =>
+          n.selected ? { ...n, position: { x: n.position.x + dx, y: n.position.y + dy } } : n,
+        ),
+      });
+      // Position-only change: rewrite the positions comment and leave the
+      // rest of the user's mermaid text alone, exactly as a drag does.
+      repatchPositions();
+    },
+
+    alignSelection: (edge) => {
+      const targets = alignableSelection(get().nodes);
+      if (targets.length === 0) return;
+
+      const boxes = targets.map(boxOf);
+      // The bounding box of the selection, which is what every edge is
+      // measured against — including the centre, so "centre" means the
+      // middle of what you selected rather than the average of the nodes.
+      const left = Math.min(...boxes.map((b) => b.x));
+      const right = Math.max(...boxes.map((b) => b.x + b.w));
+      const top = Math.min(...boxes.map((b) => b.y));
+      const bottom = Math.max(...boxes.map((b) => b.y + b.h));
+
+      const moved = new Map<string, { x: number; y: number }>();
+      targets.forEach((n, i) => {
+        const b = boxes[i];
+        const pos = { x: b.x, y: b.y };
+        if (edge === "left") pos.x = left;
+        else if (edge === "right") pos.x = right - b.w;
+        else if (edge === "centerX") pos.x = (left + right) / 2 - b.w / 2;
+        else if (edge === "top") pos.y = top;
+        else if (edge === "bottom") pos.y = bottom - b.h;
+        else if (edge === "middleY") pos.y = (top + bottom) / 2 - b.h / 2;
+        moved.set(n.id, { x: Math.round(pos.x), y: Math.round(pos.y) });
+      });
+
+      // Lining up one axis puts whatever shared a line on the other axis on
+      // top of each other: "Left" on a row of icons stacked the whole row
+      // into one box, which is never what anyone arranging a diagram meant.
+      // So whatever would now overlap is moved along the other axis, in the
+      // order it stood, until it clears the one before. A column aligned
+      // left never overlapped and does not move.
+      const across = edge === "left" || edge === "centerX" || edge === "right" ? "y" : "x";
+      const along = across === "y" ? "x" : "y";
+      const span = (b: Box) => (across === "y" ? [b.y, b.y + b.h] : [b.x, b.x + b.w]);
+      // Boxes that already overlapped on that axis stood side by side — a
+      // row, give or take a few pixels — and go in the order they stood in
+      // along it. Sorting the row by its own few pixels of drift put
+      // "Postgres" ahead of "CDN" for standing 15px higher.
+      const order: Array<{ id: string; b: Box }> = [];
+      let run: typeof order = [];
+      let reach = -Infinity;
+      const flush = () => order.push(...run.sort((p, q) => p.b[along] - q.b[along]));
+      for (const item of targets
+        .map((n, i) => ({ id: n.id, b: boxes[i] }))
+        .sort((p, q) => span(p.b)[0] - span(q.b)[0])) {
+        const [lo, hi] = span(item.b);
+        if (lo >= reach) {
+          flush();
+          run = [];
+        }
+        run.push(item);
+        reach = Math.max(reach, hi);
+      }
+      flush();
+      let end = -Infinity;
+      for (const { id, b } of order) {
+        const pos = moved.get(id)!;
+        const start = pos[across];
+        const next = start < end ? Math.round(end + ARRANGE_GAP) : start;
+        moved.set(id, { ...pos, [across]: next });
+        end = Math.max(end, next + (across === "y" ? b.h : b.w));
+      }
+
+      // A row turned into a column is taller than the group drawn round the
+      // row, and a node hanging out of its own group reads as having left
+      // it. So the group grows to keep what it holds, by the inset layout
+      // gives it (`elk.padding`); it never shrinks, since that room was
+      // somebody's choice.
+      const group = get().nodes.find((n) => n.id === targets[0].parentId);
+      let size: { width: number; height: number } | undefined;
+      if (group && isGroup(group)) {
+        const g = boxOf(group);
+        const width = Math.max(
+          g.w,
+          ...targets.map((n, i) => moved.get(n.id)!.x + boxes[i].w + GROUP_INSET),
+        );
+        const height = Math.max(
+          g.h,
+          ...targets.map((n, i) => moved.get(n.id)!.y + boxes[i].h + GROUP_INSET),
+        );
+        if (width > g.w || height > g.h) size = { width, height };
+      }
+
+      set({
+        // Only what moves gets a new object. Replacing every node makes
+        // React Flow re-sync its list and drop the selection, so the panel
+        // vanished after one click and nothing could be chained — which is
+        // why `nudgeSelection` touches only what it moves too.
+        nodes: get().nodes.map((n) => {
+          if (size && n.id === group?.id) {
+            return {
+              ...n,
+              style: { ...n.style, ...size },
+              width: size.width,
+              height: size.height,
+            };
+          }
+          const next = moved.get(n.id);
+          return next ? { ...n, position: next } : n;
+        }),
+      });
+      repatchPositions();
+    },
+
+    distributeSelection: (axis) => {
+      const targets = alignableSelection(get().nodes);
+      // Two nodes are already evenly spaced with respect to each other;
+      // there is nothing between them to move.
+      if (targets.length < 3) return;
+
+      const withBoxes = targets
+        .map((n) => ({ n, b: boxOf(n) }))
+        .sort((p, q) => (axis === "x" ? p.b.x - q.b.x : p.b.y - q.b.y));
+
+      const first = withBoxes[0].b;
+      const last = withBoxes[withBoxes.length - 1].b;
+      const span = axis === "x" ? last.x + last.w - first.x : last.y + last.h - first.y;
+      const used = withBoxes.reduce((sum, { b }) => sum + (axis === "x" ? b.w : b.h), 0);
+      // Equal *gaps*, not equal centres: with boxes of different sizes those
+      // are different arrangements, and even gaps is what looks tidy.
+      const gap = (span - used) / (withBoxes.length - 1);
+
+      const moved = new Map<string, { x: number; y: number }>();
+      let cursor = axis === "x" ? first.x : first.y;
+      for (const { n, b } of withBoxes) {
+        moved.set(n.id, {
+          x: axis === "x" ? Math.round(cursor) : b.x,
+          y: axis === "y" ? Math.round(cursor) : b.y,
+        });
+        cursor += (axis === "x" ? b.w : b.h) + gap;
+      }
+
+      set({
+        // Only what moves gets a new object. Replacing every node makes
+        // React Flow re-sync its list and drop the selection, so the panel
+        // vanished after one click and nothing could be chained — which is
+        // why `nudgeSelection` touches only what it moves too.
+        nodes: get().nodes.map((n) => {
+          const next = moved.get(n.id);
+          return next ? { ...n, position: next } : n;
+        }),
+      });
+      repatchPositions();
+    },
+
+    matchSelectionSize: (dim) => {
+      if (get().kind === "sequence") return;
+      const targets = sizableSelection(get().nodes);
+      if (targets.length === 0) return;
+
+      const boxes = new Map(targets.map((n) => [n.id, boxOf(n)]));
+      // The largest, not the first selected: growing never cuts into what a
+      // node holds, where shrinking could, and which node was clicked first
+      // is not something anyone can see.
+      const size = Math.round(
+        Math.max(...[...boxes.values()].map((b) => (dim === "width" ? b.w : b.h))),
+      );
+      let pictures = false;
+
+      set({
+        nodes: get().nodes.map((n) => {
+          const b = boxes.get(n.id);
+          if (!b) return n;
+          const w = dim === "width" ? size : b.w;
+          const h = dim === "height" ? size : b.h;
+          if (n.type === "shape" && n.data.img && isFrameless(n.data.styles)) {
+            // Only the direction asked about binds: a picture held to its
+            // own height would not widen at all.
+            pictures = true;
+            return pictureAt(
+              n,
+              dim === "width" ? w : Infinity,
+              dim === "height" ? h : Infinity,
+            );
+          }
+          return { ...n, style: { ...n.style, width: w, height: h }, width: w, height: h };
+        }),
+      });
+      // A picture's size lives in its data, which only a full rewrite
+      // reaches; a box's lives in the positions comment, which a patch does.
+      if (pictures) regenerate();
+      else repatchPositions();
+    },
+
+    refreshEdges: () => {
+      set({
+        edges: annotateParallel(
+          get().kind,
+          get().edges.map((e) => presentEdge(get().kind, e)),
+        ),
+      });
+    },
+
+    deleteSelection: () => {
+      const nodeRemovals = get()
+        .nodes.filter((n) => n.selected)
+        .map((n) => ({ type: "remove" as const, id: n.id }));
+      const edgeRemovals = get()
+        .edges.filter((e) => e.selected)
+        .map((e) => ({ type: "remove" as const, id: e.id }));
+      if (edgeRemovals.length) get().onEdgesChange(edgeRemovals);
+      if (nodeRemovals.length) get().onNodesChange(nodeRemovals);
+    },
+
+    deleteElement: (id, target) => {
+      if (target === "node") {
+        get().onNodesChange([{ type: "remove", id }]);
+      } else {
+        get().onEdgesChange([{ type: "remove", id }]);
+      }
+    },
+
+    duplicateNode: (id) => {
+      const { nodes, kind } = get();
+      const node = nodes.find((n) => n.id === id);
+      if (!node || isGroup(node)) return;
+      const taken = new Set(nodes.map((n) => n.id));
+      let i = 2;
+      let newId = `${id}_${i}`;
+      while (taken.has(newId)) newId = `${id}_${++i}`;
+      const clone = structuredClone(node);
+      // As in `pasteClipboard`: a requirement is named by its id.
+      if (clone.type === "requirement") clone.data.label = newId;
+      const copy: AnyNode = {
+        ...clone,
+        id: newId,
+        selected: true,
+        position: {
+          x: node.position.x + 36,
+          y: kind === "sequence" ? 0 : node.position.y + 36,
+        },
+      };
+      set({ nodes: [...nodes.map((n) => ({ ...n, selected: false })), copy] });
+      regenerate();
+    },
+
+    removeFromGroup: (id) => {
+      const { nodes } = get();
+      const node = nodes.find((n) => n.id === id);
+      if (!node?.parentId) return;
+      const byId = new Map(nodes.map((n) => [n.id, n]));
+      let x = node.position.x;
+      let y = node.position.y;
+      let p: string | undefined = node.parentId;
+      while (p) {
+        const pn = byId.get(p);
+        if (!pn) break;
+        x += pn.position.x;
+        y += pn.position.y;
+        p = pn.parentId;
+      }
+      set({
+        nodes: nodes.map((n) =>
+          n.id === id
+            ? ({ ...n, parentId: undefined, extent: undefined, position: { x, y } } as AnyNode)
+            : n,
+        ),
+      });
+      regenerate();
+    },
+
+    moveMessage: (id, delta) => {
+      const i = get().seqItems.findIndex((it) => it.kind === "message" && it.edgeId === id);
+      if (i < 0) return;
+      get().moveMessageTo(id, i + delta);
+    },
+
+    moveMessageTo: (id, index) => {
+      const items = [...get().seqItems];
+      const i = items.findIndex((it) => it.kind === "message" && it.edgeId === id);
+      if (i < 0) return;
+      const target = Math.max(0, Math.min(items.length - 1, index));
+      if (target === i) return;
+      const [item] = items.splice(i, 1);
+      items.splice(target, 0, item);
+      set({ seqItems: items });
+      regenerate();
+    },
+
+    ungroupSelection: () => {
+      const { nodes, edges } = get();
+      const group = nodes.find((n) => n.selected && isGroup(n));
+      if (!group) return;
+      const remaining = nodes
+        .filter((n) => n.id !== group.id)
+        .map((n) =>
+          n.parentId === group.id
+            ? ({
+                ...n,
+                parentId: group.parentId,
+                extent: group.parentId ? ("parent" as const) : undefined,
+                position: {
+                  x: n.position.x + group.position.x,
+                  y: n.position.y + group.position.y,
+                },
+              } as AnyNode)
+            : n,
+        );
+      set({
+        nodes: remaining,
+        edges: edges.filter((e) => e.source !== group.id && e.target !== group.id),
+      });
+      regenerate();
+    },
+  };
+});

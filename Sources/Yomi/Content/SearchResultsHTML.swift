@@ -285,6 +285,7 @@ struct SearchResultsHTML {
             return "<svg class=\"icon\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" aria-hidden=\"true\"><circle cx=\"8\" cy=\"8\" r=\"6.5\"/><path d=\"M1.5 8h13M8 1.5c2 2 2 11 0 13M8 1.5c-2 2-2 11 0 13\"/></svg>"
         case .plainText: path = "<path d=\"M4.5 5h5M4.5 8h5M4.5 11h3\"/>"
         case .image: path = "<circle cx=\"5\" cy=\"6.5\" r=\"1\"/><path d=\"M3 12.5l3-3.5 2 2 1.5-1.5 1.5 3\"/>"
+        case .diagram: path = "<path d=\"M4 5h3v2.5h-3zM7 10h3v2.5h-3zM5.5 7.5v3.7h1.5\"/>"
         case .richText: path = "<path d=\"M4.5 6h5M4.5 9h5M4.5 12h3\" stroke-width=\"1.8\"/>"
         default: path = "<path d=\"M4.5 7h5M4.5 10h5\"/>"
         }

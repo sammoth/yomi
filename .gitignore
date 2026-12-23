@@ -20,3 +20,7 @@ Vendor/ghostty/.zig-cache/
 Vendor/ghostty/zig-out/
 Vendor/ghostty/zig-pkg/
 Vendor/ghostty/macos/GhosttyKit.xcframework/
+
+# Diagram editor build output (scripts/build-archyne.sh)
+Vendor/archyne/node_modules/
+Vendor/archyne/page/dist/

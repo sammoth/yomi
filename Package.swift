@@ -7,7 +7,8 @@ import PackageDescription
 //   swift run Yomi ~/Notes             # opens a folder
 //   swift run Yomi Samples             # the example notes library
 //
-// First build Ghostty's core (needs Zig 0.17+): scripts/build-ghostty.sh
+// First build Ghostty's core (needs Zig 0.17+), scripts/build-ghostty.sh,
+// and the diagram editor's page (needs Node 22+), scripts/build-archyne.sh
 let package = Package(
     name: "Yomi",
     platforms: [.macOS(.v26)],
@@ -38,7 +39,16 @@ let package = Package(
                 .product(name: "MarkdownEngineLatex", package: "swift-markdown-engine"),
                 .product(name: "Bonsplit", package: "bonsplit"),
                 "GhosttyUI",
+                "DiagramEditor",
             ],
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
+        // The diagram editor's page, built from Vendor/archyne by
+        // scripts/build-archyne.sh; see Vendor/archyne/YOMI.md.
+        .target(
+            name: "DiagramEditor",
+            path: "Vendor/archyne/page",
+            resources: [.copy("dist")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         // Ghostty's core (terminal emulation, Metal renderer, PTY, input),

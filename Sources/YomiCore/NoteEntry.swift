@@ -3,7 +3,7 @@ import Foundation
 /// What a file is, as far as the app cares: which view shows it and whether
 /// it counts as a note in the flat list.
 public enum NoteKind: String, Sendable, CaseIterable {
-    case markdown, plainText, richText, html, image, pdf, other
+    case markdown, plainText, richText, html, diagram, image, pdf, other
 
     public init(url: URL) {
         switch url.pathExtension.lowercased() {
@@ -11,6 +11,7 @@ public enum NoteKind: String, Sendable, CaseIterable {
         case "txt", "text": self = .plainText
         case "rtf", "rtfd", "docx", "doc", "odt": self = .richText
         case "html", "htm": self = .html
+        case "mmd", "mermaid": self = .diagram
         case "png", "jpg", "jpeg", "gif", "heic", "heif", "tif", "tiff", "webp", "bmp", "svg": self = .image
         case "pdf": self = .pdf
         default: self = .other
@@ -21,7 +22,7 @@ public enum NoteKind: String, Sendable, CaseIterable {
     /// attachments that show in the tree but not in the flat list.
     public var isNote: Bool {
         switch self {
-        case .markdown, .plainText, .richText, .html: true
+        case .markdown, .plainText, .richText, .html, .diagram: true
         case .image, .pdf, .other: false
         }
     }

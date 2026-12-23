@@ -110,6 +110,9 @@ public final class FolderScanner: @unchecked Sendable {
         case .richText:
             text = (try? NSAttributedString(url: url, options: [:], documentAttributes: nil))?.string
             summary = NoteText.summarizePlain(text ?? "", fallbackTitle: stem)
+        case .diagram:
+            text = NoteText.diagramWithoutLayout(readString(url) ?? "")
+            summary = NoteText.summarizeDiagram(text ?? "", fallbackTitle: stem)
         case .image, .pdf, .other:
             break
         }

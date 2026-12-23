@@ -68,6 +68,7 @@ final class ContentViewController: NSViewController {
         controller.onOpenFile = { [weak self] url, destination in self.map { $0.host?.content($0, open: url, at: nil, from: nil, in: destination) } }
         return controller
     }()
+    private lazy var diagram = DiagramController(workspace: workspace)
     private lazy var image = ImageController(workspace: workspace)
     private lazy var pdf = PDFController(workspace: workspace)
     private lazy var quickLook = QuickLookController()
@@ -357,6 +358,7 @@ final class ContentViewController: NSViewController {
         case .plainText: next = plainText
         case .richText: next = richText
         case .html: next = web
+        case .diagram: next = diagram
         case .image where ImageController.canShow(url): next = image
         case .pdf: next = pdf
         default: next = quickLook

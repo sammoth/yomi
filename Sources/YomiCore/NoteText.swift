@@ -59,6 +59,18 @@ public enum NoteText {
                        preview: String(preview.prefix(previewLimit)))
     }
 
+    /// A Mermaid file's text for search: without what the diagram editor adds
+    /// to it, but with the same lines.
+    public static func diagramWithoutLayout(_ text: String) -> String {
+        text.components(separatedBy: "\n").map { $0.hasPrefix("%% graph:") ? "" : $0 }.joined(separator: "\n")
+    }
+
+    /// A Mermaid file: its name, and the words in its boxes and on its lines.
+    public static func summarizeDiagram(_ text: String, fallbackTitle: String) -> Summary {
+        let quoted = text.matches(of: #/"([^"]+)"|\[([^\[\]"]+)\]|\|([^|"]+)\|/#).map { String($0.1 ?? $0.2 ?? $0.3 ?? "") }
+        return Summary(title: fallbackTitle, preview: String(collapseSpaces(quoted.joined(separator: " ")).prefix(previewLimit)))
+    }
+
     /// HTML: `<title>`, else the first text; preview from the body's text.
     public static func summarizeHTML(_ html: String, fallbackTitle: String) -> Summary {
         let titleTag = firstMatch(#"(?is)<title[^>]*>(.*?)</title>"#, in: html).map(decodeEntities)?

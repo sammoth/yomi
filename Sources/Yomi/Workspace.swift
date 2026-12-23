@@ -305,7 +305,7 @@ final class Workspace {
 
     /// The kinds of note Yomi creates: the editable ones.
     enum NewNoteKind {
-        case markdown, plainText, richText
+        case markdown, plainText, richText, diagram
 
         var fileExtension: String {
             switch self {
@@ -313,6 +313,7 @@ final class Workspace {
             case .plainText: "txt"
             // RTFD, not RTF: plain RTF can't keep images.
             case .richText: "rtfd"
+            case .diagram: "mmd"
             }
         }
     }
@@ -324,6 +325,8 @@ final class Workspace {
         switch kind {
         case .markdown, .plainText:
             try "".write(to: url, atomically: true, encoding: .utf8)
+        case .diagram:
+            try "flowchart TD\n".write(to: url, atomically: true, encoding: .utf8)
         case .richText:
             let empty = NSAttributedString(string: "")
             let wrapper = try empty.fileWrapper(from: NSRange(location: 0, length: 0),

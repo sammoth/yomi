@@ -795,6 +795,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
         case .plainText: return (title, "doc.plaintext")
         case .richText: return (title, "doc.richtext")
         case .html: return (title, "globe")
+        case .diagram: return (url.deletingPathExtension().lastPathComponent, "point.3.connected.trianglepath.dotted")
         case .image: return (title, "photo")
         case .pdf, .other: return (title, "doc")
         }
