@@ -136,6 +136,14 @@ final class MarkdownEditorModel: ObservableObject, TextDocumentObserver {
     func flush() { document?.flush() }
     func fileMayHaveChanged() { document?.fileMayHaveChanged() }
 
+    /// Has the engine style the note again, as only then does it fit images
+    /// to the text's width.
+    func fitImages() {
+        imageFitting += 1
+        rebuildConfiguration()
+    }
+    private var imageFitting = 0
+
     /// Link and image lookups depend on which files exist. Rebuild them only
     /// when that set changes, since a new fingerprint restyles the document.
     func workspaceDidChange() {
@@ -206,7 +214,7 @@ final class MarkdownEditorModel: ObservableObject, TextDocumentObserver {
         var config = MarkdownEditorConfiguration.default
         config.services = MarkdownEditorServices(
             wikiLinks: links,
-            images: WorkspaceImageProvider(noteFolder: folder, root: root, snapshot: snapshot, version: servicesVersion),
+            images: WorkspaceImageProvider(noteFolder: folder, root: root, snapshot: snapshot, version: servicesVersion, fitting: imageFitting),
             syntaxHighlighter: highlighter,
             latex: latex
         )
@@ -352,6 +360,8 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
         }
     }
 
+    // MARK: Width
+
     /// In a pane narrower than the reading column, the text wraps to the
     /// pane instead of being cut off. (The engine sets its wrap width once,
     /// and a new editor would lose the caret and undo history.)
@@ -360,15 +370,133 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
         fitColumn()
     }
 
+    /// While the width keeps changing (the window or a split is dragged, or
+    /// slides), only the text in view is laid out again, which is fast however
+    /// long the note is. The rest waits until that's over.
+    private var resizing: Resizing?
+    private struct Resizing {
+        /// What stays at the top of the view.
+        let position: Position?
+        let timer: Timer
+    }
+    /// The editor whose width was set last, when, and the width its images
+    /// were made for: the engine sizes them with the text's style, not when
+    /// it's laid out.
+    private weak var fitted: NSTextView?
+    private var fittedAt = Date.distantPast
+    private var imageWidth: CGFloat = 0
+
+    /// For tests: as if the mouse button were down.
+    static var isDraggingInTest = false
+    private var isDragging: Bool { Self.isDraggingInTest || NSEvent.pressedMouseButtons & 1 != 0 || view.inLiveResize }
+
     private func fitColumn() {
         guard let textView = SearchHighlight.findTextView(in: view), let container = textView.textContainer, view.bounds.width > 0 else { return }
         let width = min(Settings.columnWidth, max(120, (view.bounds.width - 2 * MarkdownEditorModel.margin).rounded(.down)))
-        guard abs(container.size.width - width) > 0.5 else { return }
-        container.size = NSSize(width: width, height: container.size.height)
-        // The engine measures the note's height when its viewport changes.
-        if let clip = textView.enclosingScrollView?.contentView {
-            NotificationCenter.default.post(name: NSView.frameDidChangeNotification, object: clip)
+        let isNew = textView !== fitted
+        if isNew {
+            endResizing()
+            fitted = textView
+            imageWidth = Settings.columnWidth
         }
+        guard abs(container.size.width - width) > 0.5 else { return }
+        if resizing == nil {
+            let position = position()
+            if !isNew, isDragging || Date().timeIntervalSince(fittedAt) < 0.2 { startResizing(textView, keeping: position) }
+            fittedAt = Date()
+            container.size.width = width
+            if resizing == nil { settle(textView, keeping: isNew ? nil : position) } else { scroll(textView, to: position, roughly: true) }
+        } else {
+            fittedAt = Date()
+            container.size.width = width
+            scroll(textView, to: resizing?.position, roughly: true)
+        }
+    }
+
+    private func startResizing(_ textView: NSTextView, keeping position: Position?) {
+        // The engine lays out the whole note when these change.
+        let clip = textView.enclosingScrollView?.contentView
+        clip?.postsFrameChangedNotifications = false
+        clip?.postsBoundsChangedNotifications = false
+        // Not the end of live resizing: splits have none.
+        let timer = Timer(timeInterval: 0.03, repeats: true) { [weak self] timer in
+            if self == nil { timer.invalidate() }
+            MainActor.assumeIsolated {
+                guard let self, !self.isDragging, Date().timeIntervalSince(self.fittedAt) > 0.1 else { return }
+                self.endResizing()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        resizing = Resizing(position: position, timer: timer)
+    }
+
+    private func endResizing() {
+        guard let resizing else { return }
+        resizing.timer.invalidate()
+        self.resizing = nil
+        guard let textView = fitted, let clip = textView.enclosingScrollView?.contentView else { return }
+        clip.postsFrameChangedNotifications = true
+        clip.postsBoundsChangedNotifications = true
+        settle(textView, keeping: resizing.position)
+    }
+
+    /// Lays out the whole note at its new width, images included.
+    private func settle(_ textView: NSTextView, keeping position: Position?) {
+        guard let container = textView.textContainer, let clip = textView.enclosingScrollView?.contentView else { return }
+        // Guesses left from resizing would pass for having been laid out.
+        if let layout = textView.textLayoutManager { layout.invalidateLayout(for: layout.documentRange) }
+        // The engine measures the note's height when its viewport changes.
+        NotificationCenter.default.post(name: NSView.frameDidChangeNotification, object: clip)
+        scroll(textView, to: position)
+        let width = container.size.width
+        guard abs(width - imageWidth) > 0.5 else { return }
+        // Not while the view is being laid out: it's SwiftUI that has the
+        // engine style the text again.
+        DispatchQueue.main.async { [weak self, weak textView] in
+            guard let self, let textView, textView === self.fitted, self.resizing == nil,
+                  abs((textView.textContainer?.size.width ?? 0) - width) < 0.5 else { return }
+            let old = self.imageWidth
+            self.imageWidth = width
+            // It takes a while in a long note.
+            guard Self.hasImages(in: textView, madeFor: old, thatChangeAt: width) else { return }
+            let position = self.position()
+            self.model.fitImages()
+            self.view.layoutSubtreeIfNeeded()
+            NotificationCenter.default.post(name: NSView.frameDidChangeNotification, object: clip)
+            self.scroll(textView, to: position)
+        }
+    }
+
+    /// Whether there are images too wide for `width`, or ones that could be
+    /// wider than what they were made for. The engine keeps the size with the
+    /// text, under a name of its own.
+    private static func hasImages(in textView: NSTextView, madeFor old: CGFloat, thatChangeAt width: CGFloat) -> Bool {
+        guard let storage = textView.textStorage else { return false }
+        let text = storage.string as NSString
+        var found = false
+        storage.enumerateAttribute(.init("LatexImageBounds"), in: NSRange(location: 0, length: storage.length)) { value, range, stop in
+            guard let shown = (value as? NSValue)?.rectValue.width, shown > width + 0.5 || (width > old && shown > old - 0.5),
+                  // Not a formula or a table.
+                  text.substring(with: text.paragraphRange(for: range)).contains("![") else { return }
+            found = true
+            stop.pointee = true
+        }
+        return found
+    }
+
+    /// Has the same text at the top of the view as before. (Not at the very
+    /// top of a note, where there may be a margin above it.) `roughly` goes
+    /// by where TextKit guesses the text is, without laying out all that's
+    /// above it; the height of the note isn't known then either.
+    private func scroll(_ textView: NSTextView, to position: Position?, roughly: Bool = false) {
+        guard let position, let scroll = textView.enclosingScrollView, let document = scroll.documentView else { return }
+        let clip = scroll.contentView
+        guard clip.bounds.minY > -scroll.contentInsets.top + 0.5, roughly || position.text == textView.string,
+              let rect = SearchHighlight.lineRect(NSRange(location: position.top, length: 0), in: textView, roughly: roughly) else { return }
+        let y = textView.convert(rect, to: document).minY - position.topOffset
+        guard abs(y - clip.bounds.minY) > 0.5 else { return }
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: max(-scroll.contentInsets.top, min(y, max(document.frame.height - clip.bounds.height, 0)))))
+        scroll.reflectScrolledClipView(clip)
     }
 
     // MARK: Changes made elsewhere

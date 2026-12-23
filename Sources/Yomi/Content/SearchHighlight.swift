@@ -120,12 +120,14 @@ enum SearchHighlight {
     }
 
     /// Where a range's first line is in the text view, once everything up to
-    /// it is laid out. (In TextKit 2, the paragraph it's in.)
-    static func lineRect(_ range: NSRange, in textView: NSTextView) -> NSRect? {
+    /// it is laid out. (In TextKit 2, the paragraph it's in; `roughly` leaves
+    /// out what's before it, which is fast, and puts it where that's guessed
+    /// to end.)
+    static func lineRect(_ range: NSRange, in textView: NSTextView, roughly: Bool = false) -> NSRect? {
         let origin = textView.textContainerOrigin
         if let layout = textView.textLayoutManager, let content = layout.textContentManager {
             guard let textRange = textRange(range, in: content) else { return nil }
-            layout.ensureLayout(for: NSTextRange(location: layout.documentRange.location, end: textRange.endLocation) ?? textRange)
+            layout.ensureLayout(for: roughly ? textRange : NSTextRange(location: layout.documentRange.location, end: textRange.endLocation) ?? textRange)
             return layout.textLayoutFragment(for: textRange.location)?.layoutFragmentFrame.offsetBy(dx: origin.x, dy: origin.y)
         }
         guard let layout = textView.layoutManager, let length = textView.textStorage?.length, range.upperBound <= length else { return nil }

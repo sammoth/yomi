@@ -104,8 +104,11 @@ struct WorkspaceImageProvider: EmbeddedImageProvider {
     /// lowercased file name → absolute path
     let byName: [String: String]
     let version: Int
+    /// Changes when the engine is to fit them to the text's width again.
+    let fitting: Int
 
-    init(noteFolder: URL, root: URL, snapshot: LibrarySnapshot?, version: Int) {
+    init(noteFolder: URL, root: URL, snapshot: LibrarySnapshot?, version: Int, fitting: Int) {
+        self.fitting = fitting
         self.noteFolder = noteFolder
         self.root = root
         var byName: [String: String] = [:]
@@ -137,5 +140,5 @@ struct WorkspaceImageProvider: EmbeddedImageProvider {
         return nil
     }
 
-    func fingerprint() -> AnyHashable { [noteFolder.path, String(version)] }
+    func fingerprint() -> AnyHashable { [noteFolder.path, String(version), String(fitting)] }
 }

@@ -535,6 +535,43 @@ struct PaneScript {
                 } else { NSApp.postEvent(event, atStart: true) }
             }
             if let down { NSApp.sendEvent(down) }
+        case "top":
+            // What's at the top of the view, and how large the images are.
+            guard let textView = controller.content.current.flatMap({ SearchHighlight.findTextView(in: $0.view) }), let scroll = textView.enclosingScrollView else { break }
+            if let y = Double(argument) { scroll.contentView.scroll(to: NSPoint(x: 0, y: y)); scroll.reflectScrolledClipView(scroll.contentView) }
+            let index = textView.characterIndexForInsertion(at: NSPoint(x: textView.textContainerOrigin.x + 1, y: textView.convert(scroll.contentView.bounds.origin, from: scroll.documentView).y + 1))
+            var images = Set<String>()
+            textView.textStorage?.enumerateAttributes(in: NSRange(location: 0, length: textView.textStorage!.length)) { attributes, _, _ in
+                for (key, value) in attributes where key.rawValue.lowercased().contains("bounds") { images.insert("\(value)") }
+            }
+            NSLog("Yomi do: img top=\(index) y=\(Int(scroll.contentView.bounds.minY)) of \(Int(scroll.documentView!.frame.height)) wrap=\(Int(textView.textContainer!.size.width)) pane=\(Int(scroll.frame.width)) images=\(images)")
+        case "column":
+            // The text width setting, for this run only.
+            var defaults = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+            defaults["editor.columnWidth"] = Double(argument)
+            UserDefaults.standard.setVolatileDomain(defaults, forName: UserDefaults.argumentDomain)
+            NotificationCenter.default.post(name: Settings.didChange, object: nil)
+        case "resize":
+            // <from>,<to>[,<step>]: the window's width, as by dragging its
+            // edge; logs how long the steps take.
+            let numbers = argument.split(separator: ",").compactMap { Double($0) }
+            var times: [Double] = [], tops = Set<Int>()
+            MarkdownEditorController.isDraggingInTest = true
+            defer { MarkdownEditorController.isDraggingInTest = false }
+            let by = numbers.count > 2 ? numbers[2] : 5
+            for width in stride(from: numbers[0], through: numbers[1], by: numbers[0] < numbers[1] ? by : -by) {
+                let start = CACurrentMediaTime()
+                window.setFrame(NSRect(x: window.frame.minX, y: window.frame.minY, width: width, height: window.frame.height), display: true)
+                CATransaction.flush()
+                // What's put off until the next turn counts too.
+                RunLoop.main.run(mode: .eventTracking, before: Date())
+                times.append((CACurrentMediaTime() - start) * 1000)
+                if let textView = controller.content.current.flatMap({ SearchHighlight.findTextView(in: $0.view) }), let scroll = textView.enclosingScrollView {
+                    tops.insert(textView.characterIndexForInsertion(at: NSPoint(x: textView.textContainerOrigin.x + 1, y: textView.convert(scroll.contentView.bounds.origin, from: scroll.documentView).y + 1)))
+                }
+            }
+            let sorted = times.sorted()
+            NSLog("Yomi do: resize \(argument): \(times.count) steps, ms median=\(String(format: "%.1f", sorted[sorted.count / 2])) worst=\(String(format: "%.1f", sorted.last!)) mean=\(String(format: "%.1f", times.reduce(0, +) / Double(times.count))) tops=\(tops.sorted().prefix(8))")
         case "middle":
             // <x>,<y>, and |<x>,<y> to let go elsewhere.
             for (type, place) in [(CGEventType.otherMouseDown, pair[0]), (.otherMouseUp, pair.last!)] {
