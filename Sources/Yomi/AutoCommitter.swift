@@ -170,6 +170,7 @@ final class AutoCommitter {
         case .success(.committed(let message)):
             lastCommitAt = Date()
             lastMessage = message
+            folder.checkDates()
             sync.committed()
             state = .idle(lastCommit: lastCommitAt, message: message)
         case .success(.nothingToCommit):
@@ -249,6 +250,7 @@ final class AutoCommitter {
                 case .success(.committed(let message)):
                     self.lastCommitAt = Date()
                     self.lastMessage = message
+                    self.folder.checkDates()
                     self.sync.committed()
                     self.refreshState()
                     done(nil)

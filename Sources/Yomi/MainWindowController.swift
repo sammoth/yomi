@@ -119,7 +119,12 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         sidebar.statusButton.action = #selector(statusClicked)
         // Keeps "Committed 2 min. ago" current.
         statusTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.gitStateChanged() }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.gitStateChanged()
+                // "Today" is yesterday now.
+                if self.titleDay != Calendar.current.startOfDay(for: .now) { self.updateTitle() }
+            }
         }
         // For a window opened later on, the folder has been read already.
         if workspace.snapshot != nil { sidebar.reload() }
@@ -321,6 +326,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     /// relative to the notes folder (the notes folder's name at the top
     /// level). The window's own title follows, for the Window menu.
     private func updateTitle() {
+        defer { titleDay = Calendar.current.startOfDay(for: .now) }
         updateNeovimToolbarItem()
         guard let window else { return }
         let url = content.fileURL
@@ -334,8 +340,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             window.subtitle = workspace.folder(of: diff.folder)?.name ?? ""
         } else if let url = content.current?.fileURL {
             window.title = url.lastPathComponent
-            let folder = workspace.entry(for: url).map(workspace.place(of:)) ?? ""
-            window.subtitle = folder.isEmpty ? rootName : folder
+            let entry = workspace.entry(for: url)
+            let folder = entry.map(workspace.place(of:)) ?? ""
+            window.subtitle = (folder.isEmpty ? rootName : folder) + (entry.map { "  ·  " + Self.dateFormat.string(from: $0.modified) } ?? "")
         } else {
             window.title = rootName
             window.subtitle = ""
@@ -350,6 +357,17 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             }
         }
     }
+
+    /// The day the title was set.
+    private var titleDay: Date?
+    /// "Today at 14:05", "20 Dec 2026 at 15:30".
+    private static let dateFormat: DateFormatter = {
+        let format = DateFormatter()
+        format.dateStyle = .medium
+        format.timeStyle = .short
+        format.doesRelativeDateFormatting = true
+        return format
+    }()
 
     /// The window's title and subtitle, as a toolbar item after the sidebar
     /// button (the real title is hidden so the toolbar can start at the

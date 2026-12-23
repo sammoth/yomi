@@ -92,7 +92,9 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
             .filter { $0.kind.isNote && (searchHits == nil || searchHits?[$0.id] != nil) }
             .sorted {
                 if searchHits != nil { return searchRanks[$0.id] ?? .max < searchRanks[$1.id] ?? .max }
-                return $0.modified > $1.modified
+                if $0.modified != $1.modified { return $0.modified > $1.modified }
+                // Committed together.
+                return $0.title.localizedStandardCompare($1.title) == .orderedAscending
             }
         tableView.reloadData()
         restoreSelection()

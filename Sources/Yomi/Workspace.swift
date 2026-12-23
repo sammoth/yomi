@@ -50,7 +50,7 @@ final class Workspace {
         for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
             NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(checkFolders), name: name, object: nil)
         }
-        NotificationCenter.default.addObserver(self, selector: #selector(checkFolders), name: NSApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(didBecomeActive), name: NSApplication.didBecomeActiveNotification, object: nil)
     }
 
     // MARK: Folders
@@ -184,6 +184,12 @@ final class Workspace {
     }
 
     @objc private func checkFolders() { folders.forEach { $0.checkAvailable() } }
+
+    /// Something may have been committed in a terminal.
+    @objc private func didBecomeActive() {
+        checkFolders()
+        folders.forEach { $0.checkDates() }
+    }
 
     private func contentChanged(_ paths: [String]) {
         if isOpening {

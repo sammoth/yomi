@@ -18,17 +18,21 @@ final class NotesFolder {
     var onChange: (([String]) -> Void)?
 
     private let scanner: FolderScanner
+    private let dates: GitDates
     private var watcher: FileWatcher?
     private let queue = DispatchQueue(label: "yomi.scan", qos: .userInitiated)
     private var pendingPaths: [String] = []
     private var isScanning = false
     private var isStale = false
+    /// Something may have changed besides what git has.
+    private var isChanged = false
     private var isClosed = false
 
     init(url: URL) {
         self.url = url
         name = url.lastPathComponent
         scanner = FolderScanner(root: url)
+        dates = GitDates(root: url)
         isMissing = !Self.exists(url)
         if !isMissing { watch() }
         scan()
@@ -61,26 +65,46 @@ final class NotesFolder {
     /// Reads the folder in the background. One scan at a time; a change
     /// during one queues exactly one more.
     func scan(paths: [String] = []) {
+        isChanged = true
+        startScan(paths)
+    }
+
+    /// After a commit, which can change the notes' dates and nothing else. The
+    /// watcher doesn't report those.
+    func checkDates() { startScan([]) }
+
+    private func startScan(_ paths: [String]) {
         guard !isClosed else { return }
         pendingPaths += paths
         if isScanning { isStale = true; return }
         isScanning = true
         let paths = pendingPaths
         pendingPaths = []
-        let (url, scanner) = (url, scanner)
+        let isChanged = isChanged
+        self.isChanged = false
+        let (url, scanner, dates) = (url, scanner, dates)
         queue.async { [weak self] in
             let isThere = Self.exists(url)
-            let result = isThere ? scanner.scan() : FolderSnapshot(root: url)
+            let files = isThere ? scanner.scan() : FolderSnapshot(root: url)
+            // The first time, a long history doesn't hold up the notes.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                guard let self, !self.isClosed, self.snapshot == nil else { return }
+                self.snapshot = files
+                self.onChange?([])
+            }
+            let result = isThere ? dates.dated(files) : files
             DispatchQueue.main.async {
                 guard let self, !self.isClosed else { return }
                 self.isScanning = false
+                let isSame = !isChanged && self.snapshot.map { $0.entries == result.entries && $0.folders == result.folders && $0.texts == result.texts } == true
+                    && self.isMissing == !isThere
                 self.snapshot = result
                 if isThere, self.isMissing { self.watch() }
                 self.isMissing = !isThere
-                self.onChange?(paths)
+                if !isSame { self.onChange?(paths) }
                 if self.isStale {
                     self.isStale = false
-                    self.scan()
+                    self.startScan([])
                 }
             }
         }

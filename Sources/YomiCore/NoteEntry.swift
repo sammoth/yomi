@@ -39,7 +39,8 @@ public struct NoteEntry: Identifiable, Hashable, Sendable {
     /// Path from the root folder, with `/` separators, e.g. `Work/Plan.md`.
     public let relativePath: String
     public let kind: NoteKind
-    public let modified: Date
+    /// The file's own date, or its last commit's: see `GitDates`.
+    public internal(set) var modified: Date
     public let size: Int
     public let title: String
     public let preview: String
