@@ -5,28 +5,92 @@ import MarkdownEngineCodeBlocks
 import MarkdownEngineLatex
 import YomiCore
 
-/// State behind the one engine editor. The editor view lives for the whole
-/// window; switching notes changes `documentId` and `text`, and the engine
+/// How markdown shows, in every tab: text size, and styled or as source.
+@MainActor
+final class MarkdownDisplay {
+    static let shared = MarkdownDisplay()
+    static let didChange = Notification.Name("YomiMarkdownDisplayDidChange")
+    var rawSource = false { didSet { if rawSource != oldValue { changed() } } }
+    var fontSize: CGFloat = EdmundTypography.fontSize { didSet { if fontSize != oldValue { changed() } } }
+    private func changed() { NotificationCenter.default.post(name: Self.didChange, object: self) }
+}
+
+/// The engine hides the `|…` of `[[Name|…]]` and saves it from an attribute
+/// on the name, or else by the link's position. In code it's not an attribute
+/// (`[[ $a || $b ]]` in a shell script looks like a link too), and undo moves
+/// text without the engine keeping count, so the end would be dropped from
+/// the file. This knows the ends for every state the text has been in, and
+/// an undo or redo always goes back to one of those.
+@MainActor
+final class HiddenLinkEnds {
+    private var ends: [Int: [String?]] = [:]
+
+    func remember(_ text: String) {
+        guard text.contains("[["), text.contains("|") else { return }
+        let (display, links) = WikiLinkService.makeDisplayState(from: text)
+        guard links.values.contains(where: { $0.id != nil }) else { return }
+        if ends.count > 20_000 { ends = [:] }
+        ends[display.hashValue] = links.sorted { $0.key.location < $1.key.location }.map(\.value.id)
+    }
+
+    /// Puts the ends back as attributes, before the engine reads the text.
+    func restore(in textView: NSTextView) {
+        guard let storage = textView.textStorage, let ends = ends[textView.string.hashValue] else { return }
+        let links = WikiLinkService.makeDisplayState(from: textView.string).metadata.keys.sorted { $0.location < $1.location }
+        guard links.count == ends.count else { return }
+        for (link, end) in zip(links, ends) {
+            guard let end else { continue }
+            // Between the brackets: `[[Name]]` or `![[Name]]`.
+            let start = (storage.string as NSString).character(at: link.location) == 0x21 ? 3 : 2
+            let name = NSRange(location: link.location + start, length: link.length - start - 2)
+            if name.length > 0 { storage.addAttribute(.wikiLinkID, value: end, range: name) }
+        }
+    }
+}
+
+/// State behind one tab's engine editor. The editor view lives as long as
+/// the tab; switching notes changes `documentId` and `text`, and the engine
 /// keeps undo history and scroll position per document.
 @MainActor
-final class MarkdownEditorModel: ObservableObject {
+final class MarkdownEditorModel: ObservableObject, TextDocumentObserver {
     @Published var text: String = "" {
-        didSet { if text != oldValue, text != savedText { autosaver.schedule() } }
+        didSet {
+            guard text != oldValue else { return }
+            linkEnds.remember(text)
+            if !isTakingDocumentText { document?.edit(text, from: self) }
+        }
     }
+    let linkEnds = HiddenLinkEnds()
+    /// The note, shared with other tabs showing it.
+    private var document: TextDocument?
+    private var isTakingDocumentText = false
+    /// Runs the text's replacement when the note changed elsewhere (another
+    /// tab, or on disk); the controller keeps the caret and scroll position.
+    var onOutsideChange: ((_ replaceText: () -> Void) -> Void)?
     @Published private(set) var documentId: String = ""
     @Published private(set) var configuration: MarkdownEditorConfiguration = .default
-    @Published var rawSource = false { didSet { rebuildConfiguration() } }
-    @Published var fontSize: CGFloat = EdmundTypography.fontSize { didSet { rebuildConfiguration() } }
+    @Published private(set) var fontSize = MarkdownDisplay.shared.fontSize
     /// The body font, from Settings (serif or sans).
     @Published private(set) var fontName = Settings.fontStyle.fontName
 
-    private(set) var url: URL?
-    private(set) var savedText: String = ""
+    var url: URL? { document?.url }
+
+    /// SwiftUI rebuilds the editor when its view moves to another pane; under
+    /// this key the engine hands the old one back, with its caret and undo
+    /// history. The engine never lets go of an editor it has kept, so a
+    /// closed tab's key (and editor) goes to the next new tab.
+    let editorKey = MarkdownEditorModel.freeKeys.popLast() ?? {
+        MarkdownEditorModel.keyCount += 1
+        return MarkdownEditorModel.keyCount
+    }()
+    private static var freeKeys: [Int] = []
+    private static var keyCount = 0
     var onOpenLink: ((String) -> Void)?
 
     private let workspace: Workspace
-    private lazy var autosaver = Autosaver { [weak self] in self?.save() }
     private var servicesVersion = 0
+    /// Kept clear each side of the text when the pane is narrower than the column.
+    static let margin: CGFloat = 20
     private let highlighter = HighlightJSBridge()
     private let latex = SwiftMathBridge()
 
@@ -37,40 +101,39 @@ final class MarkdownEditorModel: ObservableObject {
         rebuildConfiguration()
     }
 
-    var isDirty: Bool { text != savedText }
-
     func load(_ url: URL) {
-        autosaver.flush()
-        let contents = readText(url) ?? ""
-        self.url = url
-        rebuildConfiguration()
-        savedText = contents
-        documentId = url.path
-        text = contents
-    }
-
-    func save() {
-        autosaver.cancel()
-        guard let url, isDirty else { return }
-        do {
-            try workspace.write(text, to: url)
-            savedText = text
-        } catch {
-            NSLog("Yomi: saving \(url.path) failed: \(error)")
+        let next = workspace.textDocuments.document(for: url)
+        if next !== document {
+            document?.removeObserver(self)
+            document = next
+            next.addObserver(self)
         }
+        rebuildConfiguration()
+        documentId = url.path
+        takeDocumentText()
     }
 
-    func flush() { autosaver.flush() }
-
-    /// Reload from disk when there are no unsaved edits. Disk content equal
-    /// to the editor (our own save) is a no-op.
-    func fileMayHaveChanged() {
-        guard let url, let disk = readText(url) else { return }
-        if disk == text { savedText = disk; return }
-        guard !isDirty else { return }
-        savedText = disk
-        text = disk
+    func close() {
+        document?.removeObserver(self)
+        document = nil
+        // Once this tab's own editor is gone.
+        let key = editorKey
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MainActor.assumeIsolated { Self.freeKeys.append(key) } }
     }
+
+    private func takeDocumentText() {
+        guard let document, document.text != text else { return }
+        isTakingDocumentText = true
+        text = document.text
+        isTakingDocumentText = false
+    }
+
+    func textDocument(_ document: TextDocument, didChange change: TextChange) {
+        if let onOutsideChange { onOutsideChange(takeDocumentText) } else { takeDocumentText() }
+    }
+
+    func flush() { document?.flush() }
+    func fileMayHaveChanged() { document?.fileMayHaveChanged() }
 
     /// Link and image lookups depend on which files exist. Rebuild them only
     /// when that set changes, since a new fingerprint restyles the document.
@@ -102,7 +165,7 @@ final class MarkdownEditorModel: ObservableObject {
         )
         config.extensions = [HighlightExtension(), StrikethroughExtension(), ContainerExtension()]
         config.directives = [FontDirective(), ColorDirective()]
-        config.rawSourceMode = rawSource
+        config.rawSourceMode = MarkdownDisplay.shared.rawSource
         EdmundTypography.apply(to: &config, fontSize: fontSize, fontName: Settings.fontStyle.fontName)
         config.theme.bodyText = Theme.text
         config.theme.strikethroughColor = Theme.text
@@ -112,6 +175,7 @@ final class MarkdownEditorModel: ObservableObject {
         // The engine's centred reading column (content such as wide tables
         // can still extend past it).
         config.readingWidth = Settings.columnWidth
+        config.textInsets.horizontal = Self.margin
         config.spellChecking.continuousSpellChecking = appliedSpelling.checkSpelling
         config.spellChecking.grammarChecking = appliedSpelling.checkGrammar
         config.spellChecking.automaticSpellingCorrection = appliedSpelling.correctSpelling
@@ -141,6 +205,11 @@ final class MarkdownEditorModel: ObservableObject {
         appliedSpelling = spelling
         rebuildConfiguration()
         Settings.spelling = spelling
+    }
+
+    func displayChanged() {
+        fontSize = MarkdownDisplay.shared.fontSize
+        rebuildConfiguration()
     }
 
     /// Settings changed: new configuration now; a rebuild (if needed) once
@@ -180,6 +249,7 @@ struct MarkdownEditorView: View {
             fontName: model.fontName,
             fontSize: model.fontSize,
             documentId: model.documentId,
+            parkingKey: "\(model.editorKey)-\(model.viewIdentity)",
             onLinkClick: { link in model.onOpenLink?(link) },
             onSpellCheckingPolicyChanged: { policy in model.spellingChangedInEditor(policy) }
         )
@@ -194,6 +264,12 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
     init(workspace: Workspace) {
         model = MarkdownEditorModel(workspace: workspace)
         super.init(nibName: nil, bundle: nil)
+        model.onOutsideChange = { [weak self] replaceText in self?.keepingPosition(replaceText) ?? replaceText() }
+        NotificationCenter.default.addObserver(self, selector: #selector(displayChanged),
+                                               name: MarkdownDisplay.didChange, object: nil)
+        for name in [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(undoneOrRedone(_:)), name: name, object: nil)
+        }
         // From the start, not when the view loads: a change made before then
         // (spelling toggled in another view) must still reach the model.
         NotificationCenter.default.addObserver(self, selector: #selector(settingsChanged),
@@ -210,8 +286,115 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
         model.settingsChanged()
     }
 
+    @objc private func displayChanged() {
+        model.displayChanged()
+    }
+
+    /// The engine doesn't report the text an undo or redo leaves (it would
+    /// next be saved after more typing). Have it look again.
+    @objc private func undoneOrRedone(_ notification: Notification) {
+        guard isViewLoaded, let textView = SearchHighlight.findTextView(in: view),
+              textView.undoManager === notification.object as? UndoManager else { return }
+        DispatchQueue.main.async { [weak self] in
+            self?.model.linkEnds.restore(in: textView)
+            textView.didChangeText()
+        }
+    }
+
+    /// In a pane narrower than the reading column, the text wraps to the
+    /// pane instead of being cut off. (The engine sets its wrap width once,
+    /// and a new editor would lose the caret and undo history.)
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        fitColumn()
+    }
+
+    private func fitColumn() {
+        guard let textView = SearchHighlight.findTextView(in: view), let container = textView.textContainer, view.bounds.width > 0 else { return }
+        let width = min(Settings.columnWidth, max(120, (view.bounds.width - 2 * MarkdownEditorModel.margin).rounded(.down)))
+        guard abs(container.size.width - width) > 0.5 else { return }
+        container.size = NSSize(width: width, height: container.size.height)
+        // The engine measures the note's height when its viewport changes.
+        if let clip = textView.enclosingScrollView?.contentView {
+            NotificationCenter.default.post(name: NSView.frameDidChangeNotification, object: clip)
+        }
+    }
+
+    // MARK: Changes made elsewhere
+
+    /// Where the reader was: the text shown, the selection in it, and which
+    /// character was at the top of the view, how far below the edge.
+    private struct Position {
+        var text: String
+        var selection: NSRange
+        var top: Int
+        var topOffset: CGFloat
+    }
+    /// Waiting for the engine to show changed text.
+    private var positionToRestore: Position?
+    private var restoreGeneration = 0
+
+    /// The engine replaces all its text when the note changes outside it,
+    /// moving the caret and scrolling to the top. Put both back, moved along
+    /// with the text around them.
+    private func keepingPosition(_ replaceText: () -> Void) {
+        if positionToRestore == nil { positionToRestore = position() }
+        replaceText()
+        guard positionToRestore != nil else { return }
+        restoreGeneration += 1
+        // Usually at once, before anything draws; hidden tabs catch up when
+        // they're next shown.
+        view.layoutSubtreeIfNeeded()
+        restorePosition(generation: restoreGeneration, tries: 0)
+    }
+
+    private func position() -> Position? {
+        guard isViewLoaded, let textView = SearchHighlight.findTextView(in: view), let clip = textView.enclosingScrollView?.contentView,
+              let document = clip.documentView else { return nil }
+        let top = clip.bounds.origin
+        let index = textView.characterIndexForInsertion(at: NSPoint(x: textView.textContainerOrigin.x + 1, y: textView.convert(top, from: document).y + 1))
+        let y = SearchHighlight.lineRect(NSRange(location: index, length: 0), in: textView)
+            .map { textView.convert($0, to: document).minY } ?? top.y
+        return Position(text: textView.string, selection: textView.selectedRange(), top: index, topOffset: y - top.y)
+    }
+
+    private func restorePosition(generation: Int, tries: Int) {
+        guard generation == restoreGeneration, let position = positionToRestore else { return }
+        guard view.window != nil else { return }
+        if let textView = SearchHighlight.findTextView(in: view), Self.sameNote(textView.string, model.text) {
+            positionToRestore = nil
+            let change = TextChange.between(position.text, textView.string)
+            func moved(_ range: NSRange) -> NSRange { change?.map(range) ?? range }
+            textView.setSelectedRange(moved(position.selection))
+            let top = moved(NSRange(location: position.top, length: 0))
+            guard let scroll = textView.enclosingScrollView, let document = scroll.documentView,
+                  let rect = SearchHighlight.lineRect(top, in: textView) else { return }
+            let clip = scroll.contentView
+            let y = textView.convert(rect, to: document).minY - position.topOffset
+            clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: max(-scroll.contentInsets.top, min(y, document.frame.height - clip.bounds.height))))
+            scroll.reflectScrolledClipView(clip)
+            if ProcessInfo.processInfo.environment["YOMI_DEBUG"] != nil {
+                NSLog("Yomi: kept position after an outside change (tries=\(tries) caret=\(textView.selectedRange().location) y=\(clip.bounds.origin.y))")
+            }
+            return
+        }
+        guard tries < 25 else { positionToRestore = nil; return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
+            MainActor.assumeIsolated { self?.restorePosition(generation: generation, tries: tries + 1) }
+        }
+    }
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        restorePosition(generation: restoreGeneration, tries: 0)
+    }
+
     var fileURL: URL? { model.url }
-    func load(_ url: URL) { model.load(url) }
+    func load(_ url: URL) {
+        positionToRestore = nil
+        model.load(url)
+    }
+    func close() { model.close() }
     func flush() { model.flush() }
     func fileMayHaveChanged() { model.fileMayHaveChanged() }
 
@@ -228,6 +411,7 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
             if ProcessInfo.processInfo.environment["YOMI_DEBUG"] != nil {
                 NSLog("Yomi: markdown ready after \(tries) tries")
             }
+            fitColumn()
             ready()
             return
         }
@@ -248,15 +432,31 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
     func visibilityChanged(_ visible: Bool) {
         guard visible, let textView = SearchHighlight.findTextView(in: view) else { return }
         SearchHighlight.redraw(textView)
+        if let waiting = unplacedCaret {
+            unplacedCaret = nil
+            // Once it's laid out.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, waiting.url == self.model.url else { return }
+                self.view.layoutSubtreeIfNeeded()
+                self.placeCaret(waiting.caret, atFraction: waiting.fraction)
+            }
+        }
     }
 
     /// Once the note's text is in the editor (as for search jumps).
     func placeCaret(_ caret: TextCaret, atFraction fraction: Double) {
+        let url = model.url
+        unplacedCaret = (caret, fraction, url)
         whenReady { [weak self] in
-            guard let self, let textView = SearchHighlight.findTextView(in: self.view) else { return }
+            guard let self, self.model.url == url, let textView = SearchHighlight.findTextView(in: self.view),
+                  Self.sameNote(textView.string, self.model.text) else { return }
+            if !self.view.isHiddenOrHasHiddenAncestor { self.unplacedCaret = nil }
             SearchHighlight.place(caret, in: textView, atFraction: fraction)
         }
     }
+    /// In a tab that isn't selected the text may only arrive once it is, and
+    /// the size it has there can differ: placed (again) when it's shown.
+    private var unplacedCaret: (caret: TextCaret, fraction: Double, url: URL?)?
 
     func focusEditor() {
         if let textView = SearchHighlight.findTextView(in: view) { view.window?.makeFirstResponder(textView) }

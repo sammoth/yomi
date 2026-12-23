@@ -23,8 +23,11 @@ final class NeovimSession: NSObject {
     /// One open msgpack-RPC connection to Neovim's socket (used on `queue`).
     private let rpc: NeovimRPC
 
+    private static var count = 0
+
     override init() {
-        socketPath = (NSTemporaryDirectory() as NSString).appendingPathComponent("yomi-nvim-\(getpid()).sock")
+        Self.count += 1
+        socketPath = (NSTemporaryDirectory() as NSString).appendingPathComponent("yomi-nvim-\(getpid())-\(Self.count).sock")
         rpc = NeovimRPC(socketPath: socketPath)
         super.init()
     }
@@ -132,7 +135,11 @@ final class NeovimSession: NSObject {
     /// Opens a file in the running Neovim (or starts it on that file).
     func edit(_ url: URL, in folder: URL, cursor: TextCaret? = nil) {
         guard isRunning else { start(in: folder, file: url, cursor: cursor); return }
-        send("execute('edit '.fnameescape(\(Self.vimString(url.path))))")
+        // A buffer that already matches the file is only switched to: `:edit`
+        // would read it again, which counts as a change to undo.
+        let path = Self.vimString(url.path)
+        let matches = "n > 0 && bufloaded(n) && filereadable(\(path)) && getbufline(n, 1, '$') ==# readfile(\(path))"
+        send("call({n -> execute(\(matches) ? 'buffer '.n : 'edit '.fnameescape(\(path)))}, [\(Self.buffer(of: url))])")
         if let cursor {
             send("cursor(\(cursor.line + 1), \(cursor.byteColumn + 1)) + execute('normal! zz')")
         }
@@ -142,6 +149,40 @@ final class NeovimSession: NSObject {
     func saveAll(then completion: @escaping @MainActor () -> Void) {
         guard isRunning else { completion(); return }
         send("execute('silent! wall')", then: { _ in completion() })
+    }
+
+    /// Saves everything and drops this file's buffer, so another Neovim can
+    /// open it without finding this one's swap file.
+    func release(_ url: URL, then completion: @escaping @MainActor () -> Void) {
+        guard isRunning else { completion(); return }
+        let buffer = Self.buffer(of: url)
+        send("\(buffer) ? execute('silent! wall | silent! bwipeout '.\(buffer)) : ''") { _ in completion() }
+    }
+
+    /// Where this Neovim has a file.
+    enum Holding: String {
+        /// Not at all, or only in a buffer no window shows.
+        case hidden
+        case shown
+        /// It has changes that couldn't be saved (a read-only file, say).
+        case unsaved
+    }
+
+    /// Saves everything, then says whether this Neovim has the file.
+    func saveAndFind(_ url: URL, then completion: @escaping @MainActor (Holding) -> Void) {
+        guard isRunning else { completion(.hidden); return }
+        send("execute('silent! wall')")
+        let answer = "{n -> n == 0 ? 'hidden' : getbufvar(n, '&modified') ? 'unsaved' : empty(win_findbuf(n)) ? 'hidden' : 'shown'}"
+        send("call(\(answer), [\(Self.buffer(of: url))])") { [weak self] output in
+            // No answer: it's gone, or it can't be relied on to have saved.
+            completion(output.flatMap(Holding.init) ?? (self?.isRunning == true ? .unsaved : .hidden))
+        }
+    }
+
+    /// An expression for the number of a file's buffer, 0 if there's none.
+    /// Compares whole paths: `bufnr` takes its argument as a pattern.
+    private static func buffer(of url: URL) -> String {
+        "get(filter(range(1, bufnr('$')), {_, n -> bufexists(n) && resolve(fnamemodify(bufname(n), ':p')) ==# resolve(\(vimString(url.path)))}), 0, 0)"
     }
 
     /// The file in the current window, if it's a real file.

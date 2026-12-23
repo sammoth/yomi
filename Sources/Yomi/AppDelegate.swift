@@ -33,19 +33,22 @@ final class AppDelegate: GhosttyUI.AppDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationWillResignActive(_ notification: Notification) {
-        windowController?.content.flush()
+        workspace.flushDocuments()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        windowController?.content.flush()
+        workspace.flushDocuments()
         // Neovim saves its buffers first, so the final commit includes them.
-        windowController?.stopNeovim()
+        windowController?.panes.neovims.stopAll()
         windowController?.git.commitBeforeQuit()
     }
 
     @objc func showSettings(_ sender: Any?) {
         SettingsWindowController.shared.showWindow(nil)
     }
+
+    /// ⌘W in a window without tabs (Settings).
+    @objc func closeTab(_ sender: Any?) { NSApp.keyWindow?.performClose(sender) }
 
     // MARK: Folder
 
@@ -62,7 +65,7 @@ final class AppDelegate: GhosttyUI.AppDelegate {
     }
 
     func open(root: URL) {
-        windowController?.content.flush()
+        workspace.flushDocuments()
         windowController?.rootDidChange()
         workspace.open(root: root)
     }
@@ -99,6 +102,7 @@ enum MainMenu {
         app.addItem(withTitle: "Quit Yomi", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
         let file = submenu(in: main, title: "File")
+        file.addItem(withTitle: "New Tab", action: #selector(MainWindowController.newTab(_:)), keyEquivalent: "t")
         file.addItem(withTitle: "New Note", action: #selector(MainWindowController.newNote(_:)), keyEquivalent: "n")
         file.addItem(withTitle: "New Plain Text Note", action: #selector(MainWindowController.newPlainTextNote(_:)), keyEquivalent: "")
         file.addItem(withTitle: "New Rich Text Note", action: #selector(MainWindowController.newRichTextNote(_:)), keyEquivalent: "")
@@ -109,7 +113,8 @@ enum MainMenu {
         file.addItem(withTitle: "Move to Trash", action: #selector(MainWindowController.trashCurrent(_:)), keyEquivalent: "")
         file.addItem(item("Show in Finder", #selector(MainWindowController.revealInFinder(_:)), "r", [.command, .shift]))
         file.addItem(.separator())
-        file.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        file.addItem(withTitle: "Close Tab", action: #selector(MainWindowController.closeTab(_:)), keyEquivalent: "w")
+        file.addItem(item("Close Window", #selector(NSWindow.performClose(_:)), "w", [.command, .shift]))
 
         let edit = submenu(in: main, title: "Edit")
         edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
@@ -151,6 +156,16 @@ enum MainMenu {
         view.addItem(withTitle: "Edit in Neovim", action: #selector(MainWindowController.toggleNeovim(_:)), keyEquivalent: "e")
         view.addItem(item("Show Markdown Source", #selector(MainWindowController.toggleRawSource(_:)), "m", [.command, .shift]))
         view.addItem(.separator())
+        view.addItem(withTitle: "Split Right", action: #selector(MainWindowController.splitRight(_:)), keyEquivalent: "d")
+        view.addItem(item("Split Down", #selector(MainWindowController.splitDown(_:)), "d", [.command, .shift]))
+        let panes = NSMenu(title: "Go to Pane")
+        view.addItem(withTitle: "Go to Pane", action: nil, keyEquivalent: "").submenu = panes
+        func arrow(_ key: Int) -> String { String(UnicodeScalar(UInt32(key))!) }
+        panes.addItem(item("Left", #selector(MainWindowController.focusPaneLeft(_:)), arrow(NSLeftArrowFunctionKey), [.command, .option]))
+        panes.addItem(item("Right", #selector(MainWindowController.focusPaneRight(_:)), arrow(NSRightArrowFunctionKey), [.command, .option]))
+        panes.addItem(item("Above", #selector(MainWindowController.focusPaneAbove(_:)), arrow(NSUpArrowFunctionKey), [.command, .option]))
+        panes.addItem(item("Below", #selector(MainWindowController.focusPaneBelow(_:)), arrow(NSDownArrowFunctionKey), [.command, .option]))
+        view.addItem(.separator())
         view.addItem(withTitle: "Actual Size", action: #selector(MainWindowController.makeTextStandardSize(_:)), keyEquivalent: "0")
         view.addItem(withTitle: "Zoom In", action: #selector(MainWindowController.makeTextLarger(_:)), keyEquivalent: "+")
         view.addItem(withTitle: "Zoom Out", action: #selector(MainWindowController.makeTextSmaller(_:)), keyEquivalent: "-")
@@ -165,6 +180,9 @@ enum MainMenu {
         let window = submenu(in: main, title: "Window")
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         window.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        window.addItem(.separator())
+        window.addItem(item("Show Previous Tab", #selector(MainWindowController.selectPreviousTab(_:)), "[", [.command, .shift]))
+        window.addItem(item("Show Next Tab", #selector(MainWindowController.selectNextTab(_:)), "]", [.command, .shift]))
         NSApp.windowsMenu = window
 
         return main

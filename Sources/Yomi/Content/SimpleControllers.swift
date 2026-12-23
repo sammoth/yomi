@@ -1,14 +1,14 @@
 import AppKit
 import Quartz
+import YomiCore
 
 /// Plain text in a monospaced `NSTextView`, saved automatically.
 @MainActor
 final class PlainTextController: NSViewController, NoteContentController, NSTextViewDelegate {
-    private(set) var fileURL: URL?
     private let workspace: Workspace
-    private var textView: NSTextView!
-    private var savedText = ""
-    private lazy var autosaver = Autosaver { [weak self] in self?.save() }
+    private var textView: SpellingTextView!
+
+    var fileURL: URL? { textView?.document?.url }
 
     init(workspace: Workspace) {
         self.workspace = workspace
@@ -18,12 +18,12 @@ final class PlainTextController: NSViewController, NoteContentController, NSText
     required init?(coder: NSCoder) { fatalError() }
 
     override func loadView() {
-        let scroll = SpellingTextView.scrollableTextView()
-        textView = scroll.documentView as? NSTextView
-        textView.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+        let scroll: NSScrollView
+        (scroll, textView) = SpellingTextView.inScrollView()
         textView.backgroundColor = Theme.background
         textView.textContainerInset = NSSize(width: 24, height: 20)
         textView.isRichText = false
+        textView.typingAttributes = StorageDocument.plainAttributes
         textView.allowsUndo = true
         textView.usesFindBar = true
         textView.isIncrementalSearchingEnabled = true
@@ -35,38 +35,19 @@ final class PlainTextController: NSViewController, NoteContentController, NSText
 
     func load(_ url: URL) {
         _ = view
-        autosaver.flush()
-        fileURL = url
-        savedText = readText(url) ?? ""
-        textView.string = savedText
-        textView.undoManager?.removeAllActions()
-        textView.setSelectedRange(NSRange(location: 0, length: 0))
-        textView.scrollToBeginningOfDocument(nil)
+        flush()
+        textView.show(workspace.storageDocuments.document(for: url))
+        textView.typingAttributes = StorageDocument.plainAttributes
     }
 
-    func textDidChange(_ notification: Notification) { autosaver.schedule() }
+    func undoManager(for view: NSTextView) -> UndoManager? { textView.document?.undoManager }
+    func textDidChange(_ notification: Notification) { textView.document?.edited(in: textView) }
 
-    private func save() {
-        guard let fileURL, textView.string != savedText else { return }
-        let text = textView.string
-        do {
-            try workspace.write(text, to: fileURL)
-            savedText = text
-        } catch {
-            NSLog("Yomi: saving \(fileURL.path) failed: \(error)")
-        }
-    }
-
-    func flush() { autosaver.flush() }
-
-    func fileMayHaveChanged() {
-        guard let fileURL, let disk = readText(fileURL) else { return }
-        if disk == textView.string { savedText = disk; return }
-        guard textView.string == savedText else { return }
-        savedText = disk
-        let selection = textView.selectedRanges
-        textView.string = disk
-        textView.selectedRanges = selection.filter { $0.rangeValue.upperBound <= (disk as NSString).length }
+    func flush() { textView?.document?.flush() }
+    func fileMayHaveChanged() { textView.document?.fileMayHaveChanged() }
+    func close() {
+        flush()
+        textView?.show(nil)
     }
 
     func reveal(line: Int?, terms: [String], scroll: Bool) {
@@ -98,7 +79,21 @@ final class QuickLookController: NSViewController, NoteContentController {
     private var preview: QLPreviewView?
 
     override func loadView() {
-        view = NSView()
+        let container = Container()
+        container.onReturn = { [weak self] in self?.replacePreview() }
+        view = container
+    }
+
+    /// Reports when it's back in a window (its tab was selected again): the
+    /// preview closed itself on leaving.
+    private final class Container: NSView {
+        var onReturn: (() -> Void)?
+        private var left = false
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window == nil { left = true } else if left { left = false; onReturn?() }
+        }
     }
 
     func load(_ url: URL) {

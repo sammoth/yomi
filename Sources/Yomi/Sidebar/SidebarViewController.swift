@@ -10,6 +10,8 @@ protocol FileActions: AnyObject {
     func rename(_ url: URL)
     func trash(_ urls: [URL])
     func reveal(_ url: URL)
+    func openInNewTab(_ url: URL)
+    func openToTheRight(_ url: URL)
     func transfer(_ urls: [URL], into folder: URL, copy: Bool)
 }
 

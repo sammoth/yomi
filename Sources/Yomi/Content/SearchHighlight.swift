@@ -61,16 +61,11 @@ enum SearchHighlight {
     }
 
     /// Scrolls so the range's line sits at `fraction` of the visible height
-    /// (0 top, 0.5 middle). False if the text view isn't TextKit 2.
+    /// (0 top, 0.5 middle). False if it can't be laid out.
     @discardableResult
     static func scroll(_ range: NSRange, in textView: NSTextView, toFraction fraction: Double) -> Bool {
-        guard let layout = textView.textLayoutManager, let content = layout.textContentManager,
-              let textRange = textRange(range, in: content),
+        guard let rect = lineRect(range, in: textView),
               let scrollView = textView.enclosingScrollView, let document = scrollView.documentView else { return false }
-        layout.ensureLayout(for: NSTextRange(location: layout.documentRange.location, end: textRange.endLocation) ?? textRange)
-        guard let fragment = layout.textLayoutFragment(for: textRange.location) else { return false }
-        let origin = textView.textContainerOrigin
-        let rect = fragment.layoutFragmentFrame.offsetBy(dx: origin.x, dy: origin.y)
         // TextKit 2 grows a plain text view only as it lays text out, so
         // right after loading it's about a screen tall and the scroll would
         // be clamped to the top. (The markdown editor sizes its own document.)
@@ -83,6 +78,31 @@ enum SearchHighlight {
         clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: y))
         scrollView.reflectScrolledClipView(clip)
         return true
+    }
+
+    /// How far down the visible part of the text the caret's line is (0 top,
+    /// 1 bottom); nil if it's scrolled out of sight.
+    static func visibleCaretFraction(in textView: NSTextView) -> Double? {
+        guard let clip = textView.enclosingScrollView?.contentView, let document = clip.documentView,
+              let rect = lineRect(NSRange(location: textView.selectedRange().location, length: 0), in: textView) else { return nil }
+        let y = textView.convert(rect, to: document).midY - clip.bounds.minY
+        return y >= 0 && y <= clip.bounds.height ? y / clip.bounds.height : nil
+    }
+
+    /// Where a range's first line is in the text view, once everything up to
+    /// it is laid out. (In TextKit 2, the paragraph it's in.)
+    static func lineRect(_ range: NSRange, in textView: NSTextView) -> NSRect? {
+        let origin = textView.textContainerOrigin
+        if let layout = textView.textLayoutManager, let content = layout.textContentManager {
+            guard let textRange = textRange(range, in: content) else { return nil }
+            layout.ensureLayout(for: NSTextRange(location: layout.documentRange.location, end: textRange.endLocation) ?? textRange)
+            return layout.textLayoutFragment(for: textRange.location)?.layoutFragmentFrame.offsetBy(dx: origin.x, dy: origin.y)
+        }
+        guard let layout = textView.layoutManager, let length = textView.textStorage?.length, range.upperBound <= length else { return nil }
+        layout.ensureLayout(forCharacterRange: NSRange(location: 0, length: range.upperBound))
+        let glyph = layout.glyphIndexForCharacter(at: range.location)
+        let rect = glyph < layout.numberOfGlyphs ? layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil) : layout.extraLineFragmentRect
+        return rect.offsetBy(dx: origin.x, dy: origin.y)
     }
 
     /// Puts the caret at `caret` (line plus UTF-8 byte column, as Neovim
@@ -104,8 +124,17 @@ enum SearchHighlight {
 
     /// How many highlight runs the text view is currently drawing (debugging).
     static func countHighlights(in textView: NSTextView) -> Int {
-        guard let layout = textView.textLayoutManager else { return -1 }
         var count = 0
+        guard let layout = textView.textLayoutManager else {
+            guard let layout = textView.layoutManager, let length = textView.textStorage?.length else { return -1 }
+            var location = 0
+            while location < length {
+                var run = NSRange()
+                if layout.temporaryAttribute(.backgroundColor, atCharacterIndex: location, effectiveRange: &run) != nil { count += 1 }
+                location = max(location + 1, run.upperBound)
+            }
+            return count
+        }
         layout.enumerateRenderingAttributes(from: layout.documentRange.location, reverse: false) { _, attributes, _ in
             if attributes[.backgroundColor] != nil { count += 1 }
             return true

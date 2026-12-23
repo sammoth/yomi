@@ -351,6 +351,11 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+        if let node = clickedNode, !node.isFolder {
+            menu.addItem(withTitle: "Open in New Tab", action: #selector(openInNewTabClicked), keyEquivalent: "").target = self
+            menu.addItem(withTitle: "Open to the Right", action: #selector(openToTheRightClicked), keyEquivalent: "").target = self
+            menu.addItem(.separator())
+        }
         menu.addItem(withTitle: "New Note", action: #selector(newNoteClicked), keyEquivalent: "").target = self
         menu.addItem(withTitle: "New Plain Text Note", action: #selector(newPlainTextClicked), keyEquivalent: "").target = self
         menu.addItem(withTitle: "New Rich Text Note", action: #selector(newRichTextClicked), keyEquivalent: "").target = self
@@ -363,6 +368,8 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         menu.addItem(withTitle: "Move to Trash", action: #selector(trashClicked), keyEquivalent: "").target = self
     }
 
+    @objc private func openInNewTabClicked() { if let node = clickedNode { actions?.openInNewTab(node.url) } }
+    @objc private func openToTheRightClicked() { if let node = clickedNode { actions?.openToTheRight(node.url) } }
     @objc private func newNoteClicked() { actions?.newNote(in: clickedFolder, kind: .markdown) }
     @objc private func newPlainTextClicked() { actions?.newNote(in: clickedFolder, kind: .plainText) }
     @objc private func newRichTextClicked() { actions?.newNote(in: clickedFolder, kind: .richText) }

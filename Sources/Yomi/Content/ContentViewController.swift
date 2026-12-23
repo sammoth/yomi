@@ -1,20 +1,35 @@
 import AppKit
 import YomiCore
 
-/// The main pane: shows the open file with the controller for its kind.
-/// Controllers are created once and reused, so the markdown editor keeps
-/// its per-note undo and scroll state across switches.
-///
-/// Every view sits below the title bar (inside the safe area), so nothing
-/// scrolls under it and the bar stays plain.
+/// What a tab's content needs from the window around it.
+@MainActor
+protocol ContentHost: AnyObject {
+    /// The sidebar's search, highlighted in every note.
+    var searchTerms: [String] { get }
+    var neovims: NeovimPool { get }
+    /// The tab shows something else: another file, Neovim, results, nothing.
+    func contentChanged(_ content: ContentViewController)
+    /// A note was closed or replaced: a good moment to commit its edits.
+    func contentLeftNote(_ content: ContentViewController)
+    /// The tab's file is gone from disk.
+    func contentFileVanished(_ content: ContentViewController)
+    /// The user followed a link, or picked a search result.
+    func content(_ content: ContentViewController, open url: URL, line: Int?)
+}
+
+/// One tab: shows its file with the controller for that kind of file, or
+/// Neovim, or the search results. Controllers are created once and reused,
+/// so the markdown editor keeps its per-note undo and scroll state across
+/// switches.
 ///
 /// Switching is atomic on screen: every controller's view stays in the
-/// window (hidden when not shown), a file loads into its view while that
-/// view is hidden, and the pane swaps views only once it's ready. Until
+/// tab (hidden when not shown), a file loads into its view while that
+/// view is hidden, and the tab swaps views only once it's ready. Until
 /// then the previous file stays visible.
 @MainActor
 final class ContentViewController: NSViewController {
     private let workspace: Workspace
+    private weak var host: ContentHost?
     /// The controller for the open file. Changes as soon as a file opens,
     /// so saving, titles and search act on the new file straight away.
     private(set) var current: NoteContentController?
@@ -25,35 +40,33 @@ final class ContentViewController: NSViewController {
     /// Give the current editor keyboard focus once it's on screen.
     private var focusWhenDisplayed = false
 
-    /// Focuses the current editor now if it's on screen, else when it is
-    /// (a hidden view can't take focus). Opening anything else cancels it.
-    func focusCurrentEditor() {
-        if let current, current === displayed {
-            current.focusEditor()
-        } else {
-            focusWhenDisplayed = true
-        }
-    }
-    var onOpenNote: ((URL) -> Void)?
-
     private lazy var markdown: MarkdownEditorController = {
         let controller = MarkdownEditorController(workspace: workspace)
         controller.model.onOpenLink = { [weak self] link in self?.openLink(link) }
         return controller
     }()
     private lazy var plainText = PlainTextController(workspace: workspace)
-    private lazy var richText = RichTextController()
+    private lazy var richText = RichTextController(workspace: workspace)
     private lazy var web: WebController = {
         let controller = WebController(workspace: workspace)
-        controller.onOpenFile = { [weak self] url in self?.onOpenNote?(url) }
+        controller.onOpenFile = { [weak self] url in self.map { $0.host?.content($0, open: url, line: nil) } }
         return controller
     }()
-    private(set) lazy var image = ImageController()
+    private lazy var image = ImageController()
     private lazy var pdf = PDFController()
     private lazy var quickLook = QuickLookController()
-    private(set) lazy var results = SearchResultsController()
+    private(set) lazy var results: SearchResultsController = {
+        let controller = SearchResultsController()
+        controller.onOpen = { [weak self] url, line in self.map { $0.host?.content($0, open: url, line: line) } }
+        return controller
+    }()
     /// The file that was open before the search results replaced it.
     private(set) var fileBeforeResults: URL?
+    /// The Neovim this tab has, from when it's asked for until another view
+    /// has replaced it on screen.
+    private(set) var neovim: NeovimController?
+    /// Called once this tab has given its Neovim back.
+    private var onNeovimGone: [@MainActor () -> Void] = []
 
     private let emptyLabel: NSTextField = {
         let label = NSTextField(labelWithString: "No note selected")
@@ -63,8 +76,9 @@ final class ContentViewController: NSViewController {
         return label
     }()
 
-    init(workspace: Workspace) {
+    init(workspace: Workspace, host: ContentHost) {
         self.workspace = workspace
+        self.host = host
         super.init(nibName: nil, bundle: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(workspaceDidChange),
                                                name: Workspace.didChange, object: workspace)
@@ -73,7 +87,7 @@ final class ContentViewController: NSViewController {
     required init?(coder: NSCoder) { fatalError() }
 
     override func loadView() {
-        let root = NSView()
+        let root = ThemedBackgroundView()
         emptyLabel.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(emptyLabel)
         NSLayoutConstraint.activate([
@@ -83,11 +97,52 @@ final class ContentViewController: NSViewController {
         view = root
     }
 
-    var markdownModel: MarkdownEditorModel { markdown.model }
+    // MARK: State
 
-    func open(_ url: URL) {
+    var isShowingResults: Bool { current is SearchResultsController }
+    var isShowingNeovim: Bool { current is NeovimController }
+    var isEmpty: Bool { current == nil }
+    var imageController: ImageController? { current as? ImageController }
+
+    /// The note this tab is on, also behind the search results.
+    var fileURL: URL? { isShowingResults ? fileBeforeResults : current?.fileURL }
+
+    func isShowing(_ url: URL) -> Bool {
+        !isShowingResults && current?.fileURL?.standardizedFileURL.path == url.standardizedFileURL.path
+    }
+
+    /// Focuses the current editor now if it's on screen, else when it is
+    /// (a hidden view can't take focus). Opening anything else cancels it.
+    func focusCurrentEditor() {
+        if let current, current === displayed {
+            current.focusEditor()
+        } else {
+            focusWhenDisplayed = true
+        }
+    }
+
+    // MARK: Opening
+
+    /// Shows a file, in Neovim if that's what the tab is showing. While
+    /// searching, terms are highlighted and it scrolls to `line` or the
+    /// first match.
+    func open(_ url: URL, line: Int? = nil) {
+        if isShowingNeovim {
+            editInNeovim(url, line: line)
+            return
+        }
+        let previous = current?.fileURL
+        load(url)
+        if previous != nil, previous != current?.fileURL { host?.contentLeftNote(self) }
+        let terms = host?.searchTerms ?? []
+        if !terms.isEmpty || line != nil { current?.reveal(line: line, terms: terms, scroll: true) }
+        host?.contentChanged(self)
+    }
+
+    /// Shows a file in Yomi's own view for its kind.
+    private func load(_ url: URL) {
         // Already showing it (Neovim showing the same file doesn't count).
-        if !isShowingNeovim, current?.fileURL?.standardizedFileURL.path == url.standardizedFileURL.path { return }
+        if !isShowingNeovim, isShowing(url) { return }
         current?.flush()
 
         let next: NoteContentController
@@ -100,20 +155,12 @@ final class ContentViewController: NSViewController {
         case .pdf: next = pdf
         default: next = quickLook
         }
-        // In the pane and laid out at full size before loading, so loading
+        // In the tab and laid out at full size before loading, so loading
         // and any jump to a search match happen at the real geometry while
         // the view is still hidden.
         attach(next)
         next.load(url)
         show(next)
-    }
-
-    var isShowingResults: Bool { current === results }
-    var isShowingNeovim: Bool { current is NeovimController }
-
-    func showNeovim(_ controller: NeovimController) {
-        current?.flush()
-        show(controller)
     }
 
     func showResults(hits: [NoteSearch.Hit], terms: [String]) {
@@ -123,14 +170,55 @@ final class ContentViewController: NSViewController {
         }
         results.show(hits: hits, terms: terms, snapshot: workspace.snapshot)
         show(results)
+        host?.contentChanged(self)
     }
 
-    func close() {
+    /// Back from the results to the note they replaced.
+    func leaveResults() {
+        guard isShowingResults else { return }
+        if let url = fileBeforeResults { open(url) } else { clear() }
+    }
+
+    /// Shows nothing.
+    func clear() {
         current?.flush()
         show(nil)
+        host?.contentChanged(self)
     }
 
-    func flush() { current?.flush() }
+    /// The tab closed.
+    func close() {
+        displayGeneration += 1
+        current = nil
+        displayed = nil
+        for case let child as NoteContentController in children where !(child is NeovimController) { child.close() }
+        if let neovim {
+            self.neovim = nil
+            neovim.session.saveAll {}
+            host?.neovims.giveBack(neovim)
+            neovimGone()
+        }
+    }
+
+    /// The tab's file, or a folder it's in, moved.
+    func followMove(from old: URL, to new: URL) {
+        func moved(_ url: URL?) -> URL? {
+            guard let path = url?.standardizedFileURL.path else { return nil }
+            let oldPath = old.standardizedFileURL.path
+            if path == oldPath { return new }
+            guard path.hasPrefix(oldPath + "/") else { return nil }
+            return URL(fileURLWithPath: new.standardizedFileURL.path + path.dropFirst(oldPath.count))
+        }
+        if isShowingResults {
+            if let target = moved(fileBeforeResults) { fileBeforeResults = target }
+        } else if isShowingNeovim {
+            if let target = moved(neovim?.fileURL) { editInNeovim(target, line: nil) }
+        } else if let current {
+            // Text notes know: their shared document moved, taking its views along.
+            if let target = moved(current.fileURL) ?? current.fileURL { current.load(target); load(target) }
+        }
+        host?.contentChanged(self)
+    }
 
     /// Makes `controller` current, then puts it on screen once its file
     /// has loaded. A controller already on screen updates in place.
@@ -151,20 +239,12 @@ final class ContentViewController: NSViewController {
         }
     }
 
-    /// Adds a controller's view to the pane, hidden, the first time it's used.
+    /// Adds a controller's view to the tab, hidden, the first time it's used.
     private func attach(_ controller: NoteContentController) {
         guard controller.parent !== self else { return }
         addChild(controller)
         controller.view.isHidden = true
-        let child = controller.view
-        child.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(child)
-        NSLayoutConstraint.activate([
-            child.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            child.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            child.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            child.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-        ])
+        pin(controller.view, to: view)
         view.layoutSubtreeIfNeeded()
     }
 
@@ -181,17 +261,15 @@ final class ContentViewController: NSViewController {
             }
             outgoing.view.isHidden = true
             outgoing.visibilityChanged(false)
+            if let neovim, outgoing === neovim {
+                self.neovim = nil
+                host?.neovims.giveBack(neovim)
+                neovimGone()
+            }
         }
         let appearing = displayed !== controller
         displayed = controller
         controller?.view.isHidden = false
-        if ProcessInfo.processInfo.environment["YOMI_DEBUG"] != nil, let controller {
-            func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
-            if let scroll = views(controller.view).compactMap({ $0 as? NSScrollView }).first {
-                let gap = (view.window?.contentView?.bounds.height ?? 0) - scroll.convert(scroll.bounds, to: nil).maxY
-                NSLog("Yomi: shown with inset.top=\(scroll.contentInsets.top) origin.y=\(scroll.contentView.bounds.origin.y) gapBelowWindowTop=\(gap)")
-            }
-        }
         if appearing { controller?.visibilityChanged(true) }
         if focusWhenDisplayed, let controller, controller === current {
             focusWhenDisplayed = false
@@ -200,15 +278,18 @@ final class ContentViewController: NSViewController {
         emptyLabel.isHidden = controller != nil
     }
 
+    /// Its tab was selected, or moved to another pane.
+    func returnedToScreen() { displayed?.visibilityChanged(true) }
+
     @objc private func workspaceDidChange() {
-        markdown.model.workspaceDidChange()
+        for case let markdown as MarkdownEditorController in children { markdown.model.workspaceDidChange() }
         // Neovim watches its own buffers.
         if isShowingNeovim { return }
         guard let current, let url = current.fileURL else { return }
         if FileManager.default.fileExists(atPath: url.path) {
             current.fileMayHaveChanged()
         } else {
-            show(nil)
+            host?.contentFileVanished(self)
         }
     }
 
@@ -217,9 +298,125 @@ final class ContentViewController: NSViewController {
         guard let root = workspace.root else { return }
         let url = root.appendingPathComponent(link)
         if FileManager.default.fileExists(atPath: url.path) {
-            onOpenNote?(url)
+            host?.content(self, open: url, line: nil)
         } else if let target = URL(string: link), target.scheme != nil {
             NSWorkspace.shared.open(target)
         }
+    }
+
+    // MARK: Neovim
+
+    /// ⌘E: edit the open note in Neovim, or go back to Yomi's own view.
+    func toggleNeovim() {
+        if isShowingNeovim { leaveNeovim() } else { enterNeovim() }
+    }
+
+    private func enterNeovim() {
+        guard let root = workspace.root, let host else { return }
+        current?.flush()
+        let url = fileURL
+        // Read before the editor is swapped out: Neovim opens at the same spot.
+        let caret = isShowingResults ? nil : current?.caret
+        let controller = neovim ?? host.neovims.take()
+        neovim = controller
+        onNeovimGone = []
+        controller.session.onExit = { [weak self] in self?.neovimExited() }
+        controller.fileURL = nil
+        show(controller)
+        if let url {
+            editInNeovim(url, line: nil, caret: caret, focus: true)
+        } else {
+            if !controller.session.isRunning { controller.session.start(in: root, file: nil) }
+            controller.focus()
+        }
+        host.contentChanged(self)
+    }
+
+    private func editInNeovim(_ url: URL, line: Int?, caret: TextCaret? = nil, focus: Bool = false) {
+        guard let root = workspace.root, let controller = neovim, let host else { return }
+        let previous = controller.fileURL
+        controller.fileURL = url
+        host.neovims.release(url, for: controller) { [weak self] in
+            // Another file, or another view, was asked for in the meantime.
+            guard let self, self.neovim === controller, controller.fileURL == url else { return }
+            controller.session.edit(NeovimController.editableFile(for: url), in: root, cursor: caret)
+            // Only now is there a terminal to focus, if Neovim just started.
+            if focus { controller.focus() }
+            let terms = self.host?.searchTerms ?? []
+            // With a caret to keep, search terms set Neovim's pattern without jumping.
+            if line != nil || !terms.isEmpty {
+                controller.reveal(line: line, terms: terms, scroll: caret == nil)
+            }
+        }
+        if previous != nil, previous != url { host.contentLeftNote(self) }
+        host.contentChanged(self)
+    }
+
+    /// Goes back to Yomi's own view so another tab can have the note in
+    /// Neovim. Calls back once this tab has given up its Neovim.
+    func giveUpNeovim(then done: @escaping @MainActor () -> Void) {
+        guard neovim != nil else { done(); return }
+        onNeovimGone.append(done)
+        if isShowingNeovim { leaveNeovim() }
+    }
+
+    private func neovimGone() {
+        let callbacks = onNeovimGone
+        onNeovimGone = []
+        guard !callbacks.isEmpty else { return }
+        // Once the views have finished changing over.
+        DispatchQueue.main.async { MainActor.assumeIsolated { callbacks.forEach { $0() } } }
+    }
+
+    /// Saves Neovim's buffers, then shows whatever file Neovim was on.
+    private func leaveNeovim() {
+        guard let controller = neovim else { return }
+        // If Neovim had keyboard focus, the editor takes it over, so typing
+        // carries on at the same place.
+        let terminalHadFocus = (view.window?.firstResponder as? NSView)?.isDescendant(of: controller.view) ?? false
+        controller.session.saveAll { [weak self] in
+            controller.session.currentFile { file in
+                guard let self, self.current === controller else { return }
+                guard let target = file.map(NeovimController.note(for:)) ?? controller.fileURL, self.workspace.contains(target) else {
+                    self.clear()
+                    self.host?.contentLeftNote(self)
+                    return
+                }
+                // Same spot as in Neovim: caret on its cursor, line at the
+                // same height in the window.
+                controller.session.cursor { position in
+                    guard self.current === controller else { return }
+                    self.showInsteadOfNeovim(target)
+                    // Another tab may have the note open, as it was before
+                    // Neovim saved just now.
+                    self.current?.fileMayHaveChanged()
+                    if let position, file != nil {
+                        self.current?.placeCaret(position.caret, atFraction: position.fraction)
+                    }
+                    if terminalHadFocus { self.focusCurrentEditor() }
+                    self.host?.contentLeftNote(self)
+                }
+            }
+        }
+    }
+
+    private func neovimExited() {
+        guard isShowingNeovim else { return }
+        if let target = neovim?.fileURL, FileManager.default.fileExists(atPath: target.path) {
+            showInsteadOfNeovim(target)
+        } else {
+            clear()
+        }
+        host?.contentLeftNote(self)
+    }
+
+    /// Shows a file in Yomi's own view (plain `open` would hand it to
+    /// Neovim while that's showing).
+    private func showInsteadOfNeovim(_ url: URL) {
+        // Neovim may spell the path differently (/private/tmp vs /tmp).
+        load(workspace.entry(for: url)?.url ?? url)
+        let terms = host?.searchTerms ?? []
+        if !terms.isEmpty { current?.reveal(line: nil, terms: terms, scroll: false) }
+        host?.contentChanged(self)
     }
 }

@@ -16,6 +16,25 @@ final class Workspace {
     private(set) var root: URL?
     private(set) var snapshot: FolderSnapshot?
 
+    /// The notes being edited, shared by every tab and pane showing them.
+    private(set) lazy var textDocuments = DocumentStore { [unowned self] url in
+        TextDocument(url: url, read: readText, write: { try self.write($0, to: $1) })
+    }
+    private(set) lazy var storageDocuments = DocumentStore { [unowned self] url in
+        StorageDocument(url: url, workspace: self)
+    }
+
+    /// Saves every note with unsaved edits.
+    func flushDocuments() {
+        textDocuments.flushAll()
+        storageDocuments.flushAll()
+    }
+
+    private func documentsMoved(from old: URL, to new: URL) {
+        textDocuments.moved(from: old, to: new)
+        storageDocuments.moved(from: old, to: new)
+    }
+
     private var scanner: FolderScanner?
     private var watcher: FileWatcher?
     private let scanQueue = DispatchQueue(label: "yomi.scan", qos: .userInitiated)
@@ -86,6 +105,13 @@ final class Workspace {
     }
 
     // MARK: Lookup
+
+    func contains(_ url: URL) -> Bool {
+        guard let root else { return false }
+        let rootPath = FileWatcher.canonical(root.standardizedFileURL.resolvingSymlinksInPath().path)
+        let path = FileWatcher.canonical(url.standardizedFileURL.resolvingSymlinksInPath().path)
+        return path.hasPrefix(rootPath + "/")
+    }
 
     func entry(for url: URL) -> NoteEntry? {
         let path = url.standardizedFileURL.resolvingSymlinksInPath().path
@@ -165,6 +191,7 @@ final class Workspace {
             }
             try FileManager.default.moveItem(at: url, to: target)
         }
+        documentsMoved(from: url, to: target)
         rescan()
         return target
     }
@@ -180,6 +207,7 @@ final class Workspace {
             try FileManager.default.copyItem(at: url, to: target)
         } else {
             try FileManager.default.moveItem(at: url, to: target)
+            documentsMoved(from: url, to: target)
         }
         rescan()
         return target

@@ -3,12 +3,6 @@ import PDFKit
 import WebKit
 import YomiCore
 
-/// Modification date, for noticing changes made by other apps to files
-/// that can't be compared as text.
-private func modificationDate(_ url: URL) -> Date? {
-    (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-}
-
 // MARK: - Rich text
 
 /// RTF and RTFD in the same text view TextEdit uses, with a formatting bar
@@ -17,16 +11,22 @@ private func modificationDate(_ url: URL) -> Date? {
 /// because saving through `NSAttributedString` would lose their formatting.
 @MainActor
 final class RichTextController: NSViewController, NoteContentController, NSTextViewDelegate {
-    private(set) var fileURL: URL?
-    private var textView: NSTextView!
+    private let workspace: Workspace
+    private var textView: SpellingTextView!
     private let formattingBar = FormattingBar()
-    private var isDirty = false
-    private var loadedDate: Date?
-    private lazy var autosaver = Autosaver { [weak self] in self?.save() }
+
+    var fileURL: URL? { textView?.document?.url }
+
+    init(workspace: Workspace) {
+        self.workspace = workspace
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
 
     override func loadView() {
-        let scroll = SpellingTextView.scrollableTextView()
-        textView = scroll.documentView as? NSTextView
+        let scroll: NSScrollView
+        (scroll, textView) = SpellingTextView.inScrollView()
         textView.isRichText = true
         textView.importsGraphics = true
         textView.allowsImageEditing = true
@@ -63,74 +63,37 @@ final class RichTextController: NSViewController, NoteContentController, NSTextV
         formattingBar.refresh()
     }
 
-    static func isEditable(_ url: URL) -> Bool {
-        ["rtf", "rtfd"].contains(url.pathExtension.lowercased())
-    }
-
     func load(_ url: URL) {
         _ = view
-        autosaver.flush()
-        fileURL = url
-        reload()
-        textView.undoManager?.removeAllActions()
-        textView.scrollToBeginningOfDocument(nil)
-    }
-
-    private func reload() {
-        guard let fileURL else { return }
-        let text = NSMutableAttributedString(attributedString: (try? NSAttributedString(url: fileURL, options: [:], documentAttributes: nil))
-            ?? NSAttributedString(string: "This file couldn't be read."))
-        // Text with no colour would draw black, invisible on the black
-        // background: give it the standard text colour (other apps read
-        // that back as plain black).
-        text.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: text.length)) { color, range, _ in
-            if color == nil { text.addAttribute(.foregroundColor, value: NSColor.textColor, range: range) }
-        }
-        textView.textStorage?.setAttributedString(text)
-        if text.length == 0 {
-            // A new, empty note: start with a readable font, not AppKit's
-            // Helvetica 12 (and a named font, so the font menu shows it), in the standard (appearance-following) colour.
-            textView.typingAttributes = [.font: NSFont(name: "HelveticaNeue", size: 15) ?? .systemFont(ofSize: 15), .foregroundColor: NSColor.textColor]
-        }
-        textView.isEditable = Self.isEditable(fileURL)
+        flush()
+        let document = workspace.storageDocuments.document(for: url)
+        textView.show(document)
+        if document.storage.length == 0 { textView.typingAttributes = StorageDocument.emptyRichAttributes }
+        textView.isEditable = document.isEditable
         // Word and other read-only formats get no formatting bar.
-        formattingBar.isHidden = !textView.isEditable
+        formattingBar.isHidden = !document.isEditable
         formattingBar.refresh()
-        isDirty = false
-        loadedDate = modificationDate(fileURL)
     }
 
-    func textDidChange(_ notification: Notification) {
-        isDirty = true
-        autosaver.schedule()
-    }
+    func undoManager(for view: NSTextView) -> UndoManager? { textView.document?.undoManager }
+    func textDidChange(_ notification: Notification) { textView.document?.edited(in: textView) }
 
-    private func save() {
-        guard let fileURL, isDirty, Self.isEditable(fileURL), let storage = textView.textStorage else { return }
-        let range = NSRange(location: 0, length: storage.length)
-        do {
-            if fileURL.pathExtension.lowercased() == "rtfd" {
-                let wrapper = try storage.fileWrapper(from: range, documentAttributes: [.documentType: NSAttributedString.DocumentType.rtfd])
-                try wrapper.write(to: fileURL, options: .atomic, originalContentsURL: fileURL)
-            } else {
-                let data = try storage.data(from: range, documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf])
-                try data.write(to: fileURL, options: .atomic)
-            }
-            isDirty = false
-            loadedDate = modificationDate(fileURL)
-        } catch {
-            NSLog("Yomi: saving \(fileURL.path) failed: \(error)")
-        }
-    }
-
-    func flush() { autosaver.flush() }
+    func flush() { textView?.document?.flush() }
 
     func fileMayHaveChanged() {
-        guard let fileURL, !isDirty, modificationDate(fileURL) != loadedDate else { return }
-        let selection = textView.selectedRanges
-        reload()
-        let length = textView.string.utf16.count
-        textView.selectedRanges = selection.filter { $0.rangeValue.upperBound <= length }
+        textView.document?.fileMayHaveChanged()
+        formattingBar.refresh()
+    }
+
+    func close() {
+        flush()
+        textView?.show(nil)
+    }
+
+    var caret: TextCaret? { TextCaret.of(textView) }
+
+    func placeCaret(_ caret: TextCaret, atFraction fraction: Double) {
+        SearchHighlight.place(caret, in: textView, atFraction: fraction)
     }
 
     func reveal(line: Int?, terms: [String], scroll: Bool) {

@@ -120,8 +120,50 @@ enum Settings {
 
 /// A text view whose spelling and grammar toggles are the shared setting:
 /// flipping one here saves it, and a change made elsewhere applies here.
+///
+/// It shows a `StorageDocument`'s text. Several views can show one document,
+/// which TextKit 2 doesn't support (a text storage has a single observer),
+/// so it uses TextKit 1.
 final class SpellingTextView: NSTextView {
     private var observing = false
+    /// Kept here because the text storage, its usual owner, changes.
+    private var ownLayoutManager: NSLayoutManager!
+    private(set) var document: StorageDocument?
+
+    /// In a scroll view, wrapping to its width.
+    static func inScrollView() -> (NSScrollView, SpellingTextView) {
+        let layout = NSLayoutManager()
+        let container = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
+        container.widthTracksTextView = true
+        layout.addTextContainer(container)
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        let textView = SpellingTextView(frame: .zero, textContainer: container)
+        textView.ownLayoutManager = layout
+        textView.minSize = .zero
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        scroll.documentView = textView
+        return (scroll, textView)
+    }
+
+    /// Shows a document's text, from the top (nil: none).
+    func show(_ newDocument: StorageDocument?) {
+        guard newDocument !== document else { return }
+        breakUndoCoalescing()
+        if let document {
+            setSelectedRange(NSRange(location: 0, length: 0))
+            document.storage.removeLayoutManager(ownLayoutManager)
+        }
+        document = newDocument
+        guard let newDocument else { return }
+        newDocument.storage.addLayoutManager(ownLayoutManager)
+        setSelectedRange(NSRange(location: 0, length: 0))
+        scrollToBeginningOfDocument(nil)
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()

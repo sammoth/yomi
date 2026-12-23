@@ -257,13 +257,14 @@ struct SearchResultsHTML {
     .summary { margin: 0; padding: 18px 24px 14px; font-size: 13px; font-weight: 600; color: var(--muted); }
     .more { padding: 16px 24px; color: var(--muted); }
     .hdr { display: flex; align-items: center; gap: 10px; }
-    .open { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
+    .open { display: flex; align-items: center; gap: 10px; flex: 1 1 auto; min-width: 0; }
     .icon { flex: none; fill: none; stroke: var(--muted); stroke-width: 1.2; }
     .title { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .path { font-size: 12px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
     .count { margin-left: auto; font-size: 12px; color: rgba(255,255,255,.55); white-space: nowrap; }
     .badge { font-size: 10px; font-weight: 600; line-height: 18px; letter-spacing: .04em; color: var(--muted); background: rgba(255,255,255,.08); border-radius: 4px; padding: 0 6px; }
-    .chips { display: flex; gap: 4px; }
+    /* In a narrow pane the chips give way, not the title: those that don't fit wrap out of sight. */
+    .chips { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; flex: 0 1000 auto; min-width: 0; height: 22px; overflow: hidden; }
     .chip { font: 11px/20px var(--mono); color: rgba(255,255,255,.7); border: 1px solid rgba(255,255,255,.18); border-radius: 10px; padding: 0 8px; }
     a.chip:hover { background: rgba(255,255,255,.1); }
     .row { display: grid; grid-template-columns: 54px minmax(0, 1fr); }

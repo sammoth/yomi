@@ -1,0 +1,584 @@
+import AppKit
+import Bonsplit
+import SwiftUI
+import YomiCore
+
+/// The window's main area: panes side by side or stacked, each with tabs.
+/// Bonsplit has the layout and draws the tab bars; this has what's in each
+/// tab. There's always at least one tab, empty if nothing is open.
+///
+/// Nearly everything acts on the active tab: the selected one in the
+/// focused pane. Focus follows clicks and the keyboard focus.
+@MainActor
+final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
+    private let workspace: Workspace
+    private let bonsplit: BonsplitController
+    private var contents: [TabID: ContentViewController] = [:]
+    /// Where the views of tabs that aren't selected wait (see TabHostView).
+    private let parking = NSView()
+    let neovims = NeovimPool()
+
+    var searchTerms: [String] = []
+    /// The active tab changed, or what it shows did.
+    var onChange: (() -> Void)?
+    var onLeftNote: (() -> Void)?
+
+    private var reportedActive: ContentViewController?
+    /// Set while the change comes from the app, so keyboard focus stays put.
+    private var keepsKeyboardFocus = false
+    private var focusGeneration = 0
+    /// Ignores answers from Neovims to a request that was superseded.
+    private var neovimRequest = 0
+    private var mouseMonitor: Any?
+    private var responderObservation: NSKeyValueObservation?
+
+    init(workspace: Workspace) {
+        self.workspace = workspace
+        bonsplit = BonsplitController(configuration: Self.configuration)
+        super.init(nibName: nil, bundle: nil)
+        bonsplit.delegate = self
+        bonsplit.onExternalFileDrop = { [weak self] request in self?.drop(request) ?? false }
+        bonsplit.canOpenDroppedFiles = { [weak self] urls in self.map { !$0.notes(in: urls).isEmpty } ?? false }
+        bonsplit.fileDropTarget = { [weak self] pane, drag in self?.noteTaking(drag, in: pane) }
+        sync()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    deinit { if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) } }
+
+    private static var configuration: BonsplitConfiguration {
+        var configuration = BonsplitConfiguration()
+        configuration.tabContextMenuActions = [.close, .closeToLeft, .closeToRight, .closeOthers, .moveToLeftPane, .moveToRightPane]
+        configuration.contentViewLifecycle = .recreateOnSwitch
+        configuration.appearance = .init(
+            minimumPaneWidth: 200,
+            minimumPaneHeight: 120,
+            splitButtons: [
+                .init(id: "newTab", systemImage: "plus", tooltip: "New Tab (⌘T)", action: .custom("newTab"), offersNewTerminal: true),
+                .init(id: "splitRight", systemImage: "square.split.2x1", tooltip: "Split Right (⌘D)", action: .splitRight),
+                .init(id: "splitDown", systemImage: "square.split.1x2", tooltip: "Split Down (⇧⌘D)", action: .splitDown),
+            ],
+            // Tab titles fade out just before the buttons.
+            splitButtonBackdropEffect: .init(fadeWidth: 16, contentFadeWidth: 12, solidWidth: 0),
+            enableAnimations: false,
+            chromeColors: .init(backgroundHex: "#000000", borderHex: "#FFFFFF1F", accentHex: "#FFFFFFB3"))
+        return configuration
+    }
+
+    override func loadView() {
+        let root = ThemedBackgroundView()
+        let hosting = NSHostingView(rootView: BonsplitView(controller: bonsplit) { [weak self] tab, _ in
+            if let self { TabContentView(content: self.content(for: tab.id), parking: self.parking) }
+        } emptyPane: { _ in
+            Color.black
+        })
+        hosting.sizingOptions = []
+        // Laid out below the title bar here, so nothing in it scrolls under
+        // the bar.
+        hosting.safeAreaRegions = []
+        hosting.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(hosting)
+        parking.isHidden = true
+        root.addSubview(parking)
+        NSLayoutConstraint.activate([
+            hosting.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            hosting.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            hosting.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
+            hosting.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+        ])
+        view = root
+    }
+
+    // MARK: Tabs
+
+    var active: ContentViewController {
+        let pane = bonsplit.focusedPaneId ?? bonsplit.allPaneIds[0]
+        if let tab = selectedTab(in: pane) { return content(for: tab) }
+        // Only between a pane emptying and `sync` filling it.
+        return reportedActive ?? contents.values.first ?? ContentViewController(workspace: workspace, host: self)
+    }
+
+    var all: [ContentViewController] { bonsplit.allTabIds.map(content(for:)) }
+    var tabCount: Int { bonsplit.allTabIds.count }
+    var paneCount: Int { bonsplit.allPaneIds.count }
+
+    private func selectedTab(in pane: PaneID) -> TabID? {
+        bonsplit.selectedTabId(inPane: pane) ?? bonsplit.tabIds(inPane: pane).first
+    }
+
+    private func content(for tab: TabID) -> ContentViewController {
+        if let content = contents[tab] { return content }
+        let content = ContentViewController(workspace: workspace, host: self)
+        contents[tab] = content
+        return content
+    }
+
+    private func tab(of content: ContentViewController) -> TabID? {
+        contents.first { $0.value === content }?.key
+    }
+
+    enum Destination { case currentTab, newTab, rightPane }
+
+    /// Opens a file and returns the tab it's in. In the current tab, unless
+    /// the focused pane already has a tab on it.
+    @discardableResult
+    func open(_ url: URL, line: Int? = nil, in destination: Destination = .currentTab) -> ContentViewController {
+        keepingKeyboardFocus {
+            switch destination {
+            case .currentTab:
+                if !active.isShowing(url), let pane = bonsplit.focusedPaneId,
+                   let tab = bonsplit.tabIds(inPane: pane).first(where: { content(for: $0).isShowing(url) }) {
+                    bonsplit.selectTab(tab)
+                } else if active.isShowingNeovim, !active.isShowing(url) {
+                    let content = active
+                    takeNeovim(to: content, for: url) { content.open(url, line: line) }
+                    return
+                }
+            case .newTab:
+                if !active.isEmpty { newTab() }
+            case .rightPane:
+                split(.horizontal, showing: nil)
+            }
+            active.open(url, line: line)
+        }
+        return active
+    }
+
+    func toggleNeovim() {
+        let content = active
+        guard !content.isShowingNeovim, let url = content.fileURL else { content.toggleNeovim(); return }
+        takeNeovim(to: content, for: url) {
+            if !content.isShowingNeovim, content.fileURL == url { content.toggleNeovim() }
+        }
+    }
+
+    /// Two Neovims on one file would each have their own unsaved version, so
+    /// a note is only ever shown in one. Before `content` opens it in Neovim,
+    /// another tab showing it there saves it and goes back to Yomi's view.
+    /// If it can't be saved, or that Neovim doesn't answer (it's waiting at
+    /// a prompt), that tab is selected instead.
+    private func takeNeovim(to content: ContentViewController, for url: URL, then open: @escaping @MainActor () -> Void) {
+        neovimRequest += 1
+        let request = neovimRequest
+        let others = contents.values.filter { $0 !== content && $0.isShowingNeovim && $0.neovim != nil }
+        guard !others.isEmpty else { open(); return }
+
+        let wasShowing = content.current
+        var unanswered = others
+        var showing: [ContentViewController] = []
+        func finish() {
+            guard request == neovimRequest else { return }
+            // Closed, or showing something else by now.
+            guard tab(of: content) != nil, content.current === wasShowing else { return }
+            keepingKeyboardFocus(open)
+        }
+        func goTo(_ other: ContentViewController) {
+            guard request == neovimRequest else { return }
+            neovimRequest += 1
+            if let tab = tab(of: other) { bonsplit.selectTab(tab) }
+        }
+        for other in others {
+            other.neovim?.session.saveAndFind(NeovimController.editableFile(for: url)) { [weak self] holding in
+                guard let self, request == self.neovimRequest else { return }
+                unanswered.removeAll { $0 === other }
+                switch holding {
+                case .unsaved: goTo(other); return
+                case .shown: showing.append(other)
+                case .hidden: break
+                }
+                guard unanswered.isEmpty else { return }
+                // The rest have saved, and nothing more can go wrong.
+                var leaving = showing.count
+                if leaving == 0 { finish() }
+                for tab in showing {
+                    tab.giveUpNeovim {
+                        leaving -= 1
+                        if leaving == 0 { finish() }
+                    }
+                }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            MainActor.assumeIsolated { if let other = unanswered.first { goTo(other) } }
+        }
+    }
+
+    func newTab() {
+        bonsplit.createTab(title: "", inPane: bonsplit.focusedPaneId)
+    }
+
+    /// Closes the active tab. False if there was nothing left to close: the
+    /// only tab, and empty.
+    func closeActiveTab() -> Bool {
+        close(active)
+    }
+
+    @discardableResult
+    private func close(_ content: ContentViewController) -> Bool {
+        if tabCount > 1, let tab = tab(of: content) { return bonsplit.closeTab(tab) }
+        guard !content.isEmpty else { return false }
+        content.clear()
+        onLeftNote?()
+        return true
+    }
+
+    /// Closes everything but one empty tab (another folder is opening).
+    func closeAll() {
+        neovims.stopAll()
+        keepingKeyboardFocus {
+            for tab in bonsplit.allTabIds.dropFirst() { bonsplit.closeTab(tab) }
+            active.clear()
+        }
+    }
+
+    func selectNextTab() { bonsplit.selectNextTab() }
+    func selectPreviousTab() { bonsplit.selectPreviousTab() }
+    func focusPane(_ direction: NavigationDirection) { bonsplit.navigateFocus(direction: direction) }
+    func split(_ orientation: SplitOrientation) { bonsplit.splitPane(orientation: orientation) }
+
+    /// What dragging the active tab to its pane's edge does (for tests).
+    func moveActiveTabToNewPane(_ orientation: SplitOrientation) {
+        if let tab = tab(of: active) { bonsplit.splitPane(orientation: orientation, movingTab: tab, insertFirst: false) }
+    }
+
+    // MARK: Files
+
+    func flush() { workspace.flushDocuments() }
+
+    func followMove(from old: URL, to new: URL) {
+        all.forEach { $0.followMove(from: old, to: new) }
+    }
+
+    /// Closes the tabs on files (or in folders) that were just deleted.
+    func closeTabs(on urls: [URL]) {
+        let paths = urls.map(\.standardizedFileURL.path)
+        for content in all {
+            guard let path = content.fileURL?.standardizedFileURL.path,
+                  paths.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) else { continue }
+            contentFileVanished(content)
+        }
+    }
+
+    private func notes(in urls: [URL]) -> [URL] { urls.compactMap { workspace.entry(for: $0)?.url } }
+
+    /// The view that takes a file dragged over a pane: files from other apps
+    /// go into the note there, if it takes files. Those from the sidebar (or
+    /// if nothing there takes them) open in tabs and splits instead.
+    private func noteTaking(_ drag: any NSDraggingInfo, in pane: PaneID) -> NSView? {
+        guard drag.draggingSource == nil, let types = drag.draggingPasteboard.types,
+              let tab = bonsplit.selectedTab(inPane: pane) else { return nil }
+        let content = content(for: tab.id)
+        switch content.current {
+        case is MarkdownEditorController, is PlainTextController, is RichTextController, is NeovimController: break
+        default: return nil  // viewers
+        }
+        // The frontmost view that takes these, as AppKit would find it.
+        func find(in view: NSView) -> NSView? {
+            guard !view.isHidden, view.visibleRect.contains(view.convert(drag.draggingLocation, from: nil)) else { return nil }
+            for subview in view.subviews.reversed() {
+                if let found = find(in: subview) { return found }
+            }
+            return Set(view.registeredDraggedTypes).isDisjoint(with: types) ? nil : view
+        }
+        return find(in: content.view)
+    }
+
+    /// Notes dropped on a pane or tab bar open there.
+    private func drop(_ request: BonsplitController.ExternalFileDropRequest) -> Bool {
+        let files = notes(in: request.urls)
+        guard !files.isEmpty else { return false }
+        for (i, file) in files.enumerated() {
+            switch request.destination {
+            case .insert(let pane, _):
+                bonsplit.focusPane(pane)
+                open(file, in: .newTab)
+            case .split(let pane, let orientation, let first) where i == 0:
+                bonsplit.focusPane(pane)
+                split(orientation, first: first, showing: file)
+            case .split:
+                open(file, in: .newTab)
+            }
+        }
+        return true
+    }
+
+    /// Splits the focused pane; the new one shows `url`, or nothing.
+    private func split(_ orientation: SplitOrientation, first: Bool = false, showing url: URL?) {
+        let tab = Bonsplit.Tab(title: "")
+        bonsplit.splitPane(orientation: orientation, withTab: tab, insertFirst: first)
+        if let url { content(for: tab.id).open(url) }
+    }
+
+    // MARK: Search
+
+    func searchChanged(terms: [String], hits: [NoteSearch.Hit]) {
+        searchTerms = terms
+        for content in all {
+            if content.isShowingResults {
+                if terms.isEmpty { content.leaveResults() } else { content.showResults(hits: hits, terms: terms) }
+            } else {
+                content.current?.reveal(line: nil, terms: terms, scroll: false)
+            }
+        }
+    }
+
+    // MARK: ContentHost
+
+    func contentChanged(_ content: ContentViewController) { sync() }
+    func contentLeftNote(_ content: ContentViewController) { onLeftNote?() }
+
+    func contentFileVanished(_ content: ContentViewController) {
+        keepingKeyboardFocus { close(content) }
+    }
+
+    func content(_ content: ContentViewController, open url: URL, line: Int?) {
+        if let tab = tab(of: content), content !== active { bonsplit.selectTab(tab) }
+        open(url, line: line)
+    }
+
+    // MARK: Keeping up with Bonsplit
+
+    /// Brings everything else in line with Bonsplit's tabs and panes: drops
+    /// closed tabs' contents, titles tabs, and reports the active tab.
+    private func sync() {
+        let tabs = Set(bonsplit.allTabIds)
+        guard !tabs.isEmpty else {
+            // The last tab was closed from its own close button.
+            newTab()
+            return
+        }
+        for (tab, content) in contents where !tabs.contains(tab) {
+            contents[tab] = nil
+            content.close()
+            content.viewIfLoaded?.removeFromSuperview()
+            onLeftNote?()
+        }
+        for tab in tabs {
+            let (title, icon) = Self.label(for: content(for: tab))
+            bonsplit.updateTab(tab, title: title, icon: .some(icon))
+        }
+        // One note alone needs no tab bar: its name is in the title bar.
+        let visibility: TabBarVisibility = paneCount > 1 ? .always : .multipleTabs
+        if bonsplit.configuration.tabBarVisibility != visibility { bonsplit.configuration.tabBarVisibility = visibility }
+
+        let active = active
+        if active !== reportedActive {
+            reportedActive = active
+            // Always when another tab had it, which may be out of sight now.
+            let focus = viewIfLoaded?.window?.firstResponder as? NSView
+            if !keepsKeyboardFocus || focus.map { $0.isDescendant(of: view) } == true { focusActiveTab() }
+        }
+        onChange?()
+    }
+
+    private static func label(for content: ContentViewController) -> (String, String?) {
+        if content.isShowingResults { return ("Search results", "magnifyingglass") }
+        guard let url = content.fileURL else { return (content.isShowingNeovim ? "Neovim" : "No note", content.isShowingNeovim ? "terminal" : nil) }
+        let kind = NoteKind(url: url)
+        let title = kind == .markdown ? url.deletingPathExtension().lastPathComponent : url.lastPathComponent
+        if content.isShowingNeovim { return (title, "terminal") }
+        switch kind {
+        case .markdown: return (title, "doc.text")
+        case .plainText: return (title, "doc.plaintext")
+        case .richText: return (title, "doc.richtext")
+        case .html: return (title, "globe")
+        case .image: return (title, "photo")
+        case .pdf, .other: return (title, "doc")
+        }
+    }
+
+    func splitTabBar(_ controller: BonsplitController, didCreateTab tab: Bonsplit.Tab, inPane pane: PaneID) { sync() }
+    func splitTabBar(_ controller: BonsplitController, didCloseTab tabId: TabID, fromPane pane: PaneID) { sync() }
+    func splitTabBar(_ controller: BonsplitController, didSelectTab tab: Bonsplit.Tab, inPane pane: PaneID) { sync() }
+    func splitTabBar(_ controller: BonsplitController, didMoveTab tab: Bonsplit.Tab, fromPane source: PaneID, toPane destination: PaneID) {
+        sync()
+        // Its view left the window on the way, losing keyboard focus.
+        focusActiveTab()
+    }
+    func splitTabBar(_ controller: BonsplitController, didClosePane paneId: PaneID) { sync() }
+    func splitTabBar(_ controller: BonsplitController, didFocusPane pane: PaneID) { sync() }
+
+    func splitTabBar(_ controller: BonsplitController, didSplitPane originalPane: PaneID, newPane: PaneID, orientation: SplitOrientation) {
+        // A new pane starts on the note it was split from. So does the old
+        // one when its only tab was dragged out to make the new pane.
+        func fill(_ pane: PaneID, from other: PaneID) {
+            guard let source = selectedTab(in: other).map(content(for:)), let url = source.fileURL else { return }
+            // At the same place, if that's where the reader was.
+            let editor = source.current.flatMap { SearchHighlight.findTextView(in: $0.view) }
+            let place = editor.flatMap { editor in SearchHighlight.visibleCaretFraction(in: editor).map { (TextCaret.of(editor), $0) } }
+            guard let tab = selectedTab(in: pane) else { return }
+            content(for: tab).open(url)
+            if let place { content(for: tab).current?.placeCaret(place.0, atFraction: place.1) }
+        }
+        if bonsplit.tabIds(inPane: newPane).isEmpty {
+            bonsplit.createTab(title: "", inPane: newPane)
+            fill(newPane, from: originalPane)
+        } else if let left = selectedTab(in: originalPane), contents[left] == nil {
+            fill(originalPane, from: newPane)
+        }
+        sync()
+        if !keepsKeyboardFocus { focusActiveTab() }
+    }
+
+    func splitTabBar(_ controller: BonsplitController, didRequestNewTab kind: String, inPane pane: PaneID) {
+        bonsplit.createTab(title: "", inPane: pane)
+        bonsplit.focusPane(pane)
+    }
+
+    func splitTabBar(_ controller: BonsplitController, didRequestCustomAction identifier: String, inPane pane: PaneID) {
+        if identifier == "newTab" { splitTabBar(controller, didRequestNewTab: identifier, inPane: pane) }
+    }
+
+    func splitTabBar(_ controller: BonsplitController, didRequestTabContextAction action: TabContextAction, for tab: Bonsplit.Tab, inPane pane: PaneID) {
+        let tabs = bonsplit.tabIds(inPane: pane)
+        guard let index = tabs.firstIndex(of: tab.id) else { return }
+        switch action {
+        case .close: bonsplit.closeTab(tab.id)
+        case .closeToLeft: tabs[..<index].forEach { bonsplit.closeTab($0) }
+        case .closeToRight: tabs[(index + 1)...].forEach { bonsplit.closeTab($0) }
+        case .closeOthers: tabs.filter { $0 != tab.id }.forEach { bonsplit.closeTab($0) }
+        case .moveToLeftPane, .moveToRightPane:
+            if let target = bonsplit.adjacentPane(to: pane, direction: action == .moveToLeftPane ? .left : .right) {
+                bonsplit.moveTab(tab.id, toPane: target)
+            }
+        default: break
+        }
+    }
+
+    // MARK: Focus
+
+    private func keepingKeyboardFocus(_ body: () -> Void) {
+        let before = keepsKeyboardFocus
+        keepsKeyboardFocus = true
+        body()
+        keepsKeyboardFocus = before
+    }
+
+    /// Puts keyboard focus in the active tab once it's in the window (a
+    /// newly selected tab arrives with SwiftUI's next update).
+    private func focusActiveTab() {
+        focusGeneration += 1
+        let generation = focusGeneration
+        func attempt(_ tries: Int) {
+            guard generation == focusGeneration, let window = viewIfLoaded?.window else { return }
+            let content = active
+            if content.view.window === window, !content.view.isHiddenOrHasHiddenAncestor {
+                if !holdsKeyboardFocus(content) {
+                    window.makeFirstResponder(nil)
+                    content.focusCurrentEditor()
+                }
+            } else if tries < 25 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { MainActor.assumeIsolated { attempt(tries + 1) } }
+            }
+        }
+        DispatchQueue.main.async { MainActor.assumeIsolated { attempt(0) } }
+    }
+
+    private func holdsKeyboardFocus(_ content: ContentViewController) -> Bool {
+        guard let responder = view.window?.firstResponder as? NSView else { return false }
+        return content.isViewLoaded && responder.isDescendant(of: content.view)
+    }
+
+    private func focusPane(of content: ContentViewController) {
+        guard let tab = tab(of: content), let pane = bonsplit.paneId(containing: tab), pane != bonsplit.focusedPaneId else { return }
+        keepingKeyboardFocus { bonsplit.focusPane(pane) }
+    }
+
+    private func visibleContents() -> [ContentViewController] {
+        bonsplit.allPaneIds.compactMap { selectedTab(in: $0).map(content(for:)) }
+    }
+
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        guard let window = view.window, responderObservation == nil else { return }
+        // Focus moved into another pane's editor (a click, Tab, find).
+        responderObservation = window.observe(\.firstResponder) { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self, let content = self.visibleContents().first(where: self.holdsKeyboardFocus) else { return }
+                self.focusPane(of: content)
+            }
+        }
+        // Clicks in panes that take no keyboard focus: images, PDFs, nothing.
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+            MainActor.assumeIsolated { self?.clicked(event) }
+            return event
+        }
+    }
+
+    private func clicked(_ event: NSEvent) {
+        guard let window = view.window, event.window === window,
+              let content = visibleContents().first(where: {
+                  $0.isViewLoaded && $0.view.window === window && $0.view.bounds.contains($0.view.convert(event.locationInWindow, from: nil))
+              }), content !== active else { return }
+        focusPane(of: content)
+        // If the click gave focus to nothing, typing mustn't go on in the
+        // pane that had it.
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let old = self.visibleContents().first(where: self.holdsKeyboardFocus), old !== self.active else { return }
+                window.makeFirstResponder(nil)
+            }
+        }
+    }
+}
+
+/// Puts a tab's view in its pane.
+private struct TabContentView: NSViewRepresentable {
+    let content: ContentViewController
+    let parking: NSView
+
+    func makeNSView(context: Context) -> TabHostView { TabHostView(parking: parking) }
+    func updateNSView(_ host: TabHostView, context: Context) { host.content = content }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: TabHostView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions()
+    }
+}
+
+/// Holds whichever tab's view is selected in a pane. A tab moving to another
+/// pane is taken over by that pane's host.
+///
+/// Tabs' views never leave the window: SwiftUI would rebuild the markdown
+/// editor (losing its caret and undo history), and Quick Look would close.
+/// So a host takes a view only once it's in the window itself, and moves it
+/// to a hidden parking view when another tab is selected or the pane goes.
+private final class TabHostView: NSView {
+    private let parking: NSView
+    var content: ContentViewController? { didSet { if content !== oldValue { park(oldValue) }; take() } }
+
+    init(parking: NSView) {
+        self.parking = parking
+        super.init(frame: .zero)
+        clipsToBounds = true  // never over the next pane
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func take() {
+        guard window != nil, let content, content.view.superview !== self else { return }
+        pin(content.view, to: self)
+        content.returnedToScreen()
+    }
+
+    private func park(_ content: ContentViewController?) {
+        guard let view = content?.viewIfLoaded, view.superview === self else { return }
+        // Typing mustn't go to a note that's out of sight.
+        if let window, let focus = window.firstResponder as? NSView, focus.isDescendant(of: view) { window.makeFirstResponder(nil) }
+        // At the size it had, so nothing is laid out again for nothing.
+        let frame = view.frame
+        parking.addSubview(view)
+        view.translatesAutoresizingMaskIntoConstraints = true
+        view.autoresizingMask = []
+        view.frame = frame
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { park(content) }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        take()
+    }
+}

@@ -50,11 +50,6 @@ final class NeovimController: NSViewController, NoteContentController {
         view = container
     }
 
-    override func viewDidAppear() {
-        super.viewDidAppear()
-        focus()
-    }
-
     /// Fills with the text background, following light and dark mode.
     final class BackgroundView: NSView {
         override var wantsUpdateLayer: Bool { true }
@@ -66,6 +61,8 @@ final class NeovimController: NSViewController, NoteContentController {
     func focus() {
         session.focus()
     }
+
+    func focusEditor() { focus() }
 
     /// Neovim owns its buffers: nothing to flush or reload from here.
     func flush() {}

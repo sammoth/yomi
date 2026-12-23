@@ -1,12 +1,14 @@
 import AppKit
 import YomiCore
 
-/// The single window: note list on the left, open note on the right.
+/// The single window: note list on the left, tabs and panes on the right.
 @MainActor
 final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindowDelegate, FileActions, NSMenuItemValidation {
     let workspace: Workspace
     let sidebar: SidebarViewController
-    let content: ContentViewController
+    let panes: PanesController
+    /// The active tab; menu commands act on it.
+    var content: ContentViewController { panes.active }
     private let split = NSSplitViewController()
     /// A note to select once the next scan includes it (e.g. a new note).
     private var pendingSelection: URL?
@@ -18,7 +20,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         self.workspace = workspace
         git = AutoCommitter(workspace: workspace)
         sidebar = SidebarViewController(workspace: workspace)
-        content = ContentViewController(workspace: workspace)
+        panes = PanesController(workspace: workspace)
 
         let isNormalWindow = window == nil
         let window = window ?? NSWindow(
@@ -39,7 +41,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         sidebarItem.preferredThicknessFraction = 0.26
         sidebarItem.holdingPriority = .defaultLow + 10
         split.addSplitViewItem(sidebarItem)
-        let contentItem = NSSplitViewItem(viewController: content)
+        let contentItem = NSSplitViewItem(viewController: panes)
         contentItem.minimumThickness = 400
         split.addSplitViewItem(contentItem)
         if isNormalWindow { split.splitView.autosaveName = "YomiSplit" }
@@ -63,12 +65,12 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             if window.frame.width < 600 { window.setContentSize(NSSize(width: 1100, height: 760)); window.center() }
         }
 
-        sidebar.onSelect = { [weak self] url in self?.show(url) }
+        sidebar.onSelect = { [weak self] url in self?.panes.open(url) }
         sidebar.actions = self
         sidebar.onSearch = { [weak self] terms, hits in self?.searchChanged(terms, hits) }
         sidebar.onShowAllResults = { [weak self] in self?.showSearchResults(nil) }
-        content.results.onOpen = { [weak self] url, line in self?.open(url, line: line) }
-        content.onOpenNote = { [weak self] url in self?.open(url) }
+        panes.onChange = { [weak self] in self?.activeTabChanged() }
+        panes.onLeftNote = { [weak self] in self?.git.commitNow() }
         NotificationCenter.default.addObserver(self, selector: #selector(workspaceDidChange),
                                                name: Workspace.didChange, object: workspace)
         NotificationCenter.default.addObserver(self, selector: #selector(gitStateChanged),
@@ -88,41 +90,29 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     /// Open a file and select it in the sidebar. While searching, the
     /// terms are highlighted and it scrolls to `line` or the first match.
-    func open(_ url: URL, line: Int? = nil) {
-        show(url, line: line)
-        sidebar.select(url)
-        if workspace.entry(for: url) == nil { pendingSelection = url }
+    func open(_ url: URL, line: Int? = nil, in destination: PanesController.Destination = .currentTab) {
+        panes.open(url, line: line, in: destination)
     }
 
-    private func show(_ url: URL, line: Int? = nil) {
-        if content.isShowingNeovim {
-            editInNeovim(url, line: line)
-            return
+    /// Another tab is active, or it shows another file: the sidebar's
+    /// selection and the title follow.
+    private func activeTabChanged() {
+        let url = content.fileURL
+        if url?.path != selectedInSidebar?.path {
+            selectedInSidebar = url
+            sidebar.select(url)
         }
-        let previous = content.current?.fileURL
-        content.open(url)
-        // Leaving a note: commit its edits now rather than after the delay.
-        if previous != nil, previous != content.current?.fileURL { git.commitNow() }
-        if !sidebar.terms.isEmpty || line != nil {
-            content.current?.reveal(line: line, terms: sidebar.terms, scroll: true)
-        }
+        pendingSelection = url.flatMap { workspace.entry(for: $0) == nil ? $0 : nil }
         updateTitle()
     }
+    private var selectedInSidebar: URL?
 
     // MARK: Search
 
-    /// The search changed: refresh the results view, or the highlights in
-    /// the open note. Clearing it returns from the results to the note.
+    /// The search changed: refresh the results view, and the highlights in
+    /// open notes. Clearing it returns from the results to the note.
     private func searchChanged(_ terms: [String], _ hits: [NoteSearch.Hit]) {
-        if content.isShowingResults {
-            if terms.isEmpty {
-                if let url = content.fileBeforeResults { open(url) } else { content.close() }
-            } else {
-                content.showResults(hits: hits, terms: terms)
-            }
-        } else {
-            content.current?.reveal(line: nil, terms: terms, scroll: false)
-        }
+        panes.searchChanged(terms: terms, hits: hits)
         updateTitle()
     }
 
@@ -137,158 +127,44 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     }
 
     @objc private func workspaceDidChange() {
-        neovimCheckTime()
+        panes.neovims.checkTime()
         if let url = pendingSelection, workspace.entry(for: url) != nil {
             pendingSelection = nil
             sidebar.select(url)
         }
-        if content.current == nil { sidebar.select(nil) }
+        if content.isEmpty { sidebar.select(nil) }
         updateTitle()
     }
 
-    // MARK: Neovim
+    /// The active tab's Neovim, or the one kept for the next tab (tests).
+    var neovim: NeovimController? { content.neovim ?? panes.neovims.idle.last }
 
-    /// Created on first use; kept (with its buffers) while the folder stays open.
-    private(set) var neovim: NeovimController?
-    private var checkTimeScheduled = false
-
-    private func makeNeovim() -> NeovimController {
-        if let neovim { return neovim }
-        let session = NeovimSession()
-        if ProcessInfo.processInfo.environment["YOMI_SNAPSHOT"] != nil {
-            // Tests mustn't load the user's config or write swap files.
-            // YOMI_NVIM_USER_CONFIG loads the config (still no swap or shada).
-            session.extraArguments = ProcessInfo.processInfo.environment["YOMI_NVIM_USER_CONFIG"] != nil
-                ? ["-n", "-i", "NONE"] : ["--clean", "-n"]
-        }
-        let controller = NeovimController(session: session)
-        session.onExit = { [weak self] in self?.neovimExited() }
-        neovim = controller
-        return controller
-    }
-
-    /// ⌘E: edit the open note in Neovim, or go back to Yomi's own view.
-    @objc func toggleNeovim(_ sender: Any?) {
-        if content.isShowingNeovim { leaveNeovim() } else { enterNeovim() }
-    }
-
-    private func enterNeovim() {
-        guard let root = workspace.root else { return }
-        content.flush()
-        let url = content.isShowingResults ? content.fileBeforeResults : content.current?.fileURL
-        // Read before the editor is swapped out: Neovim opens at the same spot.
-        let caret = content.isShowingResults ? nil : content.current?.caret
-        let controller = makeNeovim()
-        content.showNeovim(controller)
-        if let url {
-            editInNeovim(url, line: nil, caret: caret)
-        } else if !controller.session.isRunning {
-            controller.session.start(in: root, file: nil)
-        }
-        controller.focus()
-        updateTitle()
-    }
-
-    private func editInNeovim(_ url: URL, line: Int?, caret: TextCaret? = nil) {
-        guard let root = workspace.root else { return }
-        let controller = makeNeovim()
-        let previous = controller.fileURL
-        controller.fileURL = url
-        controller.session.edit(NeovimController.editableFile(for: url), in: root, cursor: caret)
-        let terms = sidebar.terms
-        // With a caret to keep, search terms set Neovim's pattern without jumping.
-        if line != nil || !terms.isEmpty {
-            controller.reveal(line: line, terms: terms, scroll: caret == nil)
-        }
-        if previous != nil, previous != url { git.commitNow() }
-        updateTitle()
-    }
-
-    /// Saves Neovim's buffers, then shows whatever file Neovim was on.
-    private func leaveNeovim() {
-        guard let controller = neovim else { return }
-        NeovimSession.debug("leave: start")
-        // If Neovim had keyboard focus, the editor takes it over, so typing
-        // carries on at the same place.
-        let terminalHadFocus = (window?.firstResponder as? NSView)?.isDescendant(of: controller.view) ?? false
-        controller.session.saveAll { [weak self] in
-            NeovimSession.debug("leave: saved")
-            controller.session.currentFile { file in
-                NeovimSession.debug("leaving: nvim file=\(String(describing: file?.path)) last=\(String(describing: controller.fileURL?.path)) showing=\(String(describing: self?.content.isShowingNeovim)) inside=\(String(describing: (file ?? controller.fileURL).map { self?.isInsideRoot($0) }))")
-                guard let self, self.content.isShowingNeovim else { return }
-                guard let target = file.map(NeovimController.note(for:)) ?? controller.fileURL, self.isInsideRoot(target) else {
-                    self.content.close()
-                    self.updateTitle()
-                    self.git.commitNow()
-                    return
-                }
-                // Same spot as in Neovim: caret on its cursor, line at the
-                // same height in the window.
-                controller.session.cursor { position in
-                    NeovimSession.debug("leave: got cursor")
-                    guard self.content.isShowingNeovim else { return }
-                    self.openInYomi(target)
-                    if let position, file != nil {
-                        self.content.current?.placeCaret(position.caret, atFraction: position.fraction)
-                    }
-                    if terminalHadFocus { self.content.focusCurrentEditor() }
-                    self.git.commitNow()
-                }
-            }
-        }
-    }
-
-    private func neovimExited() {
-        guard content.isShowingNeovim else { return }
-        if let target = neovim?.fileURL, FileManager.default.fileExists(atPath: target.path) {
-            openInYomi(target)
-        } else {
-            content.close()
-            updateTitle()
-        }
-        git.commitNow()
-    }
-
-    /// Shows a file in Yomi's own view, leaving Neovim mode (plain `open`
-    /// would hand it to Neovim while that's showing).
-    private func openInYomi(_ url: URL) {
-        // Neovim may spell the path differently (/private/tmp vs /tmp).
-        let url = workspace.entry(for: url)?.url ?? url
-        content.open(url)
-        if !sidebar.terms.isEmpty { content.current?.reveal(line: nil, terms: sidebar.terms, scroll: false) }
-        sidebar.select(url)
-        updateTitle()
-    }
-
-    /// Saves and quits Neovim (on quit, or when another folder opens).
-    func stopNeovim() {
-        neovim?.session.stop()
-    }
-
-    /// Files changed on disk (Yomi's saves, git, Finder): Neovim reloads
-    /// buffers it hasn't modified.
-    private func neovimCheckTime() {
-        guard let session = neovim?.session, session.isRunning, !checkTimeScheduled else { return }
-        checkTimeScheduled = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-            self?.checkTimeScheduled = false
-            session.checkTime()
-        }
-    }
-
-    private func isInsideRoot(_ url: URL) -> Bool {
-        guard let root = workspace.root else { return false }
-        let rootPath = FileWatcher.canonical(root.standardizedFileURL.resolvingSymlinksInPath().path)
-        let path = FileWatcher.canonical(url.standardizedFileURL.resolvingSymlinksInPath().path)
-        return path.hasPrefix(rootPath + "/")
-    }
+    @objc func toggleNeovim(_ sender: Any?) { panes.toggleNeovim() }
 
     func rootDidChange() {
-        stopNeovim()
-        content.close()
+        panes.closeAll()
         sidebar.select(nil)
         updateTitle()
     }
+
+    // MARK: Tabs and panes
+
+    @objc func newTab(_ sender: Any?) { panes.newTab() }
+
+    /// ⌘W: the tab; then, with only an empty one left, the window.
+    @objc func closeTab(_ sender: Any?) {
+        if let key = NSApp.keyWindow, key !== window { key.performClose(sender); return }
+        if !panes.closeActiveTab() { window?.performClose(sender) }
+    }
+
+    @objc func splitRight(_ sender: Any?) { panes.split(.horizontal) }
+    @objc func splitDown(_ sender: Any?) { panes.split(.vertical) }
+    @objc func selectNextTab(_ sender: Any?) { panes.selectNextTab() }
+    @objc func selectPreviousTab(_ sender: Any?) { panes.selectPreviousTab() }
+    @objc func focusPaneLeft(_ sender: Any?) { panes.focusPane(.left) }
+    @objc func focusPaneRight(_ sender: Any?) { panes.focusPane(.right) }
+    @objc func focusPaneAbove(_ sender: Any?) { panes.focusPane(.up) }
+    @objc func focusPaneBelow(_ sender: Any?) { panes.focusPane(.down) }
 
     /// File name (with extension) on the first line, then its folder
     /// relative to the notes folder (the notes folder's name at the top
@@ -403,35 +279,35 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     @objc func showAsFolders(_ sender: Any?) { sidebar.show(.tree) }
 
     @objc func toggleRawSource(_ sender: Any?) {
-        content.markdownModel.rawSource.toggle()
+        MarkdownDisplay.shared.rawSource.toggle()
     }
 
     /// Zoom applies to whatever is showing: images zoom, notes change text size.
     @objc func makeTextLarger(_ sender: Any?) {
-        if content.current === content.image { content.image.zoomIn(); return }
-        content.markdownModel.fontSize = min(28, content.markdownModel.fontSize + 1)
+        if let image = content.imageController { image.zoomIn(); return }
+        MarkdownDisplay.shared.fontSize = min(28, MarkdownDisplay.shared.fontSize + 1)
     }
 
     @objc func makeTextSmaller(_ sender: Any?) {
-        if content.current === content.image { content.image.zoomOut(); return }
-        content.markdownModel.fontSize = max(11, content.markdownModel.fontSize - 1)
+        if let image = content.imageController { image.zoomOut(); return }
+        MarkdownDisplay.shared.fontSize = max(11, MarkdownDisplay.shared.fontSize - 1)
     }
 
     @objc func makeTextStandardSize(_ sender: Any?) {
-        if content.current === content.image { content.image.zoomToFit(); return }
-        content.markdownModel.fontSize = EdmundTypography.fontSize
+        if let image = content.imageController { image.zoomToFit(); return }
+        MarkdownDisplay.shared.fontSize = EdmundTypography.fontSize
     }
 
     // MARK: Git
 
     @objc func commitChangesNow(_ sender: Any?) {
-        content.flush()
+        panes.flush()
         git.dismissFailure()
         git.commitNow()
     }
 
     @objc func toggleAutoCommit(_ sender: Any?) {
-        content.flush()
+        panes.flush()
         git.isEnabled.toggle()
     }
 
@@ -468,10 +344,16 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         case #selector(showAsFolders(_:)):
             item.state = sidebar.mode == .tree ? .on : .off
         case #selector(toggleRawSource(_:)):
-            item.state = content.markdownModel.rawSource ? .on : .off
+            item.state = MarkdownDisplay.shared.rawSource ? .on : .off
             return content.current is MarkdownEditorController
         case #selector(showSearchResults(_:)):
             return !sidebar.terms.isEmpty
+        case #selector(selectNextTab(_:)), #selector(selectPreviousTab(_:)):
+            return panes.tabCount > 1
+        case #selector(focusPaneLeft(_:)), #selector(focusPaneRight(_:)), #selector(focusPaneAbove(_:)), #selector(focusPaneBelow(_:)):
+            return panes.paneCount > 1
+        case #selector(closeTab(_:)):
+            return true
         case #selector(renameCurrent(_:)), #selector(trashCurrent(_:)):
             return content.current?.fileURL != nil
         default:
@@ -513,27 +395,25 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         }
     }
 
-    /// Saves the open note first, then renames, then follows it if it moved.
+    /// Saves open notes first, then renames, then tabs on it follow.
     func rename(_ url: URL, to name: String) {
         perform {
-            content.flush()
+            panes.flush()
             let renamed = try workspace.rename(url, to: name)
-            followMove(from: url, to: renamed)
+            panes.followMove(from: url, to: renamed)
         }
     }
 
     func trash(_ urls: [URL]) {
         perform {
-            content.flush()
-            let open = content.current?.fileURL?.standardizedFileURL.path
+            panes.flush()
             try workspace.trash(urls)
-            if let open, urls.contains(where: { open == $0.standardizedFileURL.path || open.hasPrefix($0.standardizedFileURL.path + "/") }) {
-                content.close()
-                sidebar.select(nil)
-                updateTitle()
-            }
+            panes.closeTabs(on: urls)
         }
     }
+
+    func openInNewTab(_ url: URL) { open(url, in: .newTab) }
+    func openToTheRight(_ url: URL) { open(url, in: .rightPane) }
 
     func reveal(_ url: URL) {
         NSWorkspace.shared.activateFileViewerSelecting([url])
@@ -541,31 +421,12 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     func transfer(_ urls: [URL], into folder: URL, copy: Bool) {
         perform {
-            content.flush()
+            panes.flush()
             for url in urls {
                 let moved = try workspace.transfer(url, into: folder, copy: copy)
-                if !copy { followMove(from: url, to: moved) }
+                if !copy { panes.followMove(from: url, to: moved) }
             }
         }
-    }
-
-    /// The open file (or the folder holding it) moved: reopen it at its new
-    /// path so later saves don't recreate the old file.
-    private func followMove(from old: URL, to new: URL) {
-        guard let open = content.current?.fileURL?.standardizedFileURL.path else { return }
-        let oldPath = old.standardizedFileURL.path
-        let target: URL
-        if open == oldPath {
-            target = new
-        } else if open.hasPrefix(oldPath + "/") {
-            target = URL(fileURLWithPath: new.standardizedFileURL.path + open.dropFirst(oldPath.count))
-        } else {
-            return
-        }
-        content.open(target)
-        sidebar.select(target)
-        pendingSelection = target
-        updateTitle()
     }
 
     /// Runs a file operation, showing any error as a sheet.
@@ -593,7 +454,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         }
     }
 
-    func windowDidResignKey(_ notification: Notification) { content.flush() }
+    func windowDidResignKey(_ notification: Notification) { panes.flush() }
 
     // MARK: Toolbar
 

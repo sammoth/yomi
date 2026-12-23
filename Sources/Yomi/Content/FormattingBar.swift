@@ -10,7 +10,7 @@ import AppKit
 /// Changes apply to the selection (with undo), or to the typing attributes
 /// when nothing is selected. The controls show the text at the selection.
 @MainActor
-final class FormattingBar: NSView {
+final class FormattingBar: NSView, NSStackViewDelegate {
     weak var textView: NSTextView?
 
     private let family = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -20,6 +20,8 @@ final class FormattingBar: NSView {
     private let underline = FormattingBar.toggle("underline", "Underline")
     private let color = NSColorWell(style: .minimal)
     private let alignment = NSSegmentedControl()
+    /// Has every command as a menu, while some controls don't fit.
+    private let more = FormattingBar.button("ellipsis.circle", "More", #selector(showMore))
 
     static let height: CGFloat = 34
 
@@ -62,11 +64,21 @@ final class FormattingBar: NSView {
 
         let lists = Self.button("list.bullet", "Lists…", #selector(showLists))
         let fonts = Self.button("textformat", "Show Fonts", #selector(showFonts))
-        for button in [smaller, larger, lists, fonts] { button.target = self }
+        for button in [smaller, larger, lists, fonts, more] { button.target = self }
 
-        let stack = NSStackView(views: [
-            family, smaller, size, larger, Self.gap(), bold, italic, underline, color, Self.gap(), alignment, Self.gap(), lists, fonts,
-        ])
+        let groups: [[NSView]] = [
+            [family], [smaller, size, larger], [Self.gap(), bold, italic, underline], [color], [Self.gap(), alignment], [Self.gap(), lists, fonts],
+        ]
+        let stack = NSStackView(views: groups.flatMap { $0 })
+        // The bar mustn't hold its pane open: in a narrow one, controls go
+        // from the end, a group at a time, and the More button stands in.
+        for (i, group) in groups.enumerated() {
+            for view in group { stack.setVisibilityPriority(.init(rawValue: Float(900 - i * 50)), for: view) }
+        }
+        stack.setClippingResistancePriority(.defaultLow, for: .horizontal)
+        stack.addArrangedSubview(more)
+        more.isHidden = true
+        stack.delegate = self
         stack.orientation = .horizontal
         stack.spacing = 4
         stack.alignment = .centerY
@@ -111,6 +123,58 @@ final class FormattingBar: NSView {
         let view = NSView()
         view.widthAnchor.constraint(equalToConstant: 8).isActive = true
         return view
+    }
+
+    // MARK: Controls that don't fit
+
+    func stackView(_ stackView: NSStackView, willDetach views: [NSView]) { updateMore(stackView) }
+    func stackView(_ stackView: NSStackView, didReattach views: [NSView]) { updateMore(stackView) }
+
+    /// Later, because this is called in the middle of layout.
+    private func updateMore(_ stack: NSStackView) {
+        DispatchQueue.main.async { [weak self, weak stack] in
+            MainActor.assumeIsolated {
+                guard let self, let stack else { return }
+                let allFit = stack.detachedViews.allSatisfy { $0 === self.more }
+                if self.more.isHidden != allFit { self.more.isHidden = allFit }
+            }
+        }
+    }
+
+    @objc private func showMore() {
+        let menu = NSMenu()
+        func add(_ title: String, _ action: Selector, on: Bool = false, tag: Int = 0) {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.state = on ? .on : .off
+            item.tag = tag
+        }
+        add("Bigger", #selector(makeLarger))
+        add("Smaller", #selector(makeSmaller))
+        menu.addItem(.separator())
+        add("Bold", #selector(toggleBold), on: bold.state == .on)
+        add("Italic", #selector(toggleItalic), on: italic.state == .on)
+        add("Underline", #selector(toggleUnderline), on: underline.state == .on)
+        add("Text Colour…", #selector(showColors))
+        menu.addItem(.separator())
+        for (i, name) in ["Align Left", "Centre", "Align Right", "Justify"].enumerated() {
+            add(name, #selector(alignFromMenu), on: alignment.selectedSegment == i, tag: i)
+        }
+        menu.addItem(.separator())
+        add("Lists…", #selector(showLists))
+        add("Show Fonts", #selector(showFonts))
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: more.isFlipped ? more.bounds.maxY + 4 : -4), in: more)
+    }
+
+    @objc private func alignFromMenu(_ item: NSMenuItem) {
+        alignment.selectedSegment = item.tag
+        alignmentChosen()
+    }
+
+    @objc private func showColors() {
+        guard let textView else { return }
+        textView.window?.makeFirstResponder(textView)
+        NSApp.orderFrontColorPanel(nil)
     }
 
     // MARK: Showing the selection's formatting

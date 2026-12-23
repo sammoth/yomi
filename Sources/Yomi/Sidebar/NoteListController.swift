@@ -45,6 +45,10 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
             guard let self, let entry = self.selectedEntry else { return }
             self.actions?.trash([entry.url])
         }
+        tableView.onCommandClick = { [weak self] row in
+            guard let self, self.notes.indices.contains(row) else { return }
+            self.actions?.openInNewTab(self.notes[row].url)
+        }
 
         let menu = NSMenu()
         menu.delegate = self
@@ -165,6 +169,9 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
             addNewNoteItems(to: menu, suffix: "")
             return
         }
+        menu.addItem(withTitle: "Open in New Tab", action: #selector(openInNewTabClicked), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Open to the Right", action: #selector(openToTheRightClicked), keyEquivalent: "").target = self
+        menu.addItem(.separator())
         addNewNoteItems(to: menu, suffix: " in \u{201C}\(entry.folderPath.isEmpty ? workspace.root?.lastPathComponent ?? "Notes" : entry.folderPath)\u{201D}")
         menu.addItem(.separator())
         menu.addItem(withTitle: "Rename…", action: #selector(renameClicked), keyEquivalent: "").target = self
@@ -187,6 +194,14 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
         actions?.newNote(in: clickedEntry?.url.deletingLastPathComponent(), kind: kind)
     }
 
+    @objc private func openInNewTabClicked() {
+        if let entry = clickedEntry { actions?.openInNewTab(entry.url) }
+    }
+
+    @objc private func openToTheRightClicked() {
+        if let entry = clickedEntry { actions?.openToTheRight(entry.url) }
+    }
+
     @objc private func renameClicked() {
         if let entry = clickedEntry { actions?.rename(entry.url) }
     }
@@ -204,6 +219,17 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
 /// than as a menu shortcut so it doesn't steal ⌘⌫ from text editing.
 final class SidebarTableView: NSTableView {
     var onTrash: (() -> Void)?
+    /// ⌘-click on a row: opens it in a new tab.
+    var onCommandClick: ((Int) -> Void)?
+
+    override func mouseDown(with event: NSEvent) {
+        let row = row(at: convert(event.locationInWindow, from: nil))
+        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, row >= 0 {
+            onCommandClick?(row)
+        } else {
+            super.mouseDown(with: event)
+        }
+    }
 
     override func keyDown(with event: NSEvent) {
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,

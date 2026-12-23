@@ -27,6 +27,7 @@ import GhosttyUI
 //             YOMI_TYPE=<text>     (then type this into whatever has focus)
 //             YOMI_SPELL_TEST=<a>|<b>  (open a, toggle grammar checking, open b and check it
 //                                   follows, toggle back there, then check a)
+//             YOMI_DO=<step>;<step>…  (tabs and panes, 0.7 s apart; see PaneScript)
 // It renders the main window off-screen (no Dock icon, never activates),
 // writes a PNG and exits.
 
@@ -79,7 +80,13 @@ enum Snapshot {
             controller.sidebar.show(mode == "tree" ? .tree : .list, remember: false)
         }
 
+        /// Appends to the open markdown note, as an edit made in its editor.
+        @MainActor func typeAtEnd(_ text: String) {
+            (controller.content.current as? MarkdownEditorController)?.model.text += text
+        }
+
         after(1.0) {
+            if let steps = env["YOMI_DO"] { PaneScript(controller: controller, window: window).run(steps) }
             if let query = env["YOMI_SEARCH"] { controller.sidebar.setSearch(query) }
             if env["YOMI_RESULTS"] != nil {
                 after(0.3) { controller.showSearchResults(nil) }
@@ -253,12 +260,12 @@ enum Snapshot {
             }
             after(2.0 + Double(max(0, paths.count - 1)) * 0.5) {
                 if let extra = env["YOMI_APPEND"] {
-                    controller.content.markdownModel.text += extra
+                    typeAtEnd(extra)
                 }
                 if let rename = env["YOMI_RENAME"]?.split(separator: "|").map(String.init), rename.count == 2 {
                     controller.rename(workspace.root!.appendingPathComponent(rename[0]), to: rename[1])
                     if let extra = env["YOMI_APPEND"] {
-                        controller.content.markdownModel.text += " (after rename)" + extra
+                        typeAtEnd(" (after rename)" + extra)
                     }
                 }
                 after(2.0 + (Double(env["YOMI_WAIT"] ?? "") ?? 0)) {
@@ -294,14 +301,19 @@ enum Snapshot {
                     let webViews = views(view).compactMap { $0 as? WKWebView }.filter { !$0.isHiddenOrHasHiddenAncestor }
                     @MainActor func finish() {
                         try? rep.representation(using: .png, properties: [:])?.write(to: output)
-                        controller.content.flush()
-                        controller.stopNeovim()
+                        workspace.flushDocuments()
+                        controller.panes.neovims.stopAll()
                         controller.git.commitBeforeQuit()
                         exit(0)
                     }
                     var remaining = webViews.count
                     if remaining == 0 { finish() }
                     for webView in webViews {
+                        if env["YOMI_DEBUG"] != nil {
+                            var chain: [String] = [], next: NSView? = webView
+                            while let v = next, chain.count < 14 { chain.append("\(type(of: v)) \(v.frame)"); next = v.superview }
+                            NSLog("Yomi do: web view in " + chain.joined(separator: " < "))
+                        }
                         webView.takeSnapshot(with: nil) { image, _ in
                             MainActor.assumeIsolated {
                                 if let image {
@@ -330,5 +342,158 @@ enum Snapshot {
 /// A titled window that stays where it's put, even off every screen.
 final class OffscreenWindow: NSWindow {
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+    /// Simulated clicks act as in the active app, instead of only activating it.
+    override var isKeyWindow: Bool { ProcessInfo.processInfo.environment["YOMI_DO"] != nil }
 }
 
+
+/// Drives tabs and panes for a snapshot, one step every 0.7 s:
+///   open|newtab|right <path>   open a file here, in a new tab, in a pane to the right
+///   split right|down, tab next|previous, pane left|right|above|below
+///   dragout right|down (the tab, to its pane's edge), close, blank (new empty tab), focus (the editor), nvim (⌘E)
+///   caret <line>:<column>, type <text>, undo, redo, keys <text> (into Neovim)
+///   click <x>,<y>              what's at a point (from the top left), and a click there
+///   finder|side <x>,<y>|<path> a file dropped at a point, from Finder or from the sidebar
+///   write <path>|<text>, rename <path>|<name>, trash or delete <path>, search <query>, results
+///   wait, log
+@MainActor
+struct PaneScript {
+    let controller: MainWindowController
+    let window: NSWindow
+
+    func run(_ script: String) {
+        for (i, step) in script.split(separator: ";").enumerated() {
+            let parts = step.trimmingCharacters(in: .whitespaces).split(separator: " ", maxSplits: 1).map(String.init)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7 * Double(i + 1)) {
+                MainActor.assumeIsolated { perform(parts[0], parts.count > 1 ? parts[1] : "") }
+            }
+        }
+    }
+
+    private var textView: NSTextView? { controller.content.current.flatMap { SearchHighlight.findTextView(in: $0.view) } }
+
+    private func url(_ path: String) -> URL { controller.workspace.root!.appendingPathComponent(path) }
+
+    private func perform(_ step: String, _ argument: String) {
+        let pair = argument.split(separator: "|", maxSplits: 1).map(String.init)
+        switch step {
+        case "open": controller.open(url(argument))
+        case "newtab": controller.openInNewTab(url(argument))
+        case "right": controller.openToTheRight(url(argument))
+        case "split": argument == "down" ? controller.splitDown(nil) : controller.splitRight(nil)
+        case "tab": argument == "next" ? controller.selectNextTab(nil) : controller.selectPreviousTab(nil)
+        case "pane":
+            switch argument {
+            case "left": controller.focusPaneLeft(nil)
+            case "right": controller.focusPaneRight(nil)
+            case "above": controller.focusPaneAbove(nil)
+            default: controller.focusPaneBelow(nil)
+            }
+        case "close": controller.closeTab(nil)
+        case "dragout": controller.panes.moveActiveTabToNewPane(argument == "down" ? .vertical : .horizontal)
+        case "blank": controller.newTab(nil)
+        case "focus": controller.content.focusCurrentEditor()
+        case "nvim": controller.toggleNeovim(nil)
+        case "caret":
+            guard let textView else { break }
+            let numbers = argument.split(separator: ":").compactMap { Int($0) }
+            let text = textView.string as NSString
+            textView.setSelectedRange(NSRange(location: min(SearchHighlight.lineStart(numbers[0], in: text) + numbers[1], text.length), length: 0))
+            textView.scrollRangeToVisible(textView.selectedRange())
+        case "type": (window.firstResponder as? NSTextInputClient)?.insertText(argument, replacementRange: NSRange(location: NSNotFound, length: 0))
+        case "undo": (window.firstResponder as? NSTextView)?.undoManager?.undo()
+        case "redo": (window.firstResponder as? NSTextView)?.undoManager?.redo()
+        case "keys": controller.content.neovim?.session.sendText(argument.replacingOccurrences(of: "\\e", with: "\u{1b}").replacingOccurrences(of: "\\r", with: "\r"))
+        case "click":
+            let numbers = argument.split(separator: ",").compactMap { Double($0) }
+            let content = window.contentView!
+            let point = NSPoint(x: numbers[0], y: content.bounds.height - numbers[1])
+            let hit = (content.superview ?? content).hitTest(point)
+            NSLog("Yomi do: at \(argument): \(hit.map { String(describing: type(of: $0)) } ?? "nothing")")
+            var down: NSEvent?
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                     windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { continue }
+                // The mouse up is queued, where a view tracking the mouse looks.
+                if type == .leftMouseUp { NSApp.postEvent(event, atStart: true) } else { down = event }
+            }
+            if let down { NSApp.sendEvent(down) }
+        case "finder", "side":
+            // <x>,<y>|<path>: a file dragged from Finder or the sidebar, dropped there.
+            let numbers = pair[0].split(separator: ",").compactMap { Double($0) }
+            let drag = FakeDrag(url(pair[1]), at: NSPoint(x: numbers[0], y: window.contentView!.bounds.height - numbers[1]), in: window,
+                                source: step == "side" ? controller.sidebar : nil)
+            let view = drag.destination
+            let operation = view?.draggingEntered(drag) ?? []
+            drag.lastOperation = operation
+            let done = operation != [] && view!.prepareForDragOperation(drag) && view!.performDragOperation(drag)
+            if done { view?.concludeDragOperation(drag) } else { view?.draggingExited(drag) }
+            view?.draggingEnded(drag)
+            NSLog("Yomi do: over \(view.map { String(describing: type(of: $0)) } ?? "nothing") operation=\(operation.rawValue) done=\(done)")
+        case "write": try? pair[1].write(to: url(pair[0]), atomically: true, encoding: .utf8); controller.workspace.rescan()
+        case "delete": try? FileManager.default.removeItem(at: url(argument)); controller.workspace.rescan()
+        case "rename": controller.rename(url(pair[0]), to: pair[1])
+        case "trash": controller.trash([url(argument)])
+        case "search": controller.sidebar.setSearch(argument)
+        case "results": controller.showSearchResults(nil)
+        case "log": log()
+        default: break
+        }
+        NSLog("Yomi do: \(step) \(argument)")
+    }
+
+    private func log() {
+        let panes = controller.panes
+        for content in panes.all {
+            let textView = content.current.flatMap { SearchHighlight.findTextView(in: $0.view) }
+            let caret = textView.map { "\(TextCaret.of($0))" } ?? "-"
+            let y = textView?.enclosingScrollView?.contentView.bounds.origin.y ?? 0
+            let focused = (window.firstResponder as? NSView)?.isDescendant(of: content.view) ?? false
+            NSLog("Yomi do:   \(content === panes.active ? "*" : " ") \(content.fileURL?.lastPathComponent ?? "empty") [\(content.current.map { String(describing: type(of: $0)) } ?? "none")] shown=\(content.view.window != nil && !content.view.isHiddenOrHasHiddenAncestor) focus=\(focused) length=\(textView?.string.utf16.count ?? -1) caret=\(caret) y=\(Int(y)) of \(Int(textView?.enclosingScrollView?.documentView?.frame.height ?? 0)) wrap=\(Int(textView?.textContainer?.size.width ?? 0)) marks=\(textView.map(SearchHighlight.countHighlights) ?? -1) start=\((textView?.string.prefix(24)).map(String.init(describing:))?.debugDescription ?? "")")
+        }
+        NSLog("Yomi do:   panes=\(panes.paneCount) tabs=\(panes.tabCount) title=\(window.title) sidebar=\(controller.sidebar.list.selectedEntry?.relativePath ?? "none") nvims idle=\(panes.neovims.idle.count)")
+    }
+}
+
+/// A file being dragged, for PaneScript.
+private final class FakeDrag: NSObject, NSDraggingInfo {
+    let window: NSWindow
+    let draggingLocation: NSPoint
+    let draggingPasteboard = NSPasteboard(name: .init("yomi-test-drag-\(getpid())"))
+    let draggingSource: Any?
+    /// AppKit's own drags have this, for views without a `draggingUpdated`.
+    var lastOperation: NSDragOperation = []
+    @objc(_lastDragDestinationOperation) func lastDestinationOperation() -> UInt { lastOperation.rawValue }
+
+    init(_ file: URL, at point: NSPoint, in window: NSWindow, source: Any?) {
+        self.window = window
+        draggingLocation = point
+        draggingSource = source
+        draggingPasteboard.clearContents()
+        draggingPasteboard.writeObjects([file as NSURL])
+    }
+
+    /// The view AppKit would give the drag to (its own private search).
+    @MainActor var destination: NSView? {
+        typealias Search = @convention(c) (NSView, Selector, UnsafePointer<NSPoint>, NSSet) -> NSView?
+        let selector = NSSelectorFromString("_hitTest:dragTypes:")
+        guard let root = window.contentView?.superview, root.responds(to: selector) else { return nil }
+        var point = draggingLocation
+        return unsafeBitCast(root.method(for: selector), to: Search.self)(root, selector, &point, NSSet(array: draggingPasteboard.types ?? []))
+    }
+
+    var draggingDestinationWindow: NSWindow? { window }
+    var draggingSourceOperationMask: NSDragOperation { [.copy, .link, .generic] }
+    var draggedImageLocation: NSPoint { draggingLocation }
+    var draggedImage: NSImage? { nil }
+    var draggingSequenceNumber: Int { 1 }
+    var draggingFormation: NSDraggingFormation = .default
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 1
+    var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    func resetSpringLoading() {}
+    func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions, for view: NSView?, classes: [AnyClass],
+                                searchOptions: [NSPasteboard.ReadingOptionKey: Any],
+                                using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
+}
