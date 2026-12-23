@@ -13,7 +13,8 @@ let package = Package(
     name: "Yomi",
     platforms: [.macOS(.v26)],
     dependencies: [
-        .package(url: "https://github.com/werk-42/swift-markdown-engine", from: "0.16.0"),
+        // The Markdown editor; see Vendor/swift-markdown-engine/YOMI.md.
+        .package(path: "Vendor/swift-markdown-engine"),
         // Tabs and split panes; see Vendor/bonsplit/YOMI.md.
         .package(path: "Vendor/bonsplit"),
     ],

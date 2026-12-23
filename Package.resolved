@@ -1,15 +1,6 @@
 {
-  "originHash" : "92fdf20841b23edb10bd1e5602230eb99dfecd592467bb0f13c595831f422cad",
+  "originHash" : "8eddc2db9fc40d284f21da178d072fb77ea2620beb153b6afd78f96c02bc46aa",
   "pins" : [
-    {
-      "identity" : "swift-markdown-engine",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/werk-42/swift-markdown-engine",
-      "state" : {
-        "revision" : "8cb63c1b3f22ab61444c494a7736d67f3df4b17a",
-        "version" : "0.16.0"
-      }
-    },
     {
       "identity" : "swiftmath",
       "kind" : "remoteSourceControl",
