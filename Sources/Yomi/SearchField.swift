@@ -88,14 +88,20 @@ final class SearchField: NSSearchField {
 
         override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
 
+        // Kept, not made for each drawing: measuring new ones over and over
+        // now and then crashed in Core Text.
+        private lazy var onText = text(.white)
+        private lazy var offText = text(Theme.mutedText)
+        private func text(_ color: NSColor) -> NSAttributedString {
+            NSAttributedString(string: title, attributes: [.font: NSFont.monospacedSystemFont(ofSize: 12, weight: .semibold), .foregroundColor: color])
+        }
+
         override func draw(_ dirtyRect: NSRect) {
             if state == .on || isHighlighted {
                 (state == .on ? NSColor.controlAccentColor : Theme.selection).setFill()
                 NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
             }
-            let text = NSAttributedString(string: title, attributes: [
-                .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .semibold),
-                .foregroundColor: state == .on ? NSColor.white : Theme.mutedText])
+            let text = state == .on ? onText : offText
             let size = text.size()
             text.draw(at: NSPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2))
         }
