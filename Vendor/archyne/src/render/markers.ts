@@ -176,6 +176,16 @@ export const MARKERS: MarkerSpec[] = [
     height: 7,
     ink: [{ d: "M0,1 L9,5 L0,9 z", fill: "stroke" }],
   },
+  {
+    // The same on a thick line. Markers are sized in widths of theirs.
+    id: "arch-arrow-thick",
+    viewBox: "0 0 10 10",
+    refX: 9,
+    refY: 5,
+    width: 5,
+    height: 5,
+    ink: [{ d: "M0,1 L9,5 L0,9 z", fill: "stroke" }],
+  },
 ];
 
 /** Every marker, as a `<defs>` body, painted for one theme. */

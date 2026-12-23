@@ -38,7 +38,7 @@ export function MermaidPreview({ code, className = "" }: { code: string; classNa
     if (!host) return;
     // Renders are async and racy; only the newest one may write to the DOM.
     const seq = ++seqRef.current;
-    renderWithMermaid(`preview-${instance}-${seq}`, themed(code, theme === "dark" ? "dark" : "default"))
+    renderWithMermaid(`preview-${instance}-${seq}`, themed(code, theme === "light" ? "default" : theme))
       .then(({ svg }) => {
         if (seq === seqRef.current && ref.current) ref.current.innerHTML = svg;
       })

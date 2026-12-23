@@ -46,6 +46,7 @@ final class DiagramController: NSViewController, NoteContentController, TextDocu
     init(workspace: Workspace) {
         self.workspace = workspace
         super.init(nibName: nil, bundle: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(themeChanged(_:)), name: Self.themeDidChange, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -55,6 +56,28 @@ final class DiagramController: NSViewController, NoteContentController, TextDocu
     private static var remembered: [String: String] = isTest ? [:] : UserDefaults.standard.dictionary(forKey: "diagram.preferences") as? [String: String] ?? [:] {
         didSet { if !isTest { UserDefaults.standard.set(remembered, forKey: "diagram.preferences") } }
     }
+    private static let themeKey = "graph:theme"
+    private static let themeDidChange = Notification.Name("YomiDiagramThemeDidChange")
+
+    /// For the diagrams in notes, which are always on black: the page's
+    /// theme, if it's a dark one.
+    static var noteTheme: String { ["dark", "system", "light"].contains(remembered[themeKey]) ? "dark" : "mermaid" }
+
+    private func remember(_ value: String?, for key: String) {
+        guard Self.remembered[key] != value else { return }
+        let old = Self.noteTheme
+        Self.remembered[key] = value
+        guard key == Self.themeKey else { return }
+        NotificationCenter.default.post(name: Self.themeDidChange, object: self)
+        if Self.noteTheme != old { DiagramDrawings.shared.drawAgain() }
+    }
+
+    /// Chosen in another tab.
+    @objc private func themeChanged(_ notification: Notification) {
+        guard notification.object as? DiagramController !== self, isPageReady, let choice = Self.remembered[Self.themeKey] else { return }
+        webView.callAsyncJavaScript("window.postMessage({ type: 'theme', choice }, '*')", arguments: ["choice": choice], in: nil, in: .page)
+    }
+
     private static let isTest = ProcessInfo.processInfo.environment["YOMI_SNAPSHOT"] != nil
     private static let store = WKWebsiteDataStore.nonPersistent()
 
@@ -235,7 +258,7 @@ final class DiagramController: NSViewController, NoteContentController, TextDocu
         case "painted":
             if number == self.number { webView.alphaValue = 1 }
         case "remember":
-            if let key = message["key"] as? String { Self.remembered[key] = message["value"] as? String }
+            if let key = message["key"] as? String { remember(message["value"] as? String, for: key) }
         case "change":
             if let number, let shown = shown[number], let code = message["code"] as? String { edit(shown, to: code, isCurrent: number == self.number) }
         default: break

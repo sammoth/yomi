@@ -153,6 +153,8 @@ final class MarkdownEditorModel: ObservableObject, TextDocumentObserver {
 
     private let diagrams = NoteDiagrams(awaited: NoteDiagrams.Awaited())
 
+    var hasDiagrams: Bool { !diagrams.awaited.files.isEmpty || !DiagramBlock.all(in: text).isEmpty }
+
     /// Whether any of these have to be shown now that they're drawn.
     func awaits(diagrams codes: Set<String>) -> Bool {
         defer { diagrams.awaited.codes.subtract(codes) }
@@ -366,6 +368,7 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
             NotificationCenter.default.addObserver(self, selector: #selector(undoneOrRedone(_:)), name: name, object: nil)
         }
         NotificationCenter.default.addObserver(self, selector: #selector(diagramsDrawn(_:)), name: DiagramDrawings.didDraw, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(diagramsOutdated), name: DiagramDrawings.willDrawAgain, object: nil)
         // From the start, not when the view loads: a change made before then
         // (spelling toggled in another view) must still reach the model.
         NotificationCenter.default.addObserver(self, selector: #selector(settingsChanged),
@@ -549,6 +552,10 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
 
     @objc private func diagramsDrawn(_ notification: Notification) {
         if let codes = notification.object as? Set<String>, model.awaits(diagrams: codes) { styleAgain() }
+    }
+
+    @objc private func diagramsOutdated() {
+        if model.hasDiagrams { styleAgain() }
     }
 
     private func styleAgain() {

@@ -12,6 +12,9 @@ final class DiagramDrawings {
     /// Its object is a set of the diagrams' code.
     static let didDraw = Notification.Name("YomiDiagramsDidDraw")
 
+    /// They're all to be asked for again.
+    static let willDrawAgain = Notification.Name("YomiDiagramsWillDrawAgain")
+
     typealias Drawing = CodeBlockRendering
 
     private var drawings: [String: (drawing: Drawing, used: Date)] = [:]
@@ -24,6 +27,9 @@ final class DiagramDrawings {
     private var idle: DispatchWorkItem?
     /// Shown for code that's still being drawn: what it was before an edit.
     private var earlier: [String: String] = [:]
+    /// In the theme before this one, shown in the meantime.
+    private var outdated: [String: Drawing] = [:]
+    private var theme = DiagramController.noteTheme
 
     /// Nil while it's being drawn; `didDraw` says when it's there.
     func drawing(of code: String) -> Drawing? {
@@ -36,7 +42,15 @@ final class DiagramDrawings {
             waiting.append(code)
             drawNext()
         }
-        return earlier[code].flatMap { drawings[$0]?.drawing }
+        return outdated[code] ?? earlier[code].flatMap { drawings[$0]?.drawing }
+    }
+
+    /// The theme has changed.
+    func drawAgain() {
+        theme = DiagramController.noteTheme
+        outdated = drawings.mapValues(\.drawing)
+        drawings = [:]
+        NotificationCenter.default.post(name: Self.willDrawAgain, object: nil)
     }
 
     /// Whether `drawing(of:)` has more to give than it did.
@@ -59,8 +73,11 @@ final class DiagramDrawings {
         isDrawing = true
         idle?.cancel()
         Task {
+            let theme = theme
             let drawing = await draw(code)
             isDrawing = false
+            guard theme == self.theme else { return drawNext() }
+            outdated[code] = nil
             waiting.removeAll { $0 == code }
             earlier[code] = nil
             drawings[code] = (drawing, Date())
@@ -104,7 +121,7 @@ final class DiagramDrawings {
     private func draw(_ code: String) async -> Drawing {
         do {
             let page = try await readyPage()
-            let result = try await Self.call(page, code: code)
+            let result = try await Self.call(page, code: code, theme: theme)
             if let problem = result["problem"] as? String { return .problem(problem) }
             guard let svg = result["svg"] as? String, let width = result["width"] as? Double, let height = result["height"] as? Double,
                   width >= 1, height >= 1 else { throw DiagramPicture.Failed() }
@@ -137,7 +154,7 @@ final class DiagramDrawings {
 
     private struct TookTooLong: Error {}
 
-    private static func call(_ page: WKWebView, code: String) async throws -> [String: Any] {
+    private static func call(_ page: WKWebView, code: String, theme: String) async throws -> [String: Any] {
         var continuation: CheckedContinuation<[String: Any], Error>?
         func end(_ result: Result<[String: Any], Error>) {
             continuation?.resume(with: result)
@@ -145,7 +162,7 @@ final class DiagramDrawings {
         }
         return try await withCheckedThrowingContinuation {
             continuation = $0
-            page.callAsyncJavaScript("await window.drawing; return await window.drawDiagram(code)", arguments: ["code": code], in: nil, in: .page) { result in
+            page.callAsyncJavaScript("await window.drawing; return await window.drawDiagram(code, theme)", arguments: ["code": code, "theme": theme], in: nil, in: .page) { result in
                 end(result.flatMap { ($0 as? [String: Any]).map(Result.success) ?? .failure(DiagramPicture.Failed()) })
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 20) { MainActor.assumeIsolated { end(.failure(TookTooLong())) } }

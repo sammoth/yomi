@@ -3,6 +3,7 @@ import { parseDiagram } from "./model/diagram";
 import { carryOverPositions, readPositions } from "./model/positions";
 import { carryOverWaypoints, readWaypoints } from "./model/waypoints";
 import { postToHost } from "./host";
+import { initialChoice, useThemeStore } from "./theme";
 
 /**
  * What Yomi and the page say to each other:
@@ -10,6 +11,7 @@ import { postToHost } from "./host";
  *   Yomi → page : { type: "load", doc, code, fresh }
  *       `doc` is a number that stands for the file. With `fresh` it's another
  *       file than before, or the first; without, the same one changed on disk.
+ *                 { type: "theme", choice }      chosen in another tab
  *   page → Yomi : { type: "ready" }              it can load
  *                 { type: "loaded", doc }        it's on screen
  *                 { type: "painted", doc }       and has been drawn there
@@ -71,7 +73,12 @@ export function initEmbedBridge(): void {
   }
 
   window.addEventListener("message", (e: MessageEvent) => {
-    const msg = e.data as { type?: unknown; doc?: unknown; code?: unknown; fresh?: unknown };
+    const msg = e.data as { type?: unknown; doc?: unknown; code?: unknown; fresh?: unknown; choice?: unknown };
+    if (msg?.type === "theme" && typeof msg.choice === "string") {
+      const choice = initialChoice(msg.choice);
+      if (choice !== useThemeStore.getState().choice) useThemeStore.getState().setTheme(choice);
+      return;
+    }
     if (msg?.type !== "load" || typeof msg.doc !== "number" || typeof msg.code !== "string") return;
     void load({ doc: msg.doc, code: msg.code, fresh: msg.fresh === true });
   });

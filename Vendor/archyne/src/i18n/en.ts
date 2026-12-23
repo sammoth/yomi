@@ -89,6 +89,7 @@ export const en = {
   "prefs.dotsFaint": "Faint",
   "prefs.dotsStrong": "Strong",
   "toolbar.theme": "Theme",
+  "toolbar.themeMermaid": "Mermaid",
   "toolbar.themeDark": "Dark",
   "toolbar.themeLight": "Light",
   "toolbar.themeSystem": "System",

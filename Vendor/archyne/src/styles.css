@@ -52,6 +52,37 @@
   --shadow: 0 12px 28px -12px rgba(0, 0, 0, 0.7);
 }
 
+/* As Mermaid's own dark theme: indigo boxes with a hard shadow, pale lines.
+   Only the drawing differs from the dark theme. */
+:root[data-theme="mermaid"] {
+  --node-fill: #232548;
+  --node-stroke: #8b8fee;
+  --edge: #e8e9f6;
+  --edge-label: #e8e9f6;
+  --edge-label-bg: #13141e;
+  --label-border: #e8e9f6;
+  --node-shadow: #1b1b20;
+  --line: 2;
+  --group-line: #4d5090;
+  --group-ground: #10111f;
+}
+[data-theme="mermaid"] .react-flow {
+  --text: #e8e9f6;
+}
+[data-theme="mermaid"] :is(.state-node, .table-node, .service-node:not(.bare), .participant-head) {
+  /* The rest of a line 2 wide: a wider border would be a larger box. */
+  box-shadow:
+    0 0 0 0.5px var(--node-stroke),
+    4px 4px 0 0.5px var(--node-shadow);
+}
+/* Turned by 45 degrees, as its box is. */
+[data-theme="mermaid"] .choice-state {
+  box-shadow: 5.7px 0 0 var(--node-shadow);
+}
+[data-theme="mermaid"] .group-node {
+  border-style: solid;
+}
+
 :root[data-theme="light"] {
   color-scheme: light;
   --danger: #c42b1c;
@@ -805,7 +836,7 @@ body.resizing-side {
 .palette-shape {
   fill: var(--node-fill);
   stroke: var(--node-stroke);
-  stroke-width: 1.5;
+  stroke-width: var(--line, 1.5);
 }
 
 /* ---------- canvas / nodes ----------
@@ -839,17 +870,22 @@ body.resizing-side {
 .shape-svg {
   position: absolute;
   inset: 0;
+  overflow: visible;
+}
+
+.shape-shadow {
+  fill: var(--node-shadow);
 }
 
 .shape-fill {
   fill: var(--custom-fill, var(--node-fill));
   stroke: var(--custom-stroke, var(--node-stroke));
-  stroke-width: var(--custom-stroke-width, 1.5);
+  stroke-width: var(--custom-stroke-width, var(--line, 1.5));
 }
 
 .shape-line {
   stroke: var(--custom-stroke, var(--node-stroke));
-  stroke-width: var(--custom-stroke-width, 1.5);
+  stroke-width: var(--custom-stroke-width, var(--line, 1.5));
 }
 
 .shape-node.selected .shape-fill {
@@ -1240,9 +1276,9 @@ body.resizing-side {
 .group-node {
   width: 100%;
   height: 100%;
-  border: 1.5px dashed var(--group-stroke, var(--node-stroke));
+  border: 1.5px dashed var(--group-stroke, var(--group-line, var(--node-stroke)));
   border-radius: var(--r-lg);
-  background: var(--group-fill, rgba(91, 141, 239, 0.05));
+  background: var(--group-fill, var(--group-ground, rgba(91, 141, 239, 0.05)));
 }
 
 /* Given colours, a container is drawn as mermaid draws it — a solid frame —
@@ -3678,8 +3714,12 @@ body.resizing-side {
   line-height: 1.35;
   padding: 3px 6px;
   border-radius: 4px;
+  box-shadow: inset 0 0 0 1px var(--label-border, transparent);
   white-space: nowrap;
   pointer-events: none;
+}
+[data-theme="mermaid"] .edge-label {
+  border-radius: 6px;
 }
 .edge-label.draggable {
   pointer-events: all;

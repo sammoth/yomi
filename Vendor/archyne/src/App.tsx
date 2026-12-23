@@ -78,10 +78,10 @@ export default function App() {
     // On the desktop the shell needs it too: the widgets Chromium draws
     // itself take no notice of the page's CSS. No-op in a browser, where
     // `color-scheme` in the stylesheet is the whole of the story.
-    desktopBridge()?.setTheme?.(useThemeStore.getState().resolved);
+    desktopBridge()?.setTheme?.(useThemeStore.getState().resolved === "light" ? "light" : "dark");
     const unsub = useThemeStore.subscribe((s) => {
       useGraphStore.getState().refreshEdges();
-      desktopBridge()?.setTheme?.(s.resolved);
+      desktopBridge()?.setTheme?.(s.resolved === "light" ? "light" : "dark");
     });
     const mq = window.matchMedia("(prefers-color-scheme: light)");
     const onChange = () => useThemeStore.getState().sync();

@@ -264,7 +264,7 @@ export function presentEdge(kind: DiagramKind, e: FlowEdge): FlowEdge {
   if (kind === "architecture" && d.arch) {
     return {
       ...base,
-      style: { stroke: pal.stroke, strokeWidth: 1.5 },
+      style: { stroke: pal.stroke, strokeWidth: pal.width },
       markerStart: d.arch.lhsInto ? "seq-arrow" : undefined,
       markerEnd: d.arch.rhsInto ? "seq-arrow" : undefined,
     };
@@ -273,7 +273,7 @@ export function presentEdge(kind: DiagramKind, e: FlowEdge): FlowEdge {
     return {
       ...base,
       label: d.c4.techn ? `${d.label} [${d.c4.techn}]` : d.label || undefined,
-      style: { stroke: pal.stroke, strokeWidth: 1.5, strokeDasharray: "6 4" },
+      style: { stroke: pal.stroke, strokeWidth: pal.width, strokeDasharray: "6 4" },
       markerEnd: { type: ARROW_CLOSED, width: 18, height: 18, color: pal.stroke },
       ...(d.c4.relType === "birel"
         ? {
@@ -296,7 +296,7 @@ export function presentEdge(kind: DiagramKind, e: FlowEdge): FlowEdge {
       label: `«${d.req.rel}»`,
       style: {
         stroke: pal.stroke,
-        strokeWidth: 1.5,
+        strokeWidth: pal.width,
         // Containment is a solid line with a crosshair at the container;
         // every other relationship is a dashed dependency with an open head.
         ...(contains ? {} : { strokeDasharray: "6 4" }),
@@ -319,7 +319,7 @@ export function presentEdge(kind: DiagramKind, e: FlowEdge): FlowEdge {
       label: undefined, // the message edge draws its own label
       style: {
         stroke: pal.stroke,
-        strokeWidth: 1.5,
+        strokeWidth: pal.width,
         ...(op.startsWith("--") ? { strokeDasharray: "6 4" } : {}),
       },
       markerEnd: SEQ_MARKER[head],
@@ -331,7 +331,7 @@ export function presentEdge(kind: DiagramKind, e: FlowEdge): FlowEdge {
       ...base,
       style: {
         stroke: pal.stroke,
-        strokeWidth: 1.5,
+        strokeWidth: pal.width,
         ...(d.er.identifying ? {} : { strokeDasharray: "6 4" }),
       },
       // In `A |x--y| B` syntax the marker next to A is cardB, next to B is cardA.
@@ -344,7 +344,7 @@ export function presentEdge(kind: DiagramKind, e: FlowEdge): FlowEdge {
       ...base,
       style: {
         stroke: pal.stroke,
-        strokeWidth: 1.5,
+        strokeWidth: pal.width,
         ...(d.cls.dotted ? { strokeDasharray: "6 4" } : {}),
       },
       markerStart: CLS_MARKER[d.cls.left],
@@ -354,20 +354,22 @@ export function presentEdge(kind: DiagramKind, e: FlowEdge): FlowEdge {
   if (kind === "state") {
     return {
       ...base,
-      style: { stroke: pal.stroke, strokeWidth: 1.5 },
+      style: { stroke: pal.stroke, strokeWidth: pal.width },
       markerEnd: { type: ARROW_CLOSED, width: 18, height: 18, color: pal.stroke },
     };
   }
   // flowchart
+  // Counted in widths of the line: on a thick one, not twice the size.
+  const head = d.stroke === "thick" ? 13 : 18;
   const flowMarker =
     d.arrow === "arrow_open"
       ? undefined
-      : { type: ARROW_CLOSED, width: 18, height: 18, color: pal.stroke };
+      : { type: ARROW_CLOSED, width: head, height: head, color: pal.stroke };
   return {
     ...base,
     style: {
       stroke: pal.stroke,
-      strokeWidth: d.stroke === "thick" ? 3 : 1.5,
+      strokeWidth: d.stroke === "thick" ? 2 * pal.width : pal.width,
       ...(d.stroke === "dotted" ? { strokeDasharray: "6 4" } : {}),
     },
     markerEnd: flowMarker,

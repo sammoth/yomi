@@ -238,6 +238,31 @@ export function pointsAttr(points: [number, number][]): string {
   return points.map(([x, y]) => `${x},${y}`).join(" ");
 }
 
+/** A polygon with its corners rounded off, as a path. */
+export function roundedPolygon(points: [number, number][], radius: number): string {
+  const step = (from: [number, number], to: [number, number]) => {
+    const length = Math.hypot(to[0] - from[0], to[1] - from[1]) || 1;
+    const t = Math.min(radius, length / 2) / length;
+    return [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t]
+      .map((v) => Math.round(v * 100) / 100)
+      .join(",");
+  };
+  const parts = points.map((corner, i) => {
+    const before = points[(i + points.length - 1) % points.length];
+    const after = points[(i + 1) % points.length];
+    return `${i ? "L" : "M"}${step(corner, before)} Q${corner.join(",")} ${step(corner, after)}`;
+  });
+  return `${parts.join(" ")} Z`;
+}
+
+/** How far a shadow lies to the right of its box and below it. */
+export const SHADOW_OFFSET = 4;
+
+/** Boxes that have nothing to cast one: none drawn, or a mere rule. */
+export function castsShadow(fill: string | undefined, w: number, h: number): boolean {
+  return fill !== "none" && fill !== "transparent" && Math.min(w, h) > 2 * SHADOW_OFFSET;
+}
+
 /** A face of the box a shape is drawn in. */
 type Face = "left" | "right" | "top" | "bottom";
 

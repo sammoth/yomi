@@ -36,6 +36,7 @@ const KINDS: DiagramKind[] = [
 ];
 
 const THEMES = [
+  ["mermaid", "toolbar.themeMermaid"],
   ["dark", "toolbar.themeDark"],
   ["light", "toolbar.themeLight"],
   ["system", "toolbar.themeSystem"],

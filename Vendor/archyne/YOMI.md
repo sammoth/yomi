@@ -45,6 +45,10 @@ icons and pictures from links is gone with it.
   beside the canvas at any width, and the toolbar shows and hides them.
 - `src/styles.css`, `src/render/boxModel.generated.ts` (kept in step by hand):
   Yomi's black. Previews follow the theme.
+- The Mermaid theme, the first choice: its colours are in `styles.css` and
+  `boxModel.generated.ts`, for Mermaid's own drawings in
+  `model/mermaidTheme.ts`. Its shadows and rounded corners are in
+  `render/shapes.ts`, `render/renderSvg.ts` and `ShapeNode.tsx`.
 - `src/export.ts`: every export starts as the same SVG with real text;
   `DiagramPicture.swift` makes the PNG or PDF from it. (Upstream captured
   the page as a picture and put that in the PDF.)

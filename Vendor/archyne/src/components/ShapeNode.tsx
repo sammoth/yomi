@@ -10,8 +10,14 @@ import { GROUP_MIN, useGraphStore } from "../store";
 import { NodeResize } from "./NodeResize";
 import { IconView } from "./ArchView";
 import { SideHandles } from "./SideHandles";
-import { pointsAttr, shapeGeometry } from "../render/shapes";
-import { COMPACT_SHAPE } from "../render/boxModel";
+import {
+  castsShadow,
+  pointsAttr,
+  roundedPolygon,
+  shapeGeometry,
+  SHADOW_OFFSET,
+} from "../render/shapes";
+import { COMPACT_SHAPE, PALETTE } from "../render/boxModel";
 import { absoluteBoxes } from "../boxes";
 import { useThemeStore } from "../theme";
 import { readableOn } from "../model/importShared";
@@ -108,14 +114,16 @@ function Picture({ src, width, height }: { src: string; width: number; height: n
   );
 }
 
-function shapeSvg(shape: Shape, w: number, h: number) {
+function shapeSvg(shape: Shape, w: number, h: number, corner: number, shadow = false) {
   return (
-    <g>
+    <g transform={shadow ? `translate(${SHADOW_OFFSET},${SHADOW_OFFSET})` : undefined}>
       {shapeGeometry(shape, w, h).map((p, i) => {
+        if (shadow && p.paint !== "fill") return null;
         // `.shape-fill` is the body and takes a node's custom colours;
         // `.shape-line` is detail drawn over it and is never filled.
-        const common =
-          p.paint === "fill"
+        const common = shadow
+          ? { className: "shape-shadow" }
+          : p.paint === "fill"
             ? { className: "shape-fill", vectorEffect: "non-scaling-stroke" as const }
             : { className: "shape-line", fill: "none" };
         switch (p.kind) {
@@ -134,6 +142,7 @@ function shapeSvg(shape: Shape, w: number, h: number) {
           case "ellipse":
             return <ellipse key={i} cx={p.cx} cy={p.cy} rx={p.rx} ry={p.ry} {...common} />;
           case "polygon":
+            if (corner > 0) return <path key={i} d={roundedPolygon(p.points, corner)} {...common} />;
             return <polygon key={i} points={pointsAttr(p.points)} {...common} />;
           case "path":
             return <path key={i} d={p.d} {...common} />;
@@ -179,10 +188,11 @@ export function ShapeNodeView({ id, data, selected }: NodeProps<ShapeNodeType>) 
   const unboxed = (v?: string) => v === "none" || v === "transparent";
   const textOnly = !data.img && unboxed(custom.fill) && unboxed(custom.stroke);
   const fitted = bare && style?.width == null;
+  const { corner, shadow } = PALETTE[useThemeStore((s) => s.resolved)];
   // What the label is drawn with — and the rename field too, since it stands
   // in for the label and a field two sizes off the text it replaces is a
   // node that changes shape the moment you double-click it.
-  const dark = useThemeStore((s) => s.resolved) === "dark";
+  const dark = useThemeStore((s) => s.resolved) !== "light";
   // Among the nodes of the drawing this one is in — the open document's, or
   // a preview's. Asked of the open document always, a node in the import
   // preview was never found standing on anything, so every caption there was
@@ -243,7 +253,10 @@ export function ShapeNodeView({ id, data, selected }: NodeProps<ShapeNodeType>) 
               : {}),
           }}
         >
-          {shapeSvg(data.shape, w, h)}
+          {shadow !== "none" &&
+            castsShadow(custom.fill, w, h) &&
+            shapeSvg(data.shape, w, h, corner, true)}
+          {shapeSvg(data.shape, w, h, corner)}
         </svg>
       )}
       {/* A node with a picture keeps it while its name is being typed: the
@@ -298,7 +311,7 @@ export function GroupNodeView({
   // panel's own. Without them, every imported panel was the same faint
   // tint, and a card stacked on another showed the one behind through it.
   const custom = readableLabel(styleProps(data.styles ?? []));
-  const dark = useThemeStore((s) => s.resolved) === "dark";
+  const dark = useThemeStore((s) => s.resolved) !== "light";
   const onPanel = onFilled(useGraphView().nodes).has(id);
   const shown = onCanvas(
     custom,

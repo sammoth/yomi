@@ -390,6 +390,7 @@ export function Toolbar() {
               aria-label={t("toolbar.theme")}
               onChange={(e) => setTheme(e.target.value as ThemeChoice)}
             >
+              <option value="mermaid">{t("toolbar.themeMermaid")}</option>
               <option value="dark">{t("toolbar.themeDark")}</option>
               <option value="light">{t("toolbar.themeLight")}</option>
               <option value="system">{t("toolbar.themeSystem")}</option>

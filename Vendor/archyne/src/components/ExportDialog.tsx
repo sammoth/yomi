@@ -142,6 +142,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
                 value={opts.theme}
                 onChange={(e) => set({ theme: e.target.value as ExportOptions["theme"] })}
               >
+                <option value="mermaid">mermaid</option>
                 <option value="dark">dark</option>
                 <option value="default">default</option>
                 <option value="neutral">neutral</option>

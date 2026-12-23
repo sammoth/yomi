@@ -107,7 +107,7 @@ export function CodeEditor({
           basicSetup,
           metaFold(),
           useLib ? mermaid() : mermaidFallback,
-          ...(resolved === "dark" ? [darkTheme, syntaxHighlighting(darkHighlight)] : [syntaxHighlighting(lightHighlight)]),
+          ...(resolved !== "light" ? [darkTheme, syntaxHighlighting(darkHighlight)] : [syntaxHighlighting(lightHighlight)]),
           EditorView.lineWrapping,
           // The editor is a `role="textbox"`; without a name a screen reader
           // announces it as an unlabelled edit field.

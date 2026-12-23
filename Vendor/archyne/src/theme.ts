@@ -2,8 +2,8 @@ import { create } from "zustand";
 import { remember } from "./host";
 import { setResolvedTheme } from "./edgeTheme";
 
-export type ThemeChoice = "dark" | "light" | "system";
-type Resolved = "dark" | "light";
+export type ThemeChoice = "mermaid" | "dark" | "light" | "system";
+type Resolved = "mermaid" | "dark" | "light";
 
 const KEY = "graph:theme";
 
@@ -27,17 +27,17 @@ interface ThemeState {
   sync: () => void;
 }
 
-/** Yomi is dark, so that's where it starts. */
+/** Dark, as Yomi is, in Mermaid's own colours. */
 export function initialChoice(stored: string | null): ThemeChoice {
   if (stored === "light" || stored === "dark" || stored === "system") return stored;
-  return "dark";
+  return "mermaid";
 }
 
 function loadChoice(): ThemeChoice {
   try {
     return initialChoice(localStorage.getItem(KEY));
   } catch {
-    return "dark";
+    return "mermaid";
   }
 }
 

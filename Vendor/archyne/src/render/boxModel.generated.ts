@@ -16,7 +16,31 @@ export const BOX_MODEL = {
       "edge": "#8a8f98",
       "edgeLabel": "#e3e4e7",
       "edgeLabelBg": "#101113",
-      "markerHollow": "#000000"
+      "markerHollow": "#000000",
+      "labelBorder": "none",
+      "groupFill": "none",
+      "groupStroke": "#7d8794",
+      "groupDash": "6 4",
+      "shadow": "none",
+      "line": 1.5,
+      "corner": 0
+    },
+    "mermaid": {
+      "bg": "#000000",
+      "text": "#e8e9f6",
+      "nodeFill": "#232548",
+      "nodeStroke": "#8b8fee",
+      "edge": "#e8e9f6",
+      "edgeLabel": "#e8e9f6",
+      "edgeLabelBg": "#13141e",
+      "markerHollow": "#000000",
+      "labelBorder": "#e8e9f6",
+      "groupFill": "#10111f",
+      "groupStroke": "#4d5090",
+      "groupDash": "none",
+      "shadow": "#1b1b20",
+      "line": 2,
+      "corner": 4
     },
     "light": {
       "bg": "#f6f6f9",
@@ -26,7 +50,14 @@ export const BOX_MODEL = {
       "edge": "#5f6673",
       "edgeLabel": "#1c2230",
       "edgeLabelBg": "#ffffff",
-      "markerHollow": "#ffffff"
+      "markerHollow": "#ffffff",
+      "labelBorder": "none",
+      "groupFill": "none",
+      "groupStroke": "#384abc",
+      "groupDash": "6 4",
+      "shadow": "none",
+      "line": 1.5,
+      "corner": 0
     }
   },
   "c4": {

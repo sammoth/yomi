@@ -3,6 +3,7 @@ import type { ClassDefs, DiagramKind, FlowEdge, SeqItem } from "./model/types";
 import { drawByHost } from "./host";
 import { stripPositions } from "./model/positions";
 import { renderWithMermaid } from "./model/mermaidRender";
+import { resolvedTheme } from "./edgeTheme";
 import { themed } from "./model/mermaidTheme";
 import { render } from "./render/fromCode";
 import { renderSvgWithIcons } from "./render/withIcons";
@@ -17,7 +18,7 @@ export interface ExportOptions {
   /** Margin around the diagram (canvas source only). */
   padding: number;
   /** mermaid theme (mermaid source only). */
-  theme: "default" | "dark" | "neutral" | "forest" | "base";
+  theme: "mermaid" | "default" | "dark" | "neutral" | "forest" | "base";
   /** Paper to place the diagram on (PDF only). */
   page: "fit" | "a4" | "letter";
 }
@@ -28,7 +29,7 @@ export const DEFAULT_EXPORT_OPTIONS: ExportOptions = {
   background: "dark",
   scale: 4,
   padding: 48,
-  theme: "dark",
+  theme: "mermaid",
   page: "fit",
 };
 
@@ -165,7 +166,8 @@ export async function buildExport(
     drawing = prepareSvg(wellFormedSvg(raw), ground);
   } else {
     const svg = await renderSvgWithIcons(nodes, graph.edges, graph.kind, {
-      theme: opts.background === "light" ? "light" : "dark",
+      theme:
+        opts.background === "light" ? "light" : resolvedTheme() === "mermaid" ? "mermaid" : "dark",
       padding: opts.padding,
       background: ground !== undefined,
       // Without these every `class a,b hot` in the document is ignored and

@@ -44,5 +44,6 @@ export function edgeColors() {
     labelFill: p.edgeLabel,
     labelBg: p.edgeLabelBg,
     hollowFill: p.markerHollow,
+    width: p.line,
   };
 }

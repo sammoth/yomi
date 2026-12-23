@@ -56,7 +56,6 @@ import {
 import {
   ACTOR_GLYPH_BOX,
   ARCH_ICON,
-  BORDER_WIDTH as BOX_MODEL_BORDER,
   BOXES,
   COMPACT_SHAPE,
   SLIM_LABEL_PAD_X,
@@ -74,7 +73,13 @@ import {
 import { ACTOR_PATH } from "./actorPath";
 import { markerDefs } from "./markers";
 import { blockFrames, messageRows, sequenceGeometry } from "./sequence";
-import { pointsAttr, shapeGeometry } from "./shapes";
+import {
+  castsShadow,
+  pointsAttr,
+  roundedPolygon,
+  shapeGeometry,
+  SHADOW_OFFSET,
+} from "./shapes";
 
 /**
  * The families that have a drawing here.
@@ -244,25 +249,36 @@ function labelFace(s: ReturnType<typeof drawnStyle>, base: FontSpec) {
 }
 
 /** One shape's primitives, as elements. */
-function shapeMarkup(node: AnyNode, w: number, h: number, classDefs: ClassDefs): string {
+function shapeMarkup(
+  node: AnyNode,
+  w: number,
+  h: number,
+  classDefs: ClassDefs,
+  corner: number,
+  shadow = false,
+): string {
   if (node.type !== "shape") return "";
   const custom = drawnStyle(node, classDefs);
   const bodyPaint = paintAttrs(custom, "fill");
   const linePaint = paintAttrs(custom, "line");
 
   return shapeGeometry(node.data.shape, w, h)
+    .filter((p) => !shadow || p.paint === "fill")
     .map((p) => {
       // The body takes the node's own colours if it has any; detail drawn over
       // it keeps the theme's, so a custom fill cannot swallow a subroutine's
       // bars or a cylinder's rim.
-      const cls = p.paint === "fill" ? "sf" : "sl";
-      const own = p.paint === "fill" ? bodyPaint : linePaint;
+      const cls = shadow ? "sh" : p.paint === "fill" ? "sf" : "sl";
+      const own = shadow ? "" : p.paint === "fill" ? bodyPaint : linePaint;
       switch (p.kind) {
         case "rect":
           return `<rect class="${cls}" x="${n(p.x)}" y="${n(p.y)}" width="${n(p.width)}" height="${n(p.height)}"${p.rx !== undefined ? ` rx="${n(p.rx)}"` : ""}${own}/>`;
         case "ellipse":
           return `<ellipse class="${cls}" cx="${n(p.cx)}" cy="${n(p.cy)}" rx="${n(p.rx)}" ry="${n(p.ry)}"${own}/>`;
         case "polygon":
+          if (corner > 0) {
+            return `<path class="${cls}" d="${roundedPolygon(p.points, corner)}"${own}/>`;
+          }
           return `<polygon class="${cls}" points="${pointsAttr(p.points)}"${own}/>`;
         case "path":
           return `<path class="${cls}" d="${p.d}"${own}/>`;
@@ -688,6 +704,36 @@ function c4Markup(node: AnyNode, w: number, h: number): string {
   );
 }
 
+/** What lies behind a node in a theme with shadows. */
+function shadowMarkup(
+  node: AnyNode,
+  w: number,
+  h: number,
+  classDefs: ClassDefs,
+  corner: number,
+): string {
+  if (!castsShadow(drawnStyle(node, classDefs).fill, w, h)) return "";
+  const radius = { state: 10, participant: 10, service: 10, entity: 8, class: 8, requirement: 8 };
+  let drawn = "";
+  if (node.type === "shape") drawn = shapeMarkup(node, w, h, classDefs, corner, true);
+  else if (node.type === "state" && node.data.stateType === "choice") {
+    drawn = `<polygon class="sh" points="${pointsAttr([
+      [w / 2, 1],
+      [w - 1, h / 2],
+      [w / 2, h - 1],
+      [1, h / 2],
+    ])}"/>`;
+  } else if (
+    node.type in radius &&
+    !(node.type === "state" && node.data.stateType !== "normal") &&
+    !(node.type === "service" && node.data.style?.look === "icon")
+  ) {
+    const rx = radius[node.type as keyof typeof radius];
+    drawn = `<rect class="sh" x="0" y="0" width="${n(w)}" height="${n(h)}" rx="${rx}"/>`;
+  }
+  return drawn && `<g transform="translate(${SHADOW_OFFSET},${SHADOW_OFFSET})">${drawn}</g>`;
+}
+
 /**
  * Whatever this node is, drawn in its own frame.
  *
@@ -700,6 +746,7 @@ function nodeInner(
   h: number,
   icons: Record<string, string>,
   classDefs: ClassDefs,
+  corner = 0,
 ): string {
   if (isGroup(node)) return groupMarkup(node, w, h, drawnStyle(node, classDefs));
   // Every box-shaped family takes the colours the diagram gives it, from a
@@ -708,7 +755,7 @@ function nodeInner(
   const paint = paintAttrs(custom);
   switch (node.type) {
     case "shape":
-      return shapeMarkup(node, w, h, classDefs) + shapeLabel(node, w, h, classDefs);
+      return shapeMarkup(node, w, h, classDefs, corner) + shapeLabel(node, w, h, classDefs);
     case "state":
       return stateMarkup(node, w, h, node.data.label, classDefs);
     case "entity": {
@@ -916,11 +963,12 @@ function edgeLabelMarkup(text: string, at: { x: number; y: number }): string {
 function edgeAttrs(edge: FlowEdge): string {
   // Flowchart edges carry their arrowhead as an object, not a marker id;
   // map it to the plain arrow so `<-->` keeps both heads.
+  const plain = edge.data?.stroke === "thick" ? "arch-arrow-thick" : "arch-arrow";
   const named = (m: unknown) => {
     if (typeof m === "string" && m) {
       return m;
     } else if (typeof m === "object" && m) {
-      return "arch-arrow";
+      return plain;
     } else {
       return null;
     }
@@ -936,7 +984,7 @@ function edgeAttrs(edge: FlowEdge): string {
   // by hand. A flowchart's open link (`---`) and an architecture edge drawn
   // without `<` or `>` do say: no head, and the canvas draws none either.
   const headless = edge.data?.arrow === "arrow_open" || edge.data?.arch !== undefined;
-  const fallback = !end && !start && !headless ? "arch-arrow" : null;
+  const fallback = !end && !start && !headless ? plain : null;
   const dash = (edge.style as { strokeDasharray?: string } | undefined)?.strokeDasharray;
 
   return (
@@ -945,6 +993,10 @@ function edgeAttrs(edge: FlowEdge): string {
     (dash ? ` stroke-dasharray="${esc(String(dash))}"` : "")
   );
 }
+
+/** A message's words stand on its line, not across it: no border. */
+const messageLabelMarkup = (...label: Parameters<typeof edgeLabelMarkup>) =>
+  edgeLabelMarkup(...label).replace('class="el-bg"', 'class="el-bg" style="stroke:none"');
 
 /**
  * A sequence diagram, drawn row by row rather than routed.
@@ -961,6 +1013,7 @@ function sequenceMarkup(
   items: SeqItem[],
   classDefs: ClassDefs,
   icons: Record<string, string>,
+  hasShadows: boolean,
 ): { markup: string; bounds: { minX: number; maxX: number; maxY: number } } {
   const rowCount = items.length || edges.length;
   const geo = sequenceGeometry(nodes, boxes, rowCount);
@@ -1085,7 +1138,7 @@ function sequenceMarkup(
         : `M ${n(from)},${n(y)} L ${n(to)},${n(y)}`;
     parts.push(`<path class="e" d="${d}"${edgeAttrs(edge)}/>`);
     parts.push(
-      edgeLabelMarkup(edge.data?.label ?? "", {
+      messageLabelMarkup(edge.data?.label ?? "", {
         x: from === to ? from + 60 : (from + to) / 2,
         y: from === to ? y + 9 : y - 10,
       }),
@@ -1098,7 +1151,7 @@ function sequenceMarkup(
     const b = boxes.get(node.id);
     if (!b) continue;
     parts.push(
-      `<g transform="translate(${n(b.x)},${n(b.y)})">${nodeInner(node, b.w, b.h, icons, classDefs)}</g>`,
+      `<g transform="translate(${n(b.x)},${n(b.y)})">${hasShadows ? shadowMarkup(node, b.w, b.h, classDefs, 0) : ""}${nodeInner(node, b.w, b.h, icons, classDefs)}</g>`,
     );
   }
 
@@ -1136,6 +1189,7 @@ export function renderSvg(
           options.seqItems ?? [],
           options.classDefs ?? {},
           options.icons ?? {},
+          c.shadow !== "none",
         )
       : null;
   const routes = sequence ? new Map<string, Point[]>() : allRoutes(nodes, edges, kind);
@@ -1175,21 +1229,22 @@ export function renderSvg(
   const dx = pad - x1;
   const dy = pad - y1;
 
-  // Groups first, so their frames sit behind what they contain.
-  const ordered = [...nodes].sort((a, b) => Number(isGroup(b)) - Number(isGroup(a)));
-  const nodeMarkup = ordered
-    .map((node) => {
+  const drawNodes = (some: AnyNode[]) =>
+    some.map((node) => {
       const b = boxes.get(node.id);
       if (!b) return "";
-      return `<g transform="translate(${n(b.x)},${n(b.y)})">${nodeInner(node, b.w, b.h, options.icons ?? {}, options.classDefs ?? {})}</g>`;
-    })
-    .join("");
+      return `<g transform="translate(${n(b.x)},${n(b.y)})">${c.shadow === "none" ? "" : shadowMarkup(node, b.w, b.h, options.classDefs ?? {}, c.corner)}${nodeInner(node, b.w, b.h, options.icons ?? {}, options.classDefs ?? {}, c.corner)}</g>`;
+    }).join("");
+  // Groups first, so their frames sit behind what they contain, connections
+  // included.
+  const groupsMarkup = drawNodes(nodes.filter(isGroup));
+  const nodeMarkup = drawNodes(nodes.filter((node) => !isGroup(node)));
 
   const edgeMarkup = edges
     .map((edge) => {
       const points = routes.get(edge.id);
       if (!points || points.length < 2) return "";
-      return `<path class="e" d="${roundedPolyline(points)}"${edgeAttrs(edge)}/>`;
+      return `<path class="${edge.data?.stroke === "thick" ? "e thick" : "e"}" d="${roundedPolyline(points)}"${edgeAttrs(edge)}/>`;
     })
     .join("");
 
@@ -1206,12 +1261,14 @@ export function renderSvg(
     .join("");
 
   const style = [
-    `.sf{fill:${c.nodeFill};stroke:${c.nodeStroke};stroke-width:${BOX_MODEL_BORDER};vector-effect:non-scaling-stroke}`,
-    `.sl{fill:none;stroke:${c.nodeStroke};stroke-width:${BOX_MODEL_BORDER}}`,
-    `.gf{fill:none;stroke:${c.nodeStroke};stroke-width:1.5;stroke-dasharray:6 4}`,
-    `.e{fill:none;stroke:${c.edge};stroke-width:1.5}`,
+    `.sf{fill:${c.nodeFill};stroke:${c.nodeStroke};stroke-width:${c.line};vector-effect:non-scaling-stroke}`,
+    `.sl{fill:none;stroke:${c.nodeStroke};stroke-width:${c.line}}`,
+    `.sh{fill:${c.shadow}}`,
+    `.gf{fill:${c.groupFill};stroke:${c.groupStroke};stroke-width:1.5;stroke-dasharray:${c.groupDash}}`,
+    `.e{fill:none;stroke:${c.edge};stroke-width:${c.line}}`,
+    `.thick{stroke-width:${2 * c.line}}`,
     `.el{fill:${c.edgeLabel};font-family:${NODE_FONT.family};font-size:11px}`,
-    `.el-bg{fill:${c.edgeLabelBg}}`,
+    `.el-bg{fill:${c.edgeLabelBg};stroke:${c.labelBorder}}`,
     // Sequence: the lifelines, the frames a block draws, and a note's plate.
     `.lifeline{stroke:${c.nodeStroke};stroke-width:1;stroke-dasharray:4 4;opacity:0.7}`,
     `.seq-block{fill:none;stroke:${c.nodeStroke};stroke-width:1;opacity:0.6}`,
@@ -1242,7 +1299,7 @@ export function renderSvg(
     (options.background === false ? "" : `<rect width="100%" height="100%" fill="${c.bg}"/>`) +
     // Labels last: a connection may run behind a box, but what it is called
     // has to stay readable, which is also the order the canvas paints in.
-    `<g transform="translate(${n(dx)},${n(dy)})">${sequence ? sequence.markup : edgeMarkup + nodeMarkup + labelMarkup}</g>` +
+    `<g transform="translate(${n(dx)},${n(dy)})">${sequence ? sequence.markup : groupsMarkup + edgeMarkup + nodeMarkup + labelMarkup}</g>` +
     `</svg>`
   );
 }
