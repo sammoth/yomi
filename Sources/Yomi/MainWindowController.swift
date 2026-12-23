@@ -9,6 +9,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     let workspace: Workspace
     let sidebar: SidebarViewController
     let panes: PanesController
+    let history: HistoryPanelController
     /// The active tab; menu commands act on it.
     var content: ContentViewController { panes.active }
     private let split = NSSplitViewController()
@@ -17,6 +18,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     let git: GitCommitters
     private var statusTimer: Timer?
+    private var historyObservation: NSKeyValueObservation?
+    private var historyItem: NSSplitViewItem { split.splitViewItems[2] }
 
     init(windows: AppWindows, window: NSWindow? = nil) {
         self.windows = windows
@@ -24,6 +27,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         git = windows.git
         sidebar = SidebarViewController(workspace: workspace)
         panes = PanesController(windows: windows)
+        history = HistoryPanelController(workspace: workspace, git: git)
 
         let isNormalWindow = window == nil
         let window = window ?? NSWindow(
@@ -47,7 +51,14 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         let contentItem = NSSplitViewItem(viewController: panes)
         contentItem.minimumThickness = 400
         split.addSplitViewItem(contentItem)
-        if isNormalWindow { split.splitView.autosaveName = "YomiSplit" }
+        let historyItem = NSSplitViewItem(viewController: history)
+        historyItem.canCollapse = true
+        historyItem.isCollapsed = true
+        historyItem.minimumThickness = 220
+        historyItem.maximumThickness = 480
+        historyItem.holdingPriority = .defaultLow + 10
+        split.addSplitViewItem(historyItem)
+        if isNormalWindow { split.splitView.autosaveName = "YomiSplit3" }
 
         // This shrinks the window to its content's smallest size.
         let frame = window.frame
@@ -71,6 +82,14 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             window.center()
             // One window at a time has the name; the others aren't placed by it.
             window.setFrameAutosaveName("YomiMain")
+        }
+
+        // Dragging its edge can hide it too.
+        historyObservation = historyItem.observe(\.isCollapsed, options: [.initial, .new]) { [weak self] item, _ in
+            MainActor.assumeIsolated {
+                self?.history.isShown = !item.isCollapsed
+                self?.windows.layoutChanged()
+            }
         }
 
         sidebar.onSelect = { [weak self] url in self?.panes.open(url) }
@@ -121,6 +140,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             sidebar.select(url)
         }
         pendingSelection = url.flatMap { workspace.entry(for: $0) == nil ? $0 : nil }
+        history.show(url)
         updateTitle()
         gitStateChanged()
     }
@@ -182,7 +202,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     func saved() -> SavedWindow {
         let isHidden = split.splitViewItems[0].isCollapsed
         return .init(layout: panes.layout(), frame: normalFrame, sidebarWidth: isHidden ? nil : sidebar.view.frame.width,
-                     isSidebarHidden: isHidden, showsFolders: sidebar.mode == .tree, listedFolder: sidebar.limit)
+                     isSidebarHidden: isHidden, showsFolders: sidebar.mode == .tree, listedFolder: sidebar.limit,
+                     historyWidth: historyItem.isCollapsed ? nil : history.view.frame.width)
     }
 
     /// Everything but the panes, which want the window on screen first.
@@ -191,6 +212,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         window?.layoutIfNeeded()
         split.splitViewItems[0].isCollapsed = saved.isSidebarHidden
         if let width = saved.sidebarWidth { split.splitView.setPosition(width, ofDividerAt: 0) }
+        historyItem.isCollapsed = saved.historyWidth == nil
+        if let width = saved.historyWidth { split.splitView.setPosition(split.splitView.bounds.width - width, ofDividerAt: 1) }
         sidebar.show(saved.showsFolders ? .tree : .list, remember: false)
         sidebar.limit(to: saved.listedFolder)
     }
@@ -397,6 +420,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         item.animator().isCollapsed.toggle()
     }
 
+    @objc func toggleHistory(_ sender: Any?) { historyItem.animator().isCollapsed.toggle() }
+
     @objc func showAsList(_ sender: Any?) { sidebar.show(.list) }
     @objc func showAsFolders(_ sender: Any?) { sidebar.show(.tree) }
 
@@ -469,6 +494,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             item.title = workspace.folders.count > 1 ? "Auto-Commit Changes in \u{201C}\(committer?.folder.name ?? "")\u{201D}" : "Auto-Commit Changes"
             item.state = committer.map { $0.isRepository && $0.isEnabled } ?? false ? .on : .off
             return committer?.isRepository ?? false
+        case #selector(toggleHistory(_:)):
+            item.title = historyItem.isCollapsed ? "Show History" : "Hide History"
+            return true
         case #selector(showAsList(_:)):
             item.state = sidebar.mode == .list ? .on : .off
         case #selector(showAsFolders(_:)):
@@ -625,12 +653,13 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     private static let titleItem = NSToolbarItem.Identifier("title")
     private static let dividerItem = NSToolbarItem.Identifier("sidebarDivider")
     private static let neovimItem = NSToolbarItem.Identifier("neovim")
+    private static let historyItemID = NSToolbarItem.Identifier("history")
     private weak var neovimToolbarItem: NSToolbarItem?
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         // The divider item tracks the sidebar's split divider, so what follows
         // it (the title, then the note buttons) sits over the content pane.
-        [Self.sidebarModeItem, Self.sidebarToggleItem, Self.dividerItem, Self.titleItem, .flexibleSpace, Self.neovimItem, Self.newNoteItem]
+        [Self.sidebarModeItem, Self.sidebarToggleItem, Self.dividerItem, Self.titleItem, .flexibleSpace, Self.neovimItem, Self.newNoteItem, Self.historyItemID]
     }
 
     /// Filled while Neovim mode is on; the tooltip says what a click does.
@@ -683,6 +712,15 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             item.target = self
             neovimToolbarItem = item
             updateNeovimToolbarItem()
+            return item
+        }
+        if id == Self.historyItemID {
+            let item = NSToolbarItem(itemIdentifier: id)
+            item.image = NSImage(systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: "History")
+            item.label = "History"
+            item.toolTip = "Hide or show the git history (⌘Y)"
+            item.action = #selector(toggleHistory(_:))
+            item.target = self
             return item
         }
         guard id == Self.newNoteItem else { return nil }

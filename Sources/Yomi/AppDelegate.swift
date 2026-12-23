@@ -191,6 +191,8 @@ enum MainMenu {
         view.addItem(item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]))
 
         let git = submenu(in: main, title: "Git")
+        git.addItem(withTitle: "Show History", action: #selector(MainWindowController.toggleHistory(_:)), keyEquivalent: "y")
+        git.addItem(.separator())
         git.addItem(item("Commit Changes Now", #selector(MainWindowController.commitChangesNow(_:)), "s", [.command, .option]))
         git.addItem(withTitle: "Auto-Commit Changes", action: #selector(MainWindowController.toggleAutoCommit(_:)), keyEquivalent: "")
 

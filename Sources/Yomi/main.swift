@@ -547,6 +547,10 @@ struct PaneScript {
         case "movefolder": if let folder = controller.workspace.folders.first(where: { $0.name == pair[0] }) { controller.workspace.move(folder, to: Int(pair[1])!) }
         case "limit": controller.sidebar.limit(to: controller.workspace.folders.first { $0.name == argument }?.url.path)
         case "color": if let folder = controller.workspace.folders.first(where: { $0.name == pair[0] }) { controller.workspace.setColor(FolderColor(rawValue: pair[1])!, of: folder) }
+        case "history":
+            // Nothing, note or folder.
+            if argument.isEmpty { controller.toggleHistory(nil) } else { controller.history.show(argument == "folder" ? .folder : .note) }
+        case "expand": controller.history.expand(Int(argument)!)
         case "goto": controller.goToNote(nil)
         case "mv": try? FileManager.default.moveItem(atPath: pair[0], toPath: pair[1]); controller.workspace.folders.forEach { $0.checkAvailable() }
         case "transfer": controller.transfer([url(pair[0])], into: url(pair[1]), copy: false)
@@ -593,6 +597,9 @@ struct PaneScript {
             NSLog("Yomi do:   \(content === panes.active ? "*" : " ") \(content.fileURL?.lastPathComponent ?? content.search.map { "?\($0.searchTitle) \($0.query.mode) results=\(Set($0.targets.map(\.0)).count)/\($0.targets.count)" } ?? "empty") [\(content.current.map { String(describing: type(of: $0)) } ?? "none")] shown=\(content.view.window != nil && !content.view.isHiddenOrHasHiddenAncestor) focus=\(focused) length=\(textView?.string.utf16.count ?? -1) caret=\(caret) y=\(Int(y)) of \(Int(textView?.enclosingScrollView?.documentView?.frame.height ?? 0)) wrap=\(Int(textView?.textContainer?.size.width ?? 0)) marks=\(textView.map(SearchHighlight.countHighlights) ?? -1) start=\((textView?.string.prefix(24)).map(String.init(describing:))?.debugDescription ?? "")")
         }
         NSLog("Yomi do:   keyboard=\(window.firstResponder.map { String(describing: type(of: $0)) } ?? "none") border=\(panes.all.filter(\.showsFocus).compactMap { $0.fileURL?.lastPathComponent })")
+        if controller.history.isShown {
+            NSLog("Yomi do:   history \(controller.history.message) \(controller.history.rows.map { "\($0.title) (\($0.detail)) \($0.children.count)" })")
+        }
         NSLog("Yomi do:   panes=\(panes.paneCount) tabs=\(panes.tabCount) title=\(window.title) folders=\(controller.workspace.folders.map { $0.name + ($0.isMissing ? "?" : "") }) colors=\(controller.workspace.folders.map { $0.color?.rawValue ?? "-" }) listed=\(controller.sidebar.list.numberOfRows(in: controller.sidebar.list.tableView))\(controller.sidebar.listedFolder.map { " in \($0.name)" } ?? "") git=\(controller.sidebar.statusButton.isHidden ? "" : controller.sidebar.statusButton.title) sidebar=\(controller.sidebar.list.selectedEntry.map { controller.workspace.place(of: $0) + "/" + $0.url.lastPathComponent } ?? "none") nvims idle=\(panes.neovims.idle.count)")
     }
 }

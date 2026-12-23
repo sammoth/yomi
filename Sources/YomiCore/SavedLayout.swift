@@ -110,14 +110,17 @@ public struct SavedWindow: Codable, Equatable, Sendable {
     public var showsFolders: Bool
     /// The only notes folder whose notes the list shows, by its path.
     public var listedFolder: String?
+    /// Of the history panel; nil while it's hidden.
+    public var historyWidth: Double?
 
-    public init(layout: SavedLayout?, frame: String? = nil, sidebarWidth: Double? = nil, isSidebarHidden: Bool = false, showsFolders: Bool = false, listedFolder: String? = nil) {
+    public init(layout: SavedLayout?, frame: String? = nil, sidebarWidth: Double? = nil, isSidebarHidden: Bool = false, showsFolders: Bool = false, listedFolder: String? = nil, historyWidth: Double? = nil) {
         self.layout = layout
         self.frame = frame
         self.sidebarWidth = sidebarWidth
         self.isSidebarHidden = isSidebarHidden
         self.showsFolders = showsFolders
         self.listedFolder = listedFolder
+        self.historyWidth = historyWidth
     }
 
     /// The windows saved for a folder, back to front. Before there could be
