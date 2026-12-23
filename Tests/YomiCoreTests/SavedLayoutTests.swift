@@ -47,7 +47,7 @@ import Testing
 
     @Test func windowsSurviveSaving() throws {
         let windows = [SavedWindow(layout: pane("a.md"), frame: "0 0 800 600 0 0 1920 1080 ", sidebarWidth: 250, showsFolders: true),
-                       SavedWindow(layout: nil, isSidebarHidden: true)]
+                       SavedWindow(layout: nil, isSidebarHidden: true, folderTree: .init(open: ["/b/Work", "/b/Work/Plans"], scroll: 140))]
         #expect(try SavedWindow.decode(JSONEncoder().encode(windows)) == windows)
         #expect(try SavedWindow.decode(JSONEncoder().encode(pane("a.md"))) == [SavedWindow(layout: pane("a.md"))])
         #expect(SavedWindow.decode(Data("nonsense".utf8)).isEmpty)

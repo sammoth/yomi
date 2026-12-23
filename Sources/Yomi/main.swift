@@ -643,6 +643,20 @@ struct PaneScript {
             if let search = controller.content.search, let n = Int(words[0]), search.targets.indices.contains(n) {
                 search.onOpen?(search.targets[n].0, search.targets[n].1, words.count > 1)
             } else { NSLog("Yomi do: no result \(argument)") }
+        case "tree":
+            // open|close|closeall <path>, scroll <y>, or nothing: logs the rows.
+            let tree = controller.sidebar.tree, view = tree.outlineView!
+            let words = argument.split(separator: " ", maxSplits: 1).map(String.init)
+            let row = words.count > 1 ? (0..<view.numberOfRows).first { (view.item(atRow: $0) as? TreeNode)?.path == url(words[1]).path } : nil
+            switch words.first {
+            case "open": view.expandItem(row.flatMap(view.item(atRow:)))
+            case "close": view.collapseItem(row.flatMap(view.item(atRow:)))
+            case "closeall": view.collapseItem(row.flatMap(view.item(atRow:)), collapseChildren: true)
+            case "scroll": view.enclosingScrollView!.contentView.scroll(to: NSPoint(x: 0, y: Double(words[1])!))
+            default: break
+            }
+            let rows = (0..<view.numberOfRows).compactMap { view.item(atRow: $0) as? TreeNode }
+            NSLog("Yomi do:   tree y=\(view.enclosingScrollView!.contentView.bounds.minY) rows=\(rows.count) selected=\(view.selectedRowIndexes.map { rows[$0].name }) open=\(rows.filter(view.isItemExpanded).map(\.name)) saved=\(tree.state.map { "\($0.open.map { ($0 as NSString).lastPathComponent }) \($0.scroll)" } ?? "none")")
         case "log": log()
         default: break
         }

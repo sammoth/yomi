@@ -45,12 +45,7 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
     /// While searching: the matching files; folders show if they hold one.
     private var searchPaths: Set<String>?
     private var pattern = SearchPattern.none
-    /// There was a row for each notes folder.
-    private var showedFolders = false
-    /// Notes folders just added, to open once they've been read.
-    private var rowsToOpen: Set<String> = []
-    /// Folders that were open before the search expanded everything.
-    private var expandedBeforeSearch: [String]?
+    private var scrollBeforeSearch: CGFloat = 0
 
     init(workspace: Workspace) {
         self.workspace = workspace
@@ -82,10 +77,6 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         outlineView.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         outlineView.dataSource = self
         outlineView.delegate = self
-        // After the data source: restoring expanded folders asks it for items.
-        // Off-screen snapshots mustn't overwrite the real app's saved state.
-        outlineView.autosaveExpandedItems = ProcessInfo.processInfo.environment["YOMI_SNAPSHOT"] == nil
-        outlineView.autosaveName = "YomiTree"
         outlineView.registerForDraggedTypes([.fileURL, Self.notesFolderType])
         outlineView.setDraggingSourceOperationMask(.move, forLocal: true)
         outlineView.setDraggingSourceOperationMask(.copy, forLocal: false)
@@ -100,6 +91,11 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         outlineView.middleClick.action = { [weak self] row in
             guard let self, let node = self.outlineView.item(atRow: row) as? TreeNode, !node.isFolder else { return }
             self.actions?.openInNewTab(node.url)
+        }
+        outlineView.onCollapseAll = { [weak self] item in
+            guard let self, !self.isUpdating, self.searchPaths == nil else { return }
+            let path = (item as? TreeNode)?.path
+            self.openFolders = path.map { path in self.openFolders.filter { !$0.hasPrefix(path + "/") } } ?? []
         }
         outlineView.onReturn = { [weak self] in
             guard let self, let node = self.outlineView.item(atRow: self.outlineView.selectedRow) as? TreeNode else { return }
@@ -123,6 +119,8 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         scroll.automaticallyAdjustsContentInsets = false
+        scroll.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
         view = scroll
     }
 
@@ -130,17 +128,18 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
 
     @objc private func workspaceDidChange() { reload() }
 
-    func reload() {
+    func reload() { reload(closingOthers: false) }
+
+    private func reload(closingOthers closesOthers: Bool) {
         _ = view
         guard let snapshot = workspace.snapshot else {
+            nodes = [:]
             rootChildren = []
             outlineView.reloadData()
             return
         }
         let folders = workspace.folders
         let showsFolders = folders.count > 1
-        // A row that moves in under a notes folder's doesn't stay open.
-        let wasOpen = showsFolders == showedFolders || expandedBeforeSearch != nil ? [] : openPaths
         var fresh: [String: TreeNode] = [:]
         func node(_ url: URL, isFolder: Bool, notesFolder: NotesFolder? = nil) -> TreeNode {
             let existing = nodes[url.path]
@@ -184,52 +183,148 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
             }
             top = prune(top)
         }
-        // At launch the rows open as they were left.
-        let opensNewRows = !nodes.isEmpty || !outlineView.autosaveExpandedItems
+        // Notes folders open when they're added.
+        let added = Set(newRows.map(\.path))
+        openFolders.formUnion(added.subtracting(restoredRows))
+        restoredRows.subtract(added)
+        if !nodes.isEmpty, searchPaths == nil, pendingScroll == nil { pendingScroll = (view as! NSScrollView).contentView.bounds.minY }
         nodes = fresh
         rootChildren = top
-        showedFolders = showsFolders
+        isUpdating = true
         outlineView.reloadData()
-        if opensNewRows { rowsToOpen.formUnion(newRows.map(\.path)) }
-        for row in rows where rowsToOpen.contains(row.path) && !row.children.isEmpty {
-            outlineView.expandItem(row)
-            rowsToOpen.remove(row.path)
-        }
-        expand(wasOpen)
         if searchPaths != nil { outlineView.expandItem(nil, expandChildren: true) }
+        isUpdating = false
+        if searchPaths == nil { openRows(closingOthers: closesOthers) }
+        applyScroll()
         restoreSelection()
     }
 
     /// Show only matching files (and the folders above them), expanded.
-    /// nil ends the search and restores the folders that were open.
+    /// nil ends the search and has the folders as they were.
     func applySearch(_ paths: Set<String>?, pattern: SearchPattern) {
         _ = view
-        if paths != nil, expandedBeforeSearch == nil {
-            expandedBeforeSearch = openPaths
+        let wasSearching = searchPaths != nil
+        if paths != nil, !wasSearching {
+            scrollBeforeSearch = pendingScroll ?? (view as! NSScrollView).contentView.bounds.minY
+        } else if paths == nil, wasSearching {
+            pendingScroll = scrollBeforeSearch
         }
         searchPaths = paths
         self.pattern = pattern
-        reload()
-        if paths == nil, let expanded = expandedBeforeSearch {
-            expandedBeforeSearch = nil
-            outlineView.collapseItem(nil, collapseChildren: true)
-            expand(expanded)
-            restoreSelection()
+        reload(closingOthers: paths == nil && wasSearching)
+    }
+
+    // MARK: What's open, and scrolling
+
+    /// Paths of the folders the user has open, also in ones that aren't. Not
+    /// what a search opens.
+    private var openFolders: Set<String> = []
+    /// The outline view's rows are being changed, not by the user.
+    private var isUpdating = false
+    /// Where to scroll to, once it can be.
+    private var pendingScroll: CGFloat?
+    /// It was scrolled to a restored position, but not as far: there may be
+    /// more room once the window is laid out.
+    private var isScrollShort = false
+    private var isRestoringScroll = false
+    /// Folders open or close, or it's scrolled.
+    var onStateChange: (() -> Void)?
+
+    /// How it's left, for the next launch or another window.
+    var state: SavedWindow.FolderTree? {
+        guard isRestored || !nodes.isEmpty else { return nil }
+        // Without the ones that are gone, unless their notes folder may be back.
+        let read = workspace.snapshot?.folders.map(\.content).filter { !$0.folders.isEmpty }.map(\.root.path) ?? []
+        let open = openFolders.filter { path in nodes[path] != nil || workspace.folders.contains { path == $0.url.path || path.hasPrefix($0.url.path + "/") } && !read.contains { path.hasPrefix($0 + "/") } }
+        return .init(open: open.sorted(), scroll: Double(pendingScroll ?? (view as! NSScrollView).contentView.bounds.minY))
+    }
+    private var isRestored = false
+    /// Notes folders there were when it was restored, which open only if they
+    /// were open then.
+    private var restoredRows: Set<String> = []
+
+    /// Has it as it was left, even if that hides the open note.
+    func restore(_ state: SavedWindow.FolderTree?) {
+        guard let state else { return }
+        _ = view
+        isRestored = true
+        openFolders = Set(state.open)
+        pendingScroll = state.scroll
+        isRestoringScroll = true
+        revealsSelection = false
+        restoredRows = workspace.folders.count > 1 ? Set(workspace.folders.filter { nodes[$0.url.path]?.notesFolder !== $0 }.map(\.url.path)) : []
+        guard !nodes.isEmpty else { return }
+        openRows(closingOthers: true)
+        applyScroll()
+    }
+
+    private func openRows(closingOthers: Bool = false) {
+        isUpdating = true
+        defer { isUpdating = false }
+        if closingOthers { outlineView.collapseItem(nil, collapseChildren: true) }
+        // Outer ones first: the rows in them aren't there until then.
+        for path in openFolders.sorted(by: { $0.count < $1.count }) {
+            if let node = nodes[path], !outlineView.isItemExpanded(node) { outlineView.expandItem(node) }
         }
     }
 
-    /// The folders that are open.
-    private var openPaths: [String] {
-        (0..<outlineView.numberOfRows).compactMap {
-            let node = outlineView.item(atRow: $0) as? TreeNode
-            return node.map { outlineView.isItemExpanded($0) } == true ? node?.path : nil
-        }
+    private func applyScroll() {
+        guard let y = pendingScroll, workspace.snapshot != nil, searchPaths == nil, view.window != nil else { return }
+        let clip = (view as! NSScrollView).contentView
+        guard clip.bounds.height > 0 else { return }
+        isScrollShort = isRestoringScroll && y > maxScroll
+        let wasUpdating = isUpdating
+        isUpdating = true
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: min(y, maxScroll)))
+        (view as! NSScrollView).reflectScrolledClipView(clip)
+        isUpdating = wasUpdating
+        if !isScrollShort { endScroll() }
     }
 
-    private func expand(_ paths: [String]) {
-        for path in paths.sorted(by: { $0.count < $1.count }) {
-            if let node = nodes[path] { outlineView.expandItem(node) }
-        }
+    private func endScroll() {
+        pendingScroll = nil
+        isRestoringScroll = false
+        isScrollShort = false
+    }
+
+    private var maxScroll: CGFloat {
+        let height = outlineView.numberOfRows > 0 ? outlineView.rect(ofRow: outlineView.numberOfRows - 1).maxY : 0
+        return max(0, height - (view as! NSScrollView).contentView.bounds.height)
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        applyScroll()
+    }
+
+    @objc private func scrolled() {
+        guard !isUpdating else { return }
+        // The user went elsewhere.
+        if isScrollShort, (view as! NSScrollView).contentView.bounds.minY < maxScroll - 0.5 { endScroll() }
+        if pendingScroll == nil { onStateChange?() }
+    }
+
+    func outlineViewItemDidExpand(_ notification: Notification) {
+        guard !isUpdating, searchPaths == nil, let node = notification.userInfo?["NSObject"] as? TreeNode else { return }
+        openFolders.insert(node.path)
+        openRows()
+        // The open note may have been in it, out of sight.
+        if outlineView.selectedRowIndexes.isEmpty { restoreSelection() }
+        onStateChange?()
+    }
+
+    func outlineViewItemDidCollapse(_ notification: Notification) {
+        guard !isUpdating, searchPaths == nil, let node = notification.userInfo?["NSObject"] as? TreeNode else { return }
+        // The ones in it close first, and open again with it.
+        if let parent = outlineView.parent(forItem: node), !outlineView.isItemExpanded(parent) { return }
+        openFolders.remove(node.path)
+        onStateChange?()
+    }
+
+    /// A folder that's renamed or moved stays open.
+    func followMove(from old: URL, to new: URL) {
+        let (old, new) = (NotesFolder.resolved(old).path, NotesFolder.resolved(new).path)
+        openFolders = Set(openFolders.map { $0 == old || $0.hasPrefix(old + "/") ? new + $0.dropFirst(old.count) : $0 })
     }
 
     /// ↓ from the search field: select the first file and move focus here.
@@ -247,9 +342,14 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
     // MARK: Selection
 
     func select(_ url: URL?) {
+        if let url, url.path != selectedURL?.path { revealsSelection = true }
         selectedURL = url
         restoreSelection()
     }
+
+    /// The folders above the selected file are to open, and it's to scroll
+    /// into view. Only once: closing them or scrolling away is up to the user.
+    private var revealsSelection = false
 
     private func restoreSelection() {
         guard isViewLoaded else { return }
@@ -265,14 +365,23 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
             ancestors.insert(n, at: 0)
             parent = (parent as NSString).deletingLastPathComponent
         }
-        for n in ancestors { outlineView.expandItem(n) }
+        if revealsSelection {
+            isUpdating = true
+            for n in ancestors { outlineView.expandItem(n) }
+            isUpdating = false
+        }
         let row = outlineView.row(forItem: target)
         if row >= 0 {
             if !outlineView.selectedRowIndexes.contains(row) {
                 outlineView.selectRowIndexes([row], byExtendingSelection: false)
             }
-            outlineView.scrollRowToVisible(row)
+            if revealsSelection { outlineView.scrollRowToVisible(row) }
         }
+        // Again after a search, which has everything open.
+        guard revealsSelection, searchPaths == nil else { return }
+        revealsSelection = false
+        openFolders.formUnion(ancestors.map(\.path))
+        onStateChange?()
     }
 
     private var selectedNode: TreeNode? {
@@ -311,16 +420,6 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         // Empty folders show without a disclosure triangle.
         guard let node = item as? TreeNode else { return false }
         return node.isFolder && !node.children.isEmpty
-    }
-
-    func outlineView(_ outlineView: NSOutlineView, persistentObjectForItem item: Any?) -> Any? {
-        (item as? TreeNode)?.path
-    }
-
-    func outlineView(_ outlineView: NSOutlineView, itemForPersistentObject object: Any) -> Any? {
-        guard let path = object as? String else { return nil }
-        // Saved from the notes folder, before there could be several.
-        return nodes[path] ?? workspace.folders.first.flatMap { nodes[$0.url.appendingPathComponent(path).path] }
     }
 
     func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {

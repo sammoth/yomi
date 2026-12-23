@@ -42,6 +42,7 @@ final class AppWindows {
             controller.placeBeside(source)
             controller.sidebar.show(source.sidebar.mode, remember: false)
             controller.sidebar.limit(to: source.sidebar.limit)
+            controller.sidebar.tree.restore(source.sidebar.tree.state)
         }
         controller.showWindow(nil)
         if let url {
@@ -71,6 +72,7 @@ final class AppWindows {
         let controller = add()
         controller.recentPaths = source.recentPaths
         controller.restoreWindow(source.saved())
+        controller.sidebar.tree.restore(source.sidebar.tree.state)
         if let point, let window = controller.window { place(window, under: point) } else { controller.placeBeside(source) }
         controller.showWindow(nil)
         controller.panes.take(tab, from: panes)
@@ -197,6 +199,8 @@ final class AppWindows {
             controller.restoreWindow(window)
             controller.showWindow(nil)
             if let layout = window.layout { controller.panes.restore(layout) }
+            // Last: opening the notes shows them in it.
+            controller.sidebar.tree.restore(window.folderTree)
         }
         isReplacing = false
     }
@@ -205,7 +209,10 @@ final class AppWindows {
 
     /// Tabs in every window follow a file or folder that moved.
     func followMove(from old: URL, to new: URL) {
-        for controller in all { controller.panes.followMove(from: old, to: new) }
+        for controller in all {
+            controller.panes.followMove(from: old, to: new)
+            controller.sidebar.tree.followMove(from: old, to: new)
+        }
     }
 
     func closeTabs(on urls: [URL]) {

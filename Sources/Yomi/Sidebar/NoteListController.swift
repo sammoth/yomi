@@ -301,6 +301,9 @@ final class SidebarTableView: NSTableView {
 final class SidebarOutlineView: NSOutlineView {
     var onTrash: (() -> Void)?
     var onReturn: (() -> Void)?
+    /// An item (nil: every one) closes with all that's in it, as by ⌥-clicking
+    /// its triangle.
+    var onCollapseAll: ((Any?) -> Void)?
     /// On a file: opens it in a new tab.
     var middleClick = RowMiddleClick()
 
@@ -310,6 +313,11 @@ final class SidebarOutlineView: NSOutlineView {
 
     override func otherMouseUp(with event: NSEvent) {
         if !middleClick.up(event, in: self) { super.otherMouseUp(with: event) }
+    }
+
+    override func collapseItem(_ item: Any?, collapseChildren: Bool) {
+        if collapseChildren { onCollapseAll?(item) }
+        super.collapseItem(item, collapseChildren: collapseChildren)
     }
 
     override func keyDown(with event: NSEvent) {

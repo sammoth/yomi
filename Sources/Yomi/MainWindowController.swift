@@ -104,6 +104,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         }
         history.onSync = { [weak self] in self?.sync($0, $1) }
         panes.onRestore = { [weak self] in self?.restore($0, in: $1) }
+        sidebar.tree.onStateChange = { [weak self] in self?.windows.layoutChanged() }
         sidebar.limitChanged = { [weak self] in self?.windows.layoutChanged() }
         panes.onChange = { [weak self] in self?.activeTabChanged() }
         panes.onLayoutChange = { [weak self] in self?.windows.layoutChanged() }
@@ -214,7 +215,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         let isHidden = split.splitViewItems[0].isCollapsed
         return .init(layout: panes.layout(), frame: normalFrame, sidebarWidth: isHidden ? nil : sidebar.view.frame.width,
                      isSidebarHidden: isHidden, showsFolders: sidebar.mode == .tree, listedFolder: sidebar.limit,
-                     historyWidth: historyItem.isCollapsed ? nil : history.view.frame.width)
+                     historyWidth: historyItem.isCollapsed ? nil : history.view.frame.width, folderTree: sidebar.tree.state)
     }
 
     /// Everything but the panes, which want the window on screen first.

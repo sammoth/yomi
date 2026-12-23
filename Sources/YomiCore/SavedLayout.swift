@@ -112,8 +112,23 @@ public struct SavedWindow: Codable, Equatable, Sendable {
     public var listedFolder: String?
     /// Of the history panel; nil while it's hidden.
     public var historyWidth: Double?
+    /// Nil if it hasn't been shown.
+    public var folderTree: FolderTree?
 
-    public init(layout: SavedLayout?, frame: String? = nil, sidebarWidth: Double? = nil, isSidebarHidden: Bool = false, showsFolders: Bool = false, listedFolder: String? = nil, historyWidth: Double? = nil) {
+    /// How the sidebar's folders were left.
+    public struct FolderTree: Codable, Equatable, Sendable {
+        /// Paths of the folders that are open, also in ones that aren't.
+        public var open: [String]
+        /// How far down it's scrolled.
+        public var scroll: Double
+
+        public init(open: [String], scroll: Double = 0) {
+            self.open = open
+            self.scroll = scroll
+        }
+    }
+
+    public init(layout: SavedLayout?, frame: String? = nil, sidebarWidth: Double? = nil, isSidebarHidden: Bool = false, showsFolders: Bool = false, listedFolder: String? = nil, historyWidth: Double? = nil, folderTree: FolderTree? = nil) {
         self.layout = layout
         self.frame = frame
         self.sidebarWidth = sidebarWidth
@@ -121,6 +136,7 @@ public struct SavedWindow: Codable, Equatable, Sendable {
         self.showsFolders = showsFolders
         self.listedFolder = listedFolder
         self.historyWidth = historyWidth
+        self.folderTree = folderTree
     }
 
     /// The windows saved for a folder, back to front. Before there could be
