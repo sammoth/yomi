@@ -319,11 +319,11 @@ struct SearchResultsHTML {
     /* Boxes and tables stay monospaced at their own size in both layouts. */
     #root .box .t, #root .table .t, #root .plain .t { font: 12.5px/21px var(--mono); }
     </style></head><body class="ruled"><div id="root"></div><script>
-    function render(style, vars, html) {
+    function render(style, vars, html, top) {
       document.body.className = style;
       for (const k in vars) document.documentElement.style.setProperty(k, vars[k]);
       document.getElementById('root').innerHTML = html;
-      window.scrollTo(0, 0);
+      if (top) window.scrollTo(0, 0);
     }
     </script></body></html>
     """

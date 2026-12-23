@@ -75,7 +75,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
         sidebar.onSelect = { [weak self] url in self?.panes.open(url) }
         sidebar.actions = self
-        sidebar.onSearch = { [weak self] terms, hits in self?.searchChanged(terms, hits) }
+        sidebar.onSearch = { [weak self] terms in self?.panes.searchChanged(terms: terms) }
         sidebar.onShowAllResults = { [weak self] in self?.showSearchResults(nil) }
         panes.onChange = { [weak self] in self?.activeTabChanged() }
         panes.onLayoutChange = { [weak self] in self?.windows.layoutChanged() }
@@ -126,18 +126,13 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     // MARK: Search
 
-    /// The search changed: refresh the results view, and the highlights in
-    /// open notes. Clearing it returns from the results to the note.
-    private func searchChanged(_ terms: [String], _ hits: [NoteSearch.Hit]) {
-        panes.searchChanged(terms: terms, hits: hits)
-        updateTitle()
+    /// The sidebar's search, in a tab that keeps it.
+    @objc func showSearchResults(_ sender: Any?) {
+        let query = sidebar.searchField.stringValue.trimmingCharacters(in: .whitespaces)
+        if query.isEmpty { sidebar.focusSearch() } else { panes.openSearch(query) }
     }
 
-    @objc func showSearchResults(_ sender: Any?) {
-        guard !sidebar.terms.isEmpty else { sidebar.focusSearch(); return }
-        content.showResults(hits: sidebar.hits, terms: sidebar.terms)
-        updateTitle()
-    }
+    @objc func newSearchTab(_ sender: Any?) { panes.openSearch("") }
 
     @objc func searchAllNotes(_ sender: Any?) {
         sidebar.focusSearch()
@@ -268,8 +263,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         updateNeovimToolbarItem()
         guard let window else { return }
         let rootName = workspace.root?.lastPathComponent ?? "Yomi"
-        if content.isShowingResults {
-            window.title = "Search results"
+        if let search = content.search {
+            window.title = search.terms.isEmpty ? "Search" : "Search: \(search.query)"
             window.subtitle = rootName
         } else if let url = content.current?.fileURL {
             window.title = url.lastPathComponent
@@ -428,7 +423,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         switch item.action {
         case #selector(toggleNeovim(_:)):
             item.state = content.isShowingNeovim ? .on : .off
-            return workspace.root != nil
+            return workspace.root != nil && content.search == nil
         case #selector(commitChangesNow(_:)):
             return git.isRepository && git.isEnabled
         case #selector(toggleAutoCommit(_:)):

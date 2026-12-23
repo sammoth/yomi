@@ -129,16 +129,18 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
     /// Opens a file and returns the tab it's in. In the current tab, unless
     /// the focused pane already has a tab on it.
     @discardableResult
-    func open(_ url: URL, line: Int? = nil, in destination: Destination = .currentTab) -> ContentViewController {
+    func open(_ url: URL, line: Int? = nil, in destination: Destination = .currentTab,
+              from search: SearchResultsController? = nil) -> ContentViewController {
         keepingKeyboardFocus {
             switch destination {
             case .currentTab:
+                if let search = active.search { selectNoteTab(for: search, url: url) }
                 if !active.isShowing(url), let pane = bonsplit.focusedPaneId,
                    let tab = bonsplit.tabIds(inPane: pane).first(where: { content(for: $0).isShowing(url) }) {
                     bonsplit.selectTab(tab)
                 } else if active.isShowingNeovim, !active.isShowing(url) {
                     let content = active
-                    takeNeovim(to: content, for: url) { content.open(url, line: line) }
+                    takeNeovim(to: content, for: url) { content.open(url, line: line, from: search) }
                     return
                 }
             case .newTab:
@@ -146,7 +148,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
             case .rightPane:
                 split(.horizontal, showing: nil)
             }
-            active.open(url, line: line)
+            active.open(url, line: line, from: search)
         }
         return active
     }
@@ -303,7 +305,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
 
     /// Opens the panes and tabs of `layout` in place of a single empty tab.
     func restore(_ layout: SavedLayout, in root: URL) {
-        let existing = { (tab: SavedLayout.Tab) in FileManager.default.fileExists(atPath: root.appendingPathComponent(tab.path).path) }
+        let existing = { (tab: SavedLayout.Tab) in tab.search != nil || FileManager.default.fileExists(atPath: root.appendingPathComponent(tab.path).path) }
         guard tabCount == 1, active.isEmpty, let layout = layout.filtered(existing) else { return }
         isRestoring = true
         var focused: PaneID?
@@ -444,20 +446,37 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
 
     // MARK: Search
 
-    private var searchHits: [NoteSearch.Hit] = []
-
-    func searchChanged(terms: [String], hits: [NoteSearch.Hit]) {
+    /// The sidebar's search changed. It takes over the highlights.
+    func searchChanged(terms: [String]) {
+        // Also called with the same terms, when notes have changed.
+        let isNew = terms != searchTerms
         searchTerms = terms
-        searchHits = hits
-        all.forEach(applySearch)
+        for content in all {
+            if isNew { content.prefersSidebarSearch = !terms.isEmpty }
+            content.updateHighlights()
+        }
     }
 
-    private func applySearch(to content: ContentViewController) {
-        if content.isShowingResults {
-            if searchTerms.isEmpty { content.leaveResults() } else { content.showResults(hits: searchHits, terms: searchTerms) }
+    /// Opens a search in a tab of its own, or goes to the one there is.
+    func openSearch(_ query: String) {
+        if !query.isEmpty, let same = all.first(where: { $0.search?.query == query }), let tab = tab(of: same) {
+            bonsplit.selectTab(tab)
         } else {
-            content.current?.reveal(line: nil, terms: searchTerms, scroll: false)
+            if !active.isEmpty { newTab() }
+            active.showSearch(query)
         }
+        focusActiveTab()
+    }
+
+    /// Selects the tab for a note picked in a search tab, or while one is
+    /// active: never the search's own, which stays. That's the tab its last
+    /// result went to, wherever in the window that's been moved since; else
+    /// one with the note open; else an empty one on screen; else a new one.
+    private func selectNoteTab(for search: SearchResultsController, url: URL) {
+        let target = all.first { $0 === search.noteTab && !$0.isShowingResults } ?? all.first { $0.isShowing(url) }
+            ?? visibleContents().first(where: \.isEmpty)
+        if let target, let tab = tab(of: target) { bonsplit.selectTab(tab) } else { newTab() }
+        search.noteTab = active
     }
 
     // MARK: ContentHost
@@ -467,6 +486,19 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
 
     func contentFileVanished(_ content: ContentViewController) {
         keepingKeyboardFocus { close(content) }
+    }
+
+    func content(_ content: ContentViewController, openResult url: URL, line: Int, inNewTab: Bool) {
+        guard let tab = tab(of: content) else { return }
+        bonsplit.selectTab(tab)
+        open(url, line: line, in: inNewTab ? .newTab : .currentTab, from: content.search)
+        focusActiveTab()
+    }
+
+    func contentSearchChanged(_ content: ContentViewController) {
+        for note in contents.values where note.foundBy === content.results { note.updateHighlights() }
+        // Not while its tab is closing.
+        if tab(of: content) != nil { sync() }
     }
 
     func content(_ content: ContentViewController, open url: URL, line: Int?) {
@@ -518,7 +550,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
     }
 
     private static func label(for content: ContentViewController) -> (String, String?) {
-        if content.isShowingResults { return ("Search results", "magnifyingglass") }
+        if let search = content.search { return (search.terms.isEmpty ? "Search" : search.query, "magnifyingglass") }
         guard let url = content.fileURL else { return (content.isShowingNeovim ? "Neovim" : "No note", content.isShowingNeovim ? "terminal" : nil) }
         let kind = NoteKind(url: url)
         let title = kind == .markdown ? url.deletingPathExtension().lastPathComponent : url.lastPathComponent
@@ -600,15 +632,13 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
     /// Its last tab was dragged to another window: closes when the drag ends.
     private var isLeftEmpty = false
 
-    func isShowingResults(_ tab: TabID) -> Bool { contents[tab]?.isShowingResults ?? false }
-
     var activeTab: TabID? { tab(of: active) }
 
     /// Moves a tab here from another window as it is: the same views, so the
     /// caret, scrolling, undo and Neovim come along. The window it leaves
     /// closes if that was its only tab.
     func take(_ moving: TabID, from source: PanesController, to destination: BonsplitController.ExternalTabDropRequest.Destination? = nil,
-              keepingResults: Bool = false, whileDragging: Bool = false) {
+              whileDragging: Bool = false) {
         guard source !== self, let content = source.contents[moving] else { return }
         if source.holdsKeyboardFocus(content) { source.view.window?.makeFirstResponder(nil) }
         // Straight from one window to the other (see TabHostView).
@@ -645,7 +675,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
             // An empty tab was only there for want of another.
             if let empty { bonsplit.closeTab(empty) }
             if let tab = tab(of: content) { bonsplit.selectTab(tab) }
-            if !keepingResults { applySearch(to: content) }
+            content.updateHighlights()
         }
         sync()
         view.window?.makeKeyAndOrderFront(nil)

@@ -17,6 +17,14 @@ import Testing
         #expect(try JSONDecoder().decode(SavedLayout.self, from: JSONEncoder().encode(layout)) == layout)
     }
 
+    @Test func searchTabsSurviveSaving() throws {
+        let layout = SavedLayout.pane(.init(tabs: [.init(search: "\"two words\" garlic"), .init(path: "a.md")], selected: 0, isFocused: true))
+        #expect(try JSONDecoder().decode(SavedLayout.self, from: JSONEncoder().encode(layout)) == layout)
+        // Saved before there were any.
+        let old = Data(#"{"pane":{"_0":{"tabs":[{"path":"a.md","isNeovim":false}],"selected":0,"isFocused":true}}}"#.utf8)
+        #expect(try JSONDecoder().decode(SavedLayout.self, from: old) == pane("a.md", focused: true))
+    }
+
     @Test func missingFilesGo() {
         let layout = split(pane("gone.md"), split(pane("a.md"), pane("gone.md", "b.md", "c.md", selected: 1)))
         #expect(layout.filtered { $0.path != "gone.md" } == split(pane("a.md"), pane("b.md", "c.md", selected: 0)))

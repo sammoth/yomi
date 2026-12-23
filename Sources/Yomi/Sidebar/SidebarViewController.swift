@@ -33,13 +33,12 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
     /// Git status at the foot of the sidebar; hidden outside a repository.
     let statusButton = NSButton(title: "", target: nil, action: nil)
     private let workspace: Workspace
-    private var searchTask: Task<Void, Never>?
+    private let runner = SearchRunner()
 
     /// Current search; empty when not searching.
     private(set) var terms: [String] = []
-    private(set) var hits: [NoteSearch.Hit] = []
     /// After every search (and when it's cleared, with empty terms).
-    var onSearch: (([String], [NoteSearch.Hit]) -> Void)?
+    var onSearch: (([String]) -> Void)?
     /// Return in the search field.
     var onShowAllResults: (() -> Void)?
 
@@ -190,35 +189,23 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
         if !terms.isEmpty { runSearch(terms) }
     }
 
-    /// Searches off the main thread; a newer search cancels an older one.
     private func runSearch(_ newTerms: [String]) {
-        searchTask?.cancel()
         guard !newTerms.isEmpty, let snapshot = workspace.snapshot else {
+            runner.cancel()
             let wasSearching = !terms.isEmpty
             terms = []
-            hits = []
             list.applySearch(nil, terms: [])
             tree.applySearch(nil, terms: [])
-            if wasSearching { onSearch?([], []) }
+            if wasSearching { onSearch?([]) }
             return
         }
-        let entries = snapshot.entries.sorted { $0.modified > $1.modified }
-        // Detached so cancelling it stops the search loop itself.
-        searchTask = Task.detached(priority: .userInitiated) { [weak self] in
-            let found = NoteSearch.search(newTerms, entries: entries, texts: snapshot.texts)
-            guard !Task.isCancelled else { return }
-            await self?.finishSearch(newTerms, found)
+        runner.run(newTerms, in: snapshot) { [weak self] found in
+            guard let self else { return }
+            terms = newTerms
+            list.applySearch(found, terms: newTerms)
+            tree.applySearch(Set(found.map(\.relativePath)), terms: newTerms)
+            onSearch?(newTerms)
         }
-    }
-
-    private func finishSearch(_ newTerms: [String], _ found: [NoteSearch.Hit]) {
-        // A newer search, or a clear, may have started since.
-        guard newTerms == NoteSearch.terms(searchField.stringValue) else { return }
-        terms = newTerms
-        hits = found
-        list.applySearch(found, terms: newTerms)
-        tree.applySearch(Set(found.map(\.relativePath)), terms: newTerms)
-        onSearch?(newTerms, found)
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -227,7 +214,7 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
             if mode == .list { list.focusFirstRow() } else { tree.focusFirstFile() }
             return true
         case #selector(NSResponder.insertNewline(_:)):
-            if !terms.isEmpty { onShowAllResults?() }
+            if !NoteSearch.terms(searchField.stringValue).isEmpty { onShowAllResults?() }
             return true
         case #selector(NSResponder.cancelOperation(_:)):
             setSearch("")

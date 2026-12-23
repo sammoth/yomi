@@ -33,8 +33,10 @@ public indirect enum SavedLayout: Codable, Equatable, Sendable {
     }
 
     public struct Tab: Codable, Equatable, Sendable {
-        /// From the notes folder.
+        /// From the notes folder. Empty for a search.
         public var path: String
+        /// What a search tab searches for.
+        public var search: String?
         public var isNeovim: Bool
         public var place: Place?
 
@@ -42,6 +44,11 @@ public indirect enum SavedLayout: Codable, Equatable, Sendable {
             self.path = path
             self.isNeovim = isNeovim
             self.place = place
+        }
+
+        public init(search: String) {
+            self.init(path: "")
+            self.search = search
         }
     }
 

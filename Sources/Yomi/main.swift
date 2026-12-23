@@ -380,6 +380,7 @@ final class OffscreenWindow: NSWindow {
 ///   newwindow [path], window <n> (to the front), closewindow
 ///   detach [x,y]               the tab to a new window, or let go at a point on screen
 ///   movetab <n> <x>,<y>        the tab, dragged to window n and dropped there
+///   query <text>               in the search tab; result <n> [cmd]  click its n-th link
 ///   press <key>                such as cmd+opt+left, return, cmd+p
 ///   click <x>,<y>              what's at a point (from the top left), and a click there
 ///   finder|side <x>,<y>|<path> a file dropped at a point, from Finder or from the sidebar
@@ -534,6 +535,12 @@ struct PaneScript {
         case "trash": controller.trash([url(argument)])
         case "search": controller.sidebar.setSearch(argument)
         case "results": controller.showSearchResults(nil)
+        case "query": controller.content.search?.search(argument)
+        case "result":
+            let words = argument.split(separator: " ")
+            if let search = controller.content.search, let n = Int(words[0]), search.targets.indices.contains(n) {
+                search.onOpen?(search.targets[n].0, search.targets[n].1, words.count > 1)
+            } else { NSLog("Yomi do: no result \(argument)") }
         case "log": log()
         default: break
         }
@@ -553,7 +560,7 @@ struct PaneScript {
             let caret = textView.map { "\(TextCaret.of($0))" } ?? "-"
             let y = textView?.enclosingScrollView?.contentView.bounds.origin.y ?? 0
             let focused = (window.firstResponder as? NSView)?.isDescendant(of: content.view) ?? false
-            NSLog("Yomi do:   \(content === panes.active ? "*" : " ") \(content.fileURL?.lastPathComponent ?? "empty") [\(content.current.map { String(describing: type(of: $0)) } ?? "none")] shown=\(content.view.window != nil && !content.view.isHiddenOrHasHiddenAncestor) focus=\(focused) length=\(textView?.string.utf16.count ?? -1) caret=\(caret) y=\(Int(y)) of \(Int(textView?.enclosingScrollView?.documentView?.frame.height ?? 0)) wrap=\(Int(textView?.textContainer?.size.width ?? 0)) marks=\(textView.map(SearchHighlight.countHighlights) ?? -1) start=\((textView?.string.prefix(24)).map(String.init(describing:))?.debugDescription ?? "")")
+            NSLog("Yomi do:   \(content === panes.active ? "*" : " ") \(content.fileURL?.lastPathComponent ?? content.search.map { "?\($0.query) results=\(Set($0.targets.map(\.0)).count)/\($0.targets.count)" } ?? "empty") [\(content.current.map { String(describing: type(of: $0)) } ?? "none")] shown=\(content.view.window != nil && !content.view.isHiddenOrHasHiddenAncestor) focus=\(focused) length=\(textView?.string.utf16.count ?? -1) caret=\(caret) y=\(Int(y)) of \(Int(textView?.enclosingScrollView?.documentView?.frame.height ?? 0)) wrap=\(Int(textView?.textContainer?.size.width ?? 0)) marks=\(textView.map(SearchHighlight.countHighlights) ?? -1) start=\((textView?.string.prefix(24)).map(String.init(describing:))?.debugDescription ?? "")")
         }
         NSLog("Yomi do:   keyboard=\(window.firstResponder.map { String(describing: type(of: $0)) } ?? "none") border=\(panes.all.filter(\.showsFocus).compactMap { $0.fileURL?.lastPathComponent })")
         NSLog("Yomi do:   panes=\(panes.paneCount) tabs=\(panes.tabCount) title=\(window.title) sidebar=\(controller.sidebar.list.selectedEntry?.relativePath ?? "none") nvims idle=\(panes.neovims.idle.count)")

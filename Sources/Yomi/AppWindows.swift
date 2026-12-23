@@ -70,10 +70,7 @@ final class AppWindows {
         controller.restoreWindow(source.saved(in: root))
         if let point, let window = controller.window { place(window, under: point) } else { controller.placeBeside(source) }
         controller.showWindow(nil)
-        // Search results come with their search.
-        let hasResults = panes.isShowingResults(tab)
-        if hasResults { controller.sidebar.setSearch(source.sidebar.searchField.stringValue) }
-        controller.panes.take(tab, from: panes, keepingResults: hasResults)
+        controller.panes.take(tab, from: panes)
         layoutChanged()
     }
 

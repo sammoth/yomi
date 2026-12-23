@@ -138,8 +138,9 @@ enum MainMenu {
         find.addItem(useSelection)
         find.addItem(.separator())
         find.addItem(item("Search All Notes", #selector(MainWindowController.searchAllNotes(_:)), "f", [.command, .option]))
-        // No shortcut: Return in the search field shows all matches.
-        find.addItem(withTitle: "Show All Matches", action: #selector(MainWindowController.showSearchResults(_:)), keyEquivalent: "")
+        find.addItem(item("New Search Tab", #selector(MainWindowController.newSearchTab(_:)), "f", [.command, .option, .shift]))
+        // No shortcut: Return in the search field does this.
+        find.addItem(withTitle: "Show All Matches in Tab", action: #selector(MainWindowController.showSearchResults(_:)), keyEquivalent: "")
         // The text view handles these and shows their state; the toggles are
         // a setting shared by every text view (Settings.spelling).
         let spelling = NSMenu(title: "Spelling and Grammar")

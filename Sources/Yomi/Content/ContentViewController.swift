@@ -15,7 +15,11 @@ protocol ContentHost: AnyObject {
     func contentLeftNote(_ content: ContentViewController)
     /// The tab's file is gone from disk.
     func contentFileVanished(_ content: ContentViewController)
-    /// The user followed a link, or picked a search result.
+    /// A search tab picked a note.
+    func content(_ content: ContentViewController, openResult url: URL, line: Int, inNewTab: Bool)
+    /// A search tab is for something else now, or closed.
+    func contentSearchChanged(_ content: ContentViewController)
+    /// The user followed a link.
     func content(_ content: ContentViewController, open url: URL, line: Int?)
 }
 
@@ -59,12 +63,26 @@ final class ContentViewController: NSViewController {
     private lazy var pdf = PDFController()
     private lazy var quickLook = QuickLookController()
     private(set) lazy var results: SearchResultsController = {
-        let controller = SearchResultsController()
-        controller.onOpen = { [weak self] url, line in self.map { $0.host?.content($0, open: url, line: line) } }
+        let controller = SearchResultsController(workspace: workspace)
+        controller.onOpen = { [weak self] url, line, inNewTab in
+            self.map { $0.host?.content($0, openResult: url, line: line, inNewTab: inNewTab) }
+        }
+        controller.onChange = { [weak self] in self.map { $0.host?.contentSearchChanged($0) } }
         return controller
     }()
-    /// The file that was open before the search results replaced it.
-    private(set) var fileBeforeResults: URL?
+    /// The search tab whose result this note was opened as.
+    private(set) weak var foundBy: SearchResultsController?
+    /// The sidebar has searched for something since.
+    var prefersSidebarSearch = false
+    /// What's highlighted in the note: that search, or the sidebar's.
+    private var terms: [String] {
+        if !prefersSidebarSearch, let found = foundBy?.terms, !found.isEmpty { return found }
+        return host?.searchTerms ?? []
+    }
+
+    func updateHighlights() {
+        if !isShowingResults { current?.reveal(line: nil, terms: terms, scroll: false) }
+    }
     /// The Neovim this tab has, from when it's asked for until another view
     /// has replaced it on screen.
     private(set) var neovim: NeovimController?
@@ -107,11 +125,13 @@ final class ContentViewController: NSViewController {
     var isEmpty: Bool { current == nil }
     var imageController: ImageController? { current as? ImageController }
 
-    /// The note this tab is on, also behind the search results.
-    var fileURL: URL? { isShowingResults ? fileBeforeResults : current?.fileURL }
+    /// The search, in a search tab.
+    var search: SearchResultsController? { current as? SearchResultsController }
+
+    var fileURL: URL? { current?.fileURL }
 
     func isShowing(_ url: URL) -> Bool {
-        !isShowingResults && current?.fileURL?.standardizedFileURL.path == url.standardizedFileURL.path
+        current?.fileURL?.standardizedFileURL.path == url.standardizedFileURL.path
     }
 
     /// Draws the border that says typing goes to this pane.
@@ -140,16 +160,18 @@ final class ContentViewController: NSViewController {
     /// its place, or into Neovim. Not before: it may not be shown at all.
     private var restoring: SavedLayout.Tab?
 
-    /// This tab, to open again later. Nil without a file.
+    /// This tab, to open again later. Nil without a file or a search.
     func saved(in root: URL) -> SavedLayout.Tab? {
+        if let search { return search.terms.isEmpty ? nil : .init(search: search.query) }
         guard let url = fileURL, workspace.contains(url) else { return nil }
         let path = MarkdownLink.relativePath(of: url, from: root)
         if let restoring, restoring.path == path { return restoring }
-        let textView = isShowingResults || isShowingNeovim ? nil : current.flatMap { SearchHighlight.findTextView(in: $0.view) }
+        let textView = isShowingNeovim ? nil : current.flatMap { SearchHighlight.findTextView(in: $0.view) }
         return .init(path: path, isNeovim: isShowingNeovim, place: textView.flatMap(SearchHighlight.place(in:)))
     }
 
     func restore(_ tab: SavedLayout.Tab, in root: URL) {
+        if let query = tab.search { showSearch(query); return }
         open(root.appendingPathComponent(tab.path))
         restoring = tab
     }
@@ -170,8 +192,10 @@ final class ContentViewController: NSViewController {
 
     /// Shows a file, in Neovim if that's what the tab is showing. While
     /// searching, terms are highlighted and it scrolls to `line` or the
-    /// first match.
-    func open(_ url: URL, line: Int? = nil) {
+    /// first match. `search` is the search tab it was picked in, if any.
+    func open(_ url: URL, line: Int? = nil, from search: SearchResultsController? = nil) {
+        foundBy = search
+        prefersSidebarSearch = false
         if isShowingNeovim {
             editInNeovim(url, line: line)
             return
@@ -179,7 +203,7 @@ final class ContentViewController: NSViewController {
         let previous = current?.fileURL
         load(url)
         if previous != nil, previous != current?.fileURL { host?.contentLeftNote(self) }
-        let terms = host?.searchTerms ?? []
+        let terms = terms
         if !terms.isEmpty || line != nil { current?.reveal(line: line, terms: terms, scroll: true) }
         host?.contentChanged(self)
     }
@@ -208,25 +232,20 @@ final class ContentViewController: NSViewController {
         show(next)
     }
 
-    func showResults(hits: [NoteSearch.Hit], terms: [String]) {
-        if !isShowingResults {
-            current?.flush()
-            fileBeforeResults = current?.fileURL
-        }
-        results.show(hits: hits, terms: terms, snapshot: workspace.snapshot)
+    /// Makes this a search tab.
+    func showSearch(_ query: String) {
+        current?.flush()
+        foundBy = nil
+        results.search(query)
         show(results)
         host?.contentChanged(self)
-    }
-
-    /// Back from the results to the note they replaced.
-    func leaveResults() {
-        guard isShowingResults else { return }
-        if let url = fileBeforeResults { open(url) } else { clear() }
     }
 
     /// Shows nothing.
     func clear() {
         current?.flush()
+        search?.close()
+        foundBy = nil
         show(nil)
         host?.contentChanged(self)
     }
@@ -254,9 +273,7 @@ final class ContentViewController: NSViewController {
             guard path.hasPrefix(oldPath + "/") else { return nil }
             return URL(fileURLWithPath: new.standardizedFileURL.path + path.dropFirst(oldPath.count))
         }
-        if isShowingResults {
-            if let target = moved(fileBeforeResults) { fileBeforeResults = target }
-        } else if isShowingNeovim {
+        if isShowingNeovim {
             if let target = moved(neovim?.fileURL) { editInNeovim(target, line: nil) }
         } else if let current {
             // Text notes know: their shared document moved, taking its views along.
@@ -360,6 +377,7 @@ final class ContentViewController: NSViewController {
 
     /// ⌘E: edit the open note in Neovim, or go back to Yomi's own view.
     func toggleNeovim() {
+        if isShowingResults { return }
         if isShowingNeovim { leaveNeovim() } else { enterNeovim() }
     }
 
@@ -368,7 +386,7 @@ final class ContentViewController: NSViewController {
         current?.flush()
         let url = fileURL
         // Read before the editor is swapped out: Neovim opens at the same spot.
-        let caret = isShowingResults || !atCaret ? nil : current?.caret
+        let caret = !atCaret ? nil : current?.caret
         let controller = neovim ?? host.neovims.take()
         neovim = controller
         onNeovimGone = []
@@ -394,7 +412,7 @@ final class ContentViewController: NSViewController {
             controller.session.edit(NeovimController.editableFile(for: url), in: root, cursor: caret)
             // Only now is there a terminal to focus, if Neovim just started.
             if focus { controller.focus() }
-            let terms = self.host?.searchTerms ?? []
+            let terms = self.terms
             // With a caret to keep, search terms set Neovim's pattern without jumping.
             if line != nil || !terms.isEmpty {
                 controller.reveal(line: line, terms: terms, scroll: caret == nil)
@@ -467,7 +485,7 @@ final class ContentViewController: NSViewController {
     private func showInsteadOfNeovim(_ url: URL) {
         // Neovim may spell the path differently (/private/tmp vs /tmp).
         load(workspace.entry(for: url)?.url ?? url)
-        let terms = host?.searchTerms ?? []
+        let terms = terms
         if !terms.isEmpty { current?.reveal(line: nil, terms: terms, scroll: false) }
         host?.contentChanged(self)
     }
