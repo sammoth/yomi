@@ -99,5 +99,6 @@ private final class PreviewHost: ContentHost {
     func contentSearchChanged(_ content: ContentViewController) {}
     func content(_ content: ContentViewController, restore file: Comparison.File, in repository: GitRepository) {}
     func content(_ content: ContentViewController, open url: URL, at place: NotePlace?, from line: Int?, in destination: PanesController.Destination) {}
+    func content(_ content: ContentViewController, editDiagram index: Int, in note: URL) {}
     func content(_ content: ContentViewController, preview url: URL, at place: NotePlace?, near point: NSPoint) -> LinkPreview? { nil }
 }

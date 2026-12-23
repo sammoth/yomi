@@ -203,7 +203,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
     /// Something that was the active tab's.
     private struct Step {
         weak var content: ContentViewController?
-        /// Nil for a search or a difference, which only its tab has.
+        /// Nil for a search, a difference or a note's diagram, which only its tab has.
         var url: URL?
         var link: LinkOrigin?
         var spot: SearchHighlight.Spot?
@@ -232,7 +232,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
 
     /// The link the active note was reached by.
     var linkOrigin: LinkOrigin? {
-        guard let step = trail.current, step.content === active, step.url == active.fileURL else { return nil }
+        guard let step = trail.current, step.content === active, step.url == active.fileURL, active.noteDiagram == nil else { return nil }
         return step.link
     }
 
@@ -241,7 +241,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
 
     /// Remembers how the current step's note looks, for coming back to it.
     private func leavePlace() {
-        guard !isMoving, let step = trail.current, let content = step.content, step.url != nil, content.fileURL == step.url,
+        guard !isMoving, let step = trail.current, let content = step.content, step.url != nil, content.noteURL == step.url,
               let spot = content.spot else { return }
         trail.current?.spot = spot
     }
@@ -249,7 +249,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
     private func arrive(_ cause: Cause, link: LinkOrigin? = nil) {
         let active = active
         guard !isMoving, !isRestoring, active.fileURL != nil || active.search != nil || active.diff != nil else { return }
-        let step = Step(content: active, url: active.fileURL, link: link, cause: cause)
+        let step = Step(content: active, url: active.noteURL, link: link, cause: cause)
         if let current = trail.current {
             if step.isSame(as: current), cause != .jumped { return }
             if cause == .switched {
@@ -278,7 +278,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
         while let step = trail.neighbour(offset) {
             let tab = step.content.flatMap { content in
                 // It may be a search's by now.
-                (content.fileURL == nil) == (step.url == nil) && !content.isEmpty ? tab(of: content) : nil
+                (content.noteURL == nil) == (step.url == nil) && !content.isEmpty ? tab(of: content) : nil
             }
             // Closed searches, and files that are gone, are left out.
             let isThere = step.url.map { FileManager.default.fileExists(atPath: $0.path) && workspace.folder(of: $0) != nil } ?? (tab != nil)
@@ -714,6 +714,24 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
         if destination == .newTab || destination == .rightPane { focusActiveTab() }
     }
 
+    /// In a tab of its own, or the one it's in already.
+    func content(_ content: ContentViewController, editDiagram index: Int, in note: URL) {
+        guard let diagram = DiagramBlockTracker(note: workspace.textDocuments.document(for: note).text, index: index) else { return NSSound.beep() }
+        let same = all.first { $0.fileURL?.path == note.path && $0.noteDiagram?.block == diagram.block && $0.noteDiagram != nil }
+        if let same { show(same) } else {
+            leavePlace()
+            let wasMoving = isMoving
+            isMoving = true
+            defer {
+                isMoving = wasMoving
+                arrive(.opened)
+            }
+            newTab()
+            active.openDiagram(diagram, in: note)
+        }
+        focusActiveTab()
+    }
+
     func content(_ content: ContentViewController, preview url: URL, at place: NotePlace?, near point: NSPoint) -> LinkPreview? {
         preview(url, at: place, near: point)
     }
@@ -788,6 +806,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
         if let missing = content.missing { return (SearchQuery.name(ofNote: missing.searchNote ?? missing.path), "questionmark.folder") }
         guard let url = content.fileURL else { return (content.isShowingNeovim ? "Neovim" : "No note", content.isShowingNeovim ? "terminal" : nil) }
         let kind = NoteKind(url: url)
+        if let diagram = content.noteDiagram { return ("\(url.deletingPathExtension().lastPathComponent): diagram \(diagram.index + 1)", "point.3.connected.trianglepath.dotted") }
         let title = kind == .markdown ? url.deletingPathExtension().lastPathComponent : url.lastPathComponent
         if content.isShowingNeovim { return (title, "terminal") }
         switch kind {

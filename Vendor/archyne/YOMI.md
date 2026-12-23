@@ -49,6 +49,11 @@ icons and pictures from links is gone with it.
   `DiagramPicture.swift` makes the PNG or PDF from it. (Upstream captured
   the page as a picture and put that in the PDF.)
 - `src/host.ts` `remember`: preferences are kept by Yomi.
+- `src/draw.ts` (new), `src/main.tsx`: opened as `index.html#draw`, the page
+  only draws, for the diagrams in Markdown notes (`DiagramDrawings.swift`).
+  The editor's start is in `src/editor.tsx`.
+- `src/model/mermaidTheme.ts`: the theme isn't on a line of its own, so that
+  Mermaid's messages have the right line numbers.
 - `src/components/editorHighlight.ts`: the colours of code in Markdown notes.
 - `src/components/CanvasView.tsx`: the dots can be off, faint or strong; two fingers move the canvas; opening
   a small diagram doesn't enlarge it.

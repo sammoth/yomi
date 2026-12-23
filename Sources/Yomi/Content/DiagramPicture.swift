@@ -33,40 +33,39 @@ final class DiagramPicture: NSObject, WKScriptMessageHandlerWithReply {
     // MARK: SVG to PDF
 
     private static func page(of svg: String, size: CGSize) async throws -> CGPDFPage {
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
-        config.defaultWebpagePreferences.allowsContentJavaScript = false
-        let webView = WKWebView(frame: CGRect(origin: .zero, size: size), configuration: config)
-        webView.setValue(false, forKey: "drawsBackground")
-        let loading = Loading()
-        webView.navigationDelegate = loading
-        // Nothing in a drawing may be fetched.
-        let html = """
-            <!doctype html><meta charset="utf-8">
-            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:">
-            <style>html, body { margin: 0; overflow: hidden } svg { display: block }</style>
-            """ + svg
-        try await withCheckedThrowingContinuation { continuation in
-            loading.continuation = continuation
-            webView.loadHTMLString(html, baseURL: nil)
-        }
-        let pdf = WKPDFConfiguration()
-        pdf.rect = CGRect(origin: .zero, size: size)
-        let data = try await webView.pdf(configuration: pdf)
+        let data = try await Printer().data(of: svg, size: size)
         guard let provider = CGDataProvider(data: data as CFData), let page = CGPDFDocument(provider)?.page(at: 1) else { throw Failed() }
         return page
     }
 
-    private final class Loading: NSObject, WKNavigationDelegate {
-        var continuation: CheckedContinuation<Void, Error>?
-        private func end(_ result: Result<Void, Error>) {
-            continuation?.resume(with: result)
-            continuation = nil
+    /// Turns SVGs into PDFs of one page, one at a time.
+    @MainActor
+    final class Printer {
+        private let webView: WKWebView
+        private let loading = PageLoading(allowed: nil)
+
+        init() {
+            let config = WKWebViewConfiguration()
+            config.websiteDataStore = .nonPersistent()
+            config.defaultWebpagePreferences.allowsContentJavaScript = false
+            config.preferences.inactiveSchedulingPolicy = .none
+            webView = WKWebView(frame: .zero, configuration: config)
+            webView.setValue(false, forKey: "drawsBackground")
         }
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { end(.success(())) }
-        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { end(.failure(error)) }
-        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { end(.failure(error)) }
-        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { end(.failure(Failed())) }
+
+        func data(of svg: String, size: CGSize) async throws -> Data {
+            webView.setFrameSize(size)
+            // Nothing in a drawing may be fetched.
+            let html = """
+                <!doctype html><meta charset="utf-8">
+                <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:">
+                <style>html, body { margin: 0; overflow: hidden } svg { display: block }</style>
+                """ + svg
+            try await loading.load({ webView.loadHTMLString(html, baseURL: nil) }, in: webView)
+            let pdf = WKPDFConfiguration()
+            pdf.rect = CGRect(origin: .zero, size: size)
+            return try await webView.pdf(configuration: pdf)
+        }
     }
 
     // MARK: PDF to file

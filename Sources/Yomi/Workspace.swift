@@ -345,6 +345,13 @@ final class Workspace {
         return url
     }
 
+    func createDiagram(in folder: URL, named name: String, code: String) throws -> URL {
+        let url = Self.uniqueURL(in: folder, name: Self.cleanName(name, fallback: "Untitled") + ".mmd")
+        try write(code, to: url)
+        rescan()
+        return url
+    }
+
     func createFolder(in folder: URL, named name: String) throws -> URL {
         let url = Self.uniqueURL(in: folder, name: Self.cleanName(name, fallback: "New Folder"))
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)

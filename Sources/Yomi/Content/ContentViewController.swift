@@ -23,6 +23,8 @@ protocol ContentHost: AnyObject {
     func content(_ content: ContentViewController, restore file: Comparison.File, in repository: GitRepository)
     /// The user followed a link, on `line` of the note if that's known.
     func content(_ content: ContentViewController, open url: URL, at place: NotePlace?, from line: Int?, in destination: PanesController.Destination)
+    /// The user wants a diagram in a note on the canvas, counted from 0.
+    func content(_ content: ContentViewController, editDiagram index: Int, in note: URL)
     /// The mouse is held down on a link, at a point in the window.
     func content(_ content: ContentViewController, preview url: URL, at place: NotePlace?, near point: NSPoint) -> LinkPreview?
 }
@@ -59,6 +61,10 @@ final class ContentViewController: NSViewController {
             guard let self, case .file(let url, let place) = self.goal(of: link) else { return nil }
             return self.host?.content(self, preview: url, at: place, near: point)
         }
+        controller.model.onEditDiagram = { [weak self] index in
+            if let self, let url = self.fileURL { self.host?.content(self, editDiagram: index, in: url) }
+        }
+        controller.model.onOpenDiagramFile = { [weak self] url in self.map { $0.host?.content($0, open: url, at: nil, from: nil, in: .newTab) } }
         return controller
     }()
     private lazy var plainText = PlainTextController(workspace: workspace)
@@ -68,7 +74,12 @@ final class ContentViewController: NSViewController {
         controller.onOpenFile = { [weak self] url, destination in self.map { $0.host?.content($0, open: url, at: nil, from: nil, in: destination) } }
         return controller
     }()
-    private lazy var diagram = DiagramController(workspace: workspace)
+    private lazy var diagram: DiagramController = {
+        let controller = DiagramController(workspace: workspace)
+        controller.onBlockChange = { [weak self] in self.map { $0.host?.contentChanged($0) } }
+        controller.onSaved = { [weak self] url in self?.open(url) }
+        return controller
+    }()
     private lazy var image = ImageController(workspace: workspace)
     private lazy var pdf = PDFController(workspace: workspace)
     private lazy var quickLook = QuickLookController()
@@ -146,10 +157,18 @@ final class ContentViewController: NSViewController {
     /// The difference between two versions, in a history tab.
     var diff: DiffController? { current as? DiffController }
 
+    /// For a diagram in a note, that note.
     var fileURL: URL? { current?.fileURL }
 
+    /// The diagram of a note that's on the canvas here.
+    var noteDiagram: DiagramBlockTracker? { (current as? DiagramController)?.block }
+
+    /// The file, if that's what it shows, not a diagram in it.
+    var noteURL: URL? { noteDiagram == nil ? fileURL : nil }
+
+    /// Whether it shows the file itself, not a diagram in it.
     func isShowing(_ url: URL) -> Bool {
-        current?.fileURL?.standardizedFileURL.path == url.standardizedFileURL.path
+        noteDiagram == nil && current?.fileURL?.standardizedFileURL.path == url.standardizedFileURL.path
     }
 
     /// Draws the border that says typing goes to this pane.
@@ -207,6 +226,7 @@ final class ContentViewController: NSViewController {
         let textView = isShowingNeovim ? nil : current.flatMap { SearchHighlight.findTextView(in: $0.view) }
         var tab = SavedLayout.Tab(path: path, isNeovim: isShowingNeovim, place: textView.flatMap(SearchHighlight.place(in:)))
         tab.root = root(folder)
+        if let noteDiagram { tab.diagram = .init(fingerprint: noteDiagram.fingerprint, index: noteDiagram.index) }
         return tab
     }
 
@@ -224,7 +244,13 @@ final class ContentViewController: NSViewController {
             showSearch(query)
             return
         }
-        open(root.appendingPathComponent(tab.path))
+        let url = root.appendingPathComponent(tab.path)
+        if let saved = tab.diagram,
+           let diagram = DiagramBlockTracker(note: workspace.textDocuments.document(for: url).text, fingerprint: saved.fingerprint, index: saved.index) {
+            openDiagram(diagram, in: url)
+            return
+        }
+        open(url)
         restoring = tab
     }
 
@@ -273,6 +299,17 @@ final class ContentViewController: NSViewController {
                 SearchHighlight.mark(NSRange(location: start, length: end - start), in: textView)
             }
         }
+    }
+
+    /// Shows a diagram in a note on the canvas.
+    func openDiagram(_ diagram: DiagramBlockTracker, in note: URL) {
+        current?.flush()
+        foundBy = nil
+        missing = nil
+        attach(self.diagram)
+        self.diagram.load(note, block: diagram)
+        show(self.diagram)
+        host?.contentChanged(self)
     }
 
     /// It's in a `LinkPreview`, where what the link goes to stays marked.
@@ -430,6 +467,8 @@ final class ContentViewController: NSViewController {
             if let target = moved(neovim?.fileURL) { editInNeovim(target, line: nil) }
         } else if let search {
             if let target = search.query.note.flatMap({ moved(URL(fileURLWithPath: $0)) }) { search.follow(note: target.standardizedFileURL.resolvingSymlinksInPath().path) }
+        } else if noteDiagram != nil {
+            // Its note's document has moved.
         } else if let current {
             // Text notes know: their shared document moved, taking its views along.
             if let target = moved(current.fileURL) ?? current.fileURL { current.load(target); load(target) }

@@ -73,7 +73,7 @@ export function wellFormedSvg(svg: string): string {
   return new XMLSerializer().serializeToString(root);
 }
 
-function prepareSvg(svg: string, background: string | undefined) {
+export function prepareSvg(svg: string, background: string | undefined) {
   let width = 800;
   let height = 600;
   const vb = svg.match(/viewBox="([\d.\s-]+)"/);

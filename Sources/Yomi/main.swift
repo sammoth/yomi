@@ -333,6 +333,14 @@ enum Snapshot {
                                     NSGraphicsContext.saveGraphicsState()
                                     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
                                     image.draw(in: view.isFlipped ? NSRect(x: frame.minX, y: view.bounds.height - frame.maxY, width: frame.width, height: frame.height) : frame)
+                                    // What lies over the page.
+                                    let above = webView.superview?.subviews.drop { $0 !== webView }.dropFirst().filter { !$0.isHidden && $0.frame.width > 0 } ?? []
+                                    for over in above {
+                                        guard let picture = over.bitmapImageRepForCachingDisplay(in: over.bounds) else { continue }
+                                        over.cacheDisplay(in: over.bounds, to: picture)
+                                        let frame = over.convert(over.bounds, to: view)
+                                        picture.draw(in: view.isFlipped ? NSRect(x: frame.minX, y: view.bounds.height - frame.maxY, width: frame.width, height: frame.height) : frame)
+                                    }
                                     NSGraphicsContext.restoreGraphicsState()
                                 }
                                 remaining -= 1
@@ -392,7 +400,7 @@ final class OffscreenWindow: NSWindow {
 ///   addfolder <absolute path>, removefolder <name>, movefolder <name>|<index>, mv <from>|<to> (absolute)
 ///   transfer <path>|<folder>, newnote, link <path>|<link text>; `Name:path` is in that notes folder
 ///   write <path>|<text>, rename <path>|<name>, trash or delete <path>, search <query>, results
-///   newdiagram, pageawake (so a diagram's page draws), pagejs <JavaScript without semicolons>
+///   newdiagram, insertdiagram, doubleclick <x>,<y>, pageawake (so a diagram's page draws), pagejs <JavaScript without semicolons>
 ///   wait, log
 @MainActor
 struct PaneScript {
@@ -534,6 +542,20 @@ struct PaneScript {
         case "undo": (window.firstResponder as? NSTextView)?.undoManager?.undo()
         case "redo": (window.firstResponder as? NSTextView)?.undoManager?.redo()
         case "keys": controller.content.neovim?.session.sendText(argument.replacingOccurrences(of: "\\e", with: "\u{1b}").replacingOccurrences(of: "\\r", with: "\r"))
+        case "insertdiagram": controller.insertDiagram(nil)
+        case "doubleclick":
+            // <x>,<y>, with the first click's changes on screen before the second.
+            let numbers = argument.split(separator: ",").compactMap { Double($0) }
+            let point = NSPoint(x: numbers[0], y: window.contentView!.bounds.height - numbers[1])
+            for count in 1...2 {
+                func event(_ type: NSEvent.EventType) -> NSEvent {
+                    NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                       windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: count, pressure: 1)!
+                }
+                NSApp.postEvent(event(.leftMouseUp), atStart: true)
+                NSApp.sendEvent(event(.leftMouseDown))
+                window.contentView!.layoutSubtreeIfNeeded()
+            }
         case "click", "cmdclick", "winclick", "rightclick":
             let keys: NSEvent.ModifierFlags = ["cmdclick": .command, "winclick": [.command, .shift], "rightclick": [.command, .control]][step] ?? []
             // <x>,<y>, and for a slower one |<points it moves meanwhile>.
@@ -801,6 +823,7 @@ struct PaneScript {
             let caret = textView.map { "\(TextCaret.of($0))" } ?? "-"
             let y = textView?.enclosingScrollView?.contentView.bounds.origin.y ?? 0
             let focused = (window.firstResponder as? NSView)?.isDescendant(of: content.view) ?? false
+            if let diagram = content.noteDiagram { NSLog("Yomi do:   diagram \(diagram.index), in its note: \(diagram.block != nil)") }
             NSLog("Yomi do:   \(content === panes.active ? "*" : " ") \(content.fileURL?.lastPathComponent ?? content.search.map { "?\($0.searchTitle) \($0.query.mode) results=\(Set($0.targets.map(\.0)).count)/\($0.targets.count)" } ?? controller.panes.all.first { $0 === content }?.diff.map { "±\($0.tabTitle) \($0.summary)" } ?? "empty") [\(content.current.map { String(describing: type(of: $0)) } ?? "none")] shown=\(content.view.window != nil && !content.view.isHiddenOrHasHiddenAncestor) focus=\(focused) length=\(textView?.string.utf16.count ?? -1) caret=\(caret) y=\(Int(y)) of \(Int(textView?.enclosingScrollView?.documentView?.frame.height ?? 0)) wrap=\(Int(textView?.textContainer?.size.width ?? 0)) marks=\(textView.map(SearchHighlight.countHighlights) ?? -1) start=\((textView?.string.prefix(24)).map(String.init(describing:))?.debugDescription ?? "")")
         }
         NSLog("Yomi do:   keyboard=\(window.firstResponder.map { String(describing: type(of: $0)) } ?? "none") border=\(panes.all.filter(\.showsFocus).compactMap { $0.fileURL?.lastPathComponent })")

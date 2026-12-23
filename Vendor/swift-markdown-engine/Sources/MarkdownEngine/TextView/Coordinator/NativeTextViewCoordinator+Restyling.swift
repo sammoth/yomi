@@ -349,7 +349,7 @@ extension NativeTextViewCoordinator {
             classified: MarkdownStyler.ClassifiedStyleTokens(
                 inlineLatex: inlineLatexIdx, blockLatex: blockLatexIdx,
                 imageEmbed: imageEmbedIdx, imageLink: imageLinkIdx,
-                table: tableIdx, code: codeTokens),
+                table: tableIdx, codeBlock: codeBlockTokensWithIndices, code: codeTokens),
             version: parsedDocumentVersion
         )
         cachedParsedText = text

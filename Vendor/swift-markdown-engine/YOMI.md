@@ -13,8 +13,24 @@ ours to change.
 
 ## Edits to upstream files
 
-None yet.
+Fenced code can show as a picture, as `$$` formulas do. Yomi uses it for
+Mermaid.
+
+- `Services/MarkdownEditorServices.swift`: `CodeBlockRenderer`, and
+  `MarkdownEditorServices.codeBlocks`.
+- `Styling/MarkdownStyler+DrawnCode.swift` (new): styles such blocks; the
+  message for one that can't be drawn; lines that are kept short and dim.
+  `MarkdownStyler.swift` and `NativeTextViewCoordinator+Restyling.swift` pass
+  it the code blocks. `appendRenderedStandaloneBlock` takes the height of the
+  hidden lines.
+- `NativeTextView+PictureClick.swift` (new), `NativeTextView+DragSelectBoost.swift`,
+  `NativeTextViewCoordinator.swift`, `NativeTextViewWrapper.swift`:
+  `onDoubleClickPicture`.
+- `Tests/MarkdownEngineTests/DrawnCodeBlockTests.swift` (new).
 
 ## Tests
 
     swift test --package-path Vendor/swift-markdown-engine
+
+Two fail in the upstream version as well (on macOS 27.3): "bare URLs and
+emails autolink", and "Display mode typesets block formulas separately".

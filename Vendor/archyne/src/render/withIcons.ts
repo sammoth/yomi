@@ -29,6 +29,12 @@ export async function renderSvgWithIcons(
   kind: DiagramKind,
   options: RenderOptions = {},
 ): Promise<string> {
+  const icons = { ...options.icons, ...(await resolveIcons(nodes)) };
+  return renderSvg(nodes, edges, kind, { ...options, icons });
+}
+
+/** The markup of every icon the nodes name, for `RenderOptions.icons`. */
+export async function resolveIcons(nodes: AnyNode[]): Promise<Record<string, string>> {
   const names = iconNames(nodes);
   const resolved = await Promise.all(
     names.map(async (name) => {
@@ -39,9 +45,7 @@ export async function renderSvgWithIcons(
       }
     }),
   );
-  const icons = { ...options.icons };
-  for (const [name, markup] of resolved) if (markup) icons[name] = markup;
-  return renderSvg(nodes, edges, kind, { ...options, icons });
+  return Object.fromEntries(resolved.filter(([, markup]) => markup));
 }
 
 export { iconNames };

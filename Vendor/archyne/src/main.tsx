@@ -1,14 +1,3 @@
-import { StrictMode } from "react";
-import { createRoot } from "react-dom/client";
-import "@xyflow/react/dist/style.css";
-import "./styles.css";
-import App from "./App";
-import { ErrorBoundary } from "./components/ErrorBoundary";
-
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <ErrorBoundary>
-      <App />
-    </ErrorBoundary>
-  </StrictMode>,
-);
+// The editor, or only what draws diagrams for notes.
+if (location.hash === "#draw") Object.assign(window, { drawing: import("./draw") });
+else void import("./editor");

@@ -158,6 +158,7 @@ enum MainMenu {
         edit.addItem(item("Copy as Quote", #selector(MainWindowController.copyAsQuote(_:)), "c", [.command, .shift]))
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        edit.addItem(withTitle: "Insert Diagram", action: #selector(MainWindowController.insertDiagram(_:)), keyEquivalent: "")
         edit.addItem(.separator())
         let find = NSMenu(title: "Find")
         edit.addItem(withTitle: "Find", action: nil, keyEquivalent: "").submenu = find

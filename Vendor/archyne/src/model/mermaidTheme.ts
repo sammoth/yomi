@@ -9,11 +9,14 @@ const DARK = {
   pieSectionTextColor: "#000000",
 };
 
-/** With a theme, unless the diagram names its own; after any front matter. */
+/**
+ * With a theme, unless the diagram names its own; after any front matter. Not
+ * on a line of its own: Mermaid's messages say which line a mistake is on.
+ */
 export function themed(code: string, theme: string): string {
   const config =
     theme === "dark" ? { theme, themeVariables: DARK } : { theme };
-  const init = `%%{init: ${JSON.stringify(config)}}%%\n`;
+  const init = `%%{init: ${JSON.stringify(config)}}%%`;
   const front = /^\s*---\n[\s\S]*?\n---[ \t]*\n/.exec(code)?.[0] ?? "";
   return front + init + code.slice(front.length);
 }

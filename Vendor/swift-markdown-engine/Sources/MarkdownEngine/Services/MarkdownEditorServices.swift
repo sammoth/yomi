@@ -152,6 +152,42 @@ public struct PlainTextSyntaxHighlighter: SyntaxHighlighter {
     public var appearanceDidChangeNotification: Notification.Name? { nil }
 }
 
+// MARK: - Drawn code blocks
+
+/// Draws fenced code in some languages, such as diagrams. A drawn block shows
+/// as its picture while the caret isn't in it. (Added by Yomi.)
+public protocol CodeBlockRenderer: Sendable {
+    /// Whether blocks in this language are drawn at all.
+    func draws(language: String) -> Bool
+
+    /// Asked each time a block is styled, so it must be quick: `nil` while
+    /// there's no picture yet. Once there is, change the image provider's
+    /// `fingerprint()` to have the document styled again.
+    func render(code: String, language: String) -> CodeBlockRendering?
+
+    /// Whether a line of the code is of no interest to who reads it. It's kept
+    /// to one line, and dim.
+    func isAside(line: String) -> Bool
+}
+
+public extension CodeBlockRenderer {
+    func isAside(line: String) -> Bool { false }
+}
+
+public enum CodeBlockRendering: @unchecked Sendable {
+    /// Shown instead of the code, no wider than the text.
+    case picture(NSImage)
+    /// Shown under the code: why there's no picture, in a few words.
+    case problem(String)
+}
+
+/// Default renderer: code stays code.
+public struct NoOpCodeBlockRenderer: CodeBlockRenderer {
+    public init() {}
+    public func draws(language: String) -> Bool { false }
+    public func render(code: String, language: String) -> CodeBlockRendering? { nil }
+}
+
 // MARK: - LaTeX
 
 /// The typesetting mode of a LaTeX formula.
@@ -342,6 +378,7 @@ public struct MarkdownEditorServices: Sendable {
     public var images: any EmbeddedImageProvider
     public var syntaxHighlighter: any SyntaxHighlighter
     public var latex: any LatexRenderer
+    public var codeBlocks: any CodeBlockRenderer
     public var bus: MarkdownEditorBus
 
     public init(
@@ -349,12 +386,14 @@ public struct MarkdownEditorServices: Sendable {
         images: any EmbeddedImageProvider = NoOpEmbeddedImageProvider(),
         syntaxHighlighter: any SyntaxHighlighter = PlainTextSyntaxHighlighter(),
         latex: any LatexRenderer = NoOpLatexRenderer(),
+        codeBlocks: any CodeBlockRenderer = NoOpCodeBlockRenderer(),
         bus: MarkdownEditorBus = .default
     ) {
         self.wikiLinks = wikiLinks
         self.images = images
         self.syntaxHighlighter = syntaxHighlighter
         self.latex = latex
+        self.codeBlocks = codeBlocks
         self.bus = bus
     }
 

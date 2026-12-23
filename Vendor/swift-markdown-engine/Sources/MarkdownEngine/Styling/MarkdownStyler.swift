@@ -30,6 +30,7 @@ extension MarkdownStyler {
         let imageEmbed: [IndexedToken]
         let imageLink: [IndexedToken]
         let table: [IndexedToken]
+        let codeBlock: [IndexedToken]
         let code: [MarkdownToken]   // codeBlock + inlineCode, for isInsideCodeBlock checks
     }
 
@@ -63,6 +64,8 @@ extension MarkdownStyler {
         var imageEmbedIndexed: [IndexedToken] { classified?.imageEmbed ?? Self.indexed(tokens, .imageEmbed) }
         var imageLinkIndexed: [IndexedToken] { classified?.imageLink ?? Self.indexed(tokens, .imageLink) }
         var tableIndexed: [IndexedToken] { classified?.table ?? Self.indexed(tokens, .table) }
+
+        var codeBlockIndexed: [IndexedToken] { classified?.codeBlock ?? Self.indexed(tokens, .codeBlock) }
 
         static func indexed(_ tokens: [MarkdownToken], _ kind: MarkdownTokenKind) -> [IndexedToken] {
             tokens.enumerated().compactMap { $0.element.kind == kind ? ($0.offset, $0.element) : nil }
@@ -238,6 +241,7 @@ enum MarkdownStyler {
         result += styleInlineLatex(ctx)
         result += styleImageEmbeds(ctx)
         result += styleImageLinks(ctx)
+        result += styleDrawnCodeBlocks(ctx)
         let imgMs = Double(DispatchTime.now().uptimeNanoseconds - imgT0) / 1_000_000
         result += styleTables(ctx)
         PerfTrace.note { "  styleAttributes: ast=\(String(format: "%.2f", astMs))ms latex+img4=\(String(format: "%.2f", imgMs))ms styledRanges=\(result.count)" }
@@ -365,6 +369,7 @@ extension MarkdownStyler {
         alignment: NSTextAlignment,
         mode: RenderedStandaloneBlockMode,
         restyleOnWidthChange: Bool = false,
+        collapsedLineHeight: CGFloat = 1,
         ctx: StylingContext,
         attrs: inout [StyledRange]
     ) -> Bool {
@@ -393,6 +398,7 @@ extension MarkdownStyler {
                 neededLineHeight: imageBounds.height,
                 extraAnchorAttrs: widthChangeAnchorAttrs,
                 markerTexts: markerTexts,
+                collapsedLineHeight: collapsedLineHeight,
                 ctx: ctx,
                 attrs: &attrs
             )
@@ -416,6 +422,7 @@ extension MarkdownStyler {
                 neededLineHeight: totalHeight,
                 extraAnchorAttrs: anchorAttrs,
                 markerTexts: markerTexts,
+                collapsedLineHeight: collapsedLineHeight,
                 ctx: ctx,
                 attrs: &attrs
             )
@@ -465,6 +472,7 @@ extension MarkdownStyler {
         neededLineHeight: CGFloat,
         extraAnchorAttrs: [NSAttributedString.Key: Any],
         markerTexts: [String],
+        collapsedLineHeight: CGFloat,
         ctx: StylingContext,
         attrs: inout [StyledRange]
     ) {
@@ -476,7 +484,7 @@ extension MarkdownStyler {
         para.lineBreakMode = .byClipping
 
         let collapsedPara = NSMutableParagraphStyle()
-        collapsedPara.maximumLineHeight = 1
+        collapsedPara.maximumLineHeight = collapsedLineHeight
         collapsedPara.paragraphSpacing = 0
         collapsedPara.paragraphSpacingBefore = 0
 

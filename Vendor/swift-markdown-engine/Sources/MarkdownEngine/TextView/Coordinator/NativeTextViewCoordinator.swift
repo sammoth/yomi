@@ -153,6 +153,11 @@ public final class NativeTextViewCoordinator: NSObject, NSTextViewDelegate {
     /// Embedder hook to build the right-click menu (the engine ships none). Gets the
     /// default menu + current selection range, returns the menu to show.
     var onBuildContextMenu: ((NSMenu, NSRange) -> NSMenu)?
+    var onDoubleClickPicture: ((Int) -> Bool)?
+    /// The picture the last single click was on, and the selection before it.
+    /// That click may have turned it into its source, so a second one can't
+    /// tell.
+    var clickedPicture: (location: Int, selection: NSRange)?
     var onInlineSelectionChange: ((InlineSelectionState?) -> Void)?
     var onInlinePreviewKey: ((InlinePreviewKey) -> Bool)?
     /// Directive autocomplete: published whenever the caret's completion

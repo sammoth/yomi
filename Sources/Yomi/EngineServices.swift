@@ -55,7 +55,7 @@ struct WorkspaceWikiLinkResolver: WikiLinkResolver {
 }
 
 /// Images by path relative to the note, then to the root, then by file name
-/// anywhere under the root (for `![[photo.png]]`). Remote URLs aren't loaded.
+/// anywhere under the root (for `![[photo.png]]`). Diagram files are drawn. Remote URLs aren't loaded.
 struct WorkspaceImageProvider: EmbeddedImageProvider {
     let noteFolder: URL
     let root: URL
@@ -64,15 +64,17 @@ struct WorkspaceImageProvider: EmbeddedImageProvider {
     let version: Int
     /// Changes when the engine is to fit them to the text's width again.
     let fitting: Int
+    let diagrams: NoteDiagrams
 
-    init(noteFolder: URL, root: URL, snapshot: LibrarySnapshot?, version: Int, fitting: Int) {
+    init(noteFolder: URL, root: URL, snapshot: LibrarySnapshot?, version: Int, fitting: Int, diagrams: NoteDiagrams) {
+        self.diagrams = diagrams
         self.fitting = fitting
         self.noteFolder = noteFolder
         self.root = root
         var byName: [String: String] = [:]
         let entries = snapshot?.entries ?? []
         // The note's own notes folder first.
-        for entry in entries.filter({ $0.rootPath == root.path }) + entries.filter({ $0.rootPath != root.path }) where entry.kind == .image {
+        for entry in entries.filter({ $0.rootPath == root.path }) + entries.filter({ $0.rootPath != root.path }) where entry.kind == .image || entry.kind == .diagram {
             let key = entry.url.lastPathComponent.lowercased()
             byName[key] = byName[key] ?? entry.url.path
         }
@@ -83,19 +85,23 @@ struct WorkspaceImageProvider: EmbeddedImageProvider {
     func image(for request: EmbeddedImageRequest) -> NSImage? {
         let name = request.name.trimmingCharacters(in: .whitespaces)
         if name.hasPrefix("http://") || name.hasPrefix("https://") { return nil }
-        if let url = URL(string: name), url.isFileURL { return NSImage(contentsOf: url) }
+        if let url = URL(string: name), url.isFileURL { return load(url) }
 
         let path = name.removingPercentEncoding ?? name
         let candidates: [URL] = path.hasPrefix("/")
             ? [URL(fileURLWithPath: path)]
             : [noteFolder.appendingPathComponent(path), root.appendingPathComponent(path)]
         for url in candidates where FileManager.default.fileExists(atPath: url.path) {
-            return NSImage(contentsOf: url)
+            return load(url)
         }
         if let found = byName[(path as NSString).lastPathComponent.lowercased()] {
-            return NSImage(contentsOfFile: found)
+            return load(URL(fileURLWithPath: found))
         }
         return nil
+    }
+
+    private func load(_ url: URL) -> NSImage? {
+        NoteKind(url: url) == .diagram ? diagrams.picture(of: url) : NSImage(contentsOf: url)
     }
 
     func fingerprint() -> AnyHashable { [noteFolder.path, String(version), String(fitting)] }

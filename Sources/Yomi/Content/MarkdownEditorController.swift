@@ -149,12 +149,23 @@ final class MarkdownEditorModel: ObservableObject, TextDocumentObserver {
     }
     private var imageFitting = 0
 
+    private let diagrams = NoteDiagrams(awaited: NoteDiagrams.Awaited())
+
+    /// Whether any of these have to be shown now that they're drawn.
+    func awaits(diagrams codes: Set<String>) -> Bool {
+        defer { diagrams.awaited.codes.subtract(codes) }
+        return !diagrams.awaited.codes.isDisjoint(with: codes)
+    }
+
     /// Link and image lookups depend on which files exist. Rebuild them only
     /// when that set changes, since a new fingerprint restyles the document.
     func workspaceDidChange() {
         let version = Self.servicesVersion(workspace.snapshot)
         if version != servicesVersion { rebuildConfiguration() }
+        if diagrams.isOutOfDate { onDiagramFilesChange?() }
     }
+    /// They're to be drawn again.
+    var onDiagramFilesChange: (() -> Void)?
 
     private static func servicesVersion(_ snapshot: LibrarySnapshot?) -> Int {
         var hasher = Hasher()
@@ -165,6 +176,13 @@ final class MarkdownEditorModel: ObservableObject, TextDocumentObserver {
 
     /// The notes folder the note is in.
     private var root: URL? { url.flatMap { workspace.folder(of: $0)?.url } }
+
+    /// To edit a diagram on the canvas: one in the note, counted from 0, or a
+    /// file it embeds.
+    var onEditDiagram: ((Int) -> Void)?
+    var onOpenDiagramFile: ((URL) -> Void)?
+    var onDoubleClickPicture: ((Int) -> Bool)?
+    var onContextMenu: ((NSMenu) -> Void)?
 
     private var links: WorkspaceWikiLinkResolver {
         let root = root ?? URL(fileURLWithPath: "/")
@@ -218,9 +236,10 @@ final class MarkdownEditorModel: ObservableObject, TextDocumentObserver {
         var config = MarkdownEditorConfiguration.default
         config.services = MarkdownEditorServices(
             wikiLinks: links,
-            images: WorkspaceImageProvider(noteFolder: folder, root: root, snapshot: snapshot, version: servicesVersion, fitting: imageFitting),
+            images: WorkspaceImageProvider(noteFolder: folder, root: root, snapshot: snapshot, version: servicesVersion, fitting: imageFitting, diagrams: diagrams),
             syntaxHighlighter: highlighter,
-            latex: latex
+            latex: latex,
+            codeBlocks: diagrams
         )
         config.extensions = [HighlightExtension(), StrikethroughExtension(), ContainerExtension()]
         config.directives = [FontDirective(), ColorDirective()]
@@ -314,8 +333,10 @@ struct MarkdownEditorView: View {
             onBuildContextMenu: { menu, _ in
                 Passage.addItems(to: menu)
                 PathLinks.addItems(to: menu)
+                model.onContextMenu?(menu)
                 return menu
             },
+            onDoubleClickPicture: { index in model.onDoubleClickPicture?(index) ?? false },
             onSpellCheckingPolicyChanged: { policy in model.spellingChangedInEditor(policy) }
         )
         .id(model.viewIdentity)
@@ -333,12 +354,16 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
         model.onError = { [weak self] error in
             if let window = self?.view.window { NSAlert(error: error).beginSheetModal(for: window) }
         }
+        model.onDiagramFilesChange = { [weak self] in self?.styleAgain() }
+        model.onDoubleClickPicture = { [weak self] index in self?.editDiagram(at: index) ?? false }
+        model.onContextMenu = { [weak self] menu in self?.addDiagramItem(to: menu) }
         model.onOutsideChange = { [weak self] replaceText in self?.keepingPosition(replaceText) ?? replaceText() }
         NotificationCenter.default.addObserver(self, selector: #selector(displayChanged),
                                                name: MarkdownDisplay.didChange, object: nil)
         for name in [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(undoneOrRedone(_:)), name: name, object: nil)
         }
+        NotificationCenter.default.addObserver(self, selector: #selector(diagramsDrawn(_:)), name: DiagramDrawings.didDraw, object: nil)
         // From the start, not when the view loads: a change made before then
         // (spelling toggled in another view) must still reach the model.
         NotificationCenter.default.addObserver(self, selector: #selector(settingsChanged),
@@ -507,12 +532,26 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
             self.imageWidth = width
             // It takes a while in a long note.
             guard Self.hasImages(in: textView, madeFor: old, thatChangeAt: width) else { return }
-            let position = self.position()
-            self.model.fitImages()
-            self.view.layoutSubtreeIfNeeded()
-            NotificationCenter.default.post(name: NSView.frameDidChangeNotification, object: clip)
-            self.scroll(textView, to: position)
+            self.styleAgain(textView)
         }
+    }
+
+    /// Its images can change size with that.
+    private func styleAgain(_ textView: NSTextView) {
+        let position = position()
+        model.fitImages()
+        view.layoutSubtreeIfNeeded()
+        NotificationCenter.default.post(name: NSView.frameDidChangeNotification, object: textView.enclosingScrollView?.contentView)
+        scroll(textView, to: position)
+    }
+
+    @objc private func diagramsDrawn(_ notification: Notification) {
+        if let codes = notification.object as? Set<String>, model.awaits(diagrams: codes) { styleAgain() }
+    }
+
+    private func styleAgain() {
+        // While the pane's width changes, the text is laid out roughly.
+        if resizing == nil, isViewLoaded, let textView = SearchHighlight.findTextView(in: view) { styleAgain(textView) } else { model.fitImages() }
     }
 
     /// Whether there are images too wide for `width`, or ones that could be
@@ -525,7 +564,8 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
         storage.enumerateAttribute(.init("LatexImageBounds"), in: NSRange(location: 0, length: storage.length)) { value, range, stop in
             guard let shown = (value as? NSValue)?.rectValue.width, shown > width + 0.5 || (width > old && shown > old - 0.5),
                   // Not a formula or a table.
-                  text.substring(with: text.paragraphRange(for: range)).contains("![") else { return }
+                  storage.attribute(.init("DrawnCode"), at: range.location, effectiveRange: nil) != nil
+                      || text.substring(with: text.paragraphRange(for: range)).contains("![") else { return }
             found = true
             stop.pointee = true
         }
@@ -545,6 +585,69 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
         guard abs(y - clip.bounds.minY) > 0.5 else { return }
         clip.scroll(to: NSPoint(x: clip.bounds.minX, y: max(-scroll.contentInsets.top, min(y, max(document.frame.height - clip.bounds.height, 0)))))
         scroll.reflectScrolledClipView(clip)
+    }
+
+    // MARK: Diagrams
+
+    /// Edits the diagram there on the canvas. False if there's none.
+    private func editDiagram(at index: Int) -> Bool {
+        guard let textView = SearchHighlight.findTextView(in: view), let open = diagram(at: index, in: textView.string) else { return false }
+        open()
+        return true
+    }
+
+    /// What opens the diagram at a character of the text.
+    private func diagram(at index: Int, in text: String) -> (() -> Void)? {
+        if let number = DiagramBlock.all(in: text).firstIndex(where: { NSLocationInRange(index, $0.range) }) {
+            return { [model] in model.onEditDiagram?(number) }
+        }
+        let ns = text as NSString
+        guard index < ns.length else { return nil }
+        let line = ns.substring(with: ns.lineRange(for: NSRange(location: index, length: 0)))
+        let file = line.firstMatch(of: #/!\[\[([^\]|]+)/#).flatMap { model.target(ofLink: String($0.1))?.url }
+            ?? line.firstMatch(of: #/!\[[^\]]*\]\(([^)]+)\)/#).flatMap { model.target(ofDestination: String($0.1)) }
+        guard let file, NoteKind(url: file) == .diagram else { return nil }
+        return { [model] in model.onOpenDiagramFile?(file) }
+    }
+
+    private func addDiagramItem(to menu: NSMenu) {
+        guard let textView = SearchHighlight.findTextView(in: view), let window = textView.window, !menu.items.contains(where: { $0.action == #selector(editClickedDiagram(_:)) }),
+              let event = PathLinks.menuEvent ?? NSApp.currentEvent, event.window === window else { return }
+        let index = textView.characterIndexForInsertion(at: textView.convert(event.locationInWindow, from: nil))
+        guard diagram(at: index, in: textView.string) != nil else { return }
+        let item = NSMenuItem(title: "Edit Diagram", action: #selector(editClickedDiagram(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = index
+        menu.insertItem(item, at: 0)
+        menu.insertItem(.separator(), at: 1)
+    }
+
+    @objc private func editClickedDiagram(_ sender: NSMenuItem) { _ = (sender.representedObject as? Int).map(editDiagram(at:)) }
+
+    /// Whether the caret is in a diagram, or on one.
+    var isInDiagram: Bool {
+        guard isViewLoaded, let textView = SearchHighlight.findTextView(in: view) else { return false }
+        return diagram(at: textView.selectedRange().location, in: textView.string) != nil
+    }
+
+    /// Edits the diagram the caret is in on the canvas, or adds one there.
+    func insertDiagram() {
+        guard let textView = SearchHighlight.findTextView(in: view), textView.isEditable else { return NSSound.beep() }
+        if editDiagram(at: textView.selectedRange().location) { return }
+        // On lines of its own, after the caret's.
+        let text = textView.string as NSString
+        var start = 0, end = 0, contentsEnd = 0
+        text.getLineStart(&start, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: textView.selectedRange().upperBound, length: 0))
+        let isBlank = text.substring(with: NSRange(location: start, length: contentsEnd - start)).trimmingCharacters(in: .whitespaces).isEmpty
+        let before = isBlank ? (start == 0 || text.substring(with: text.lineRange(for: NSRange(location: start - 1, length: 0))).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : "\n") : "\n\n"
+        let block = "```mermaid\nflowchart TD\n```"
+        let location = (isBlank ? start : contentsEnd)
+        textView.breakUndoCoalescing()
+        textView.insertText(before + block + "\n", replacementRange: NSRange(location: location, length: contentsEnd - location))
+        textView.breakUndoCoalescing()
+        let index = location + (before as NSString).length
+        // Once the engine has passed the text on.
+        DispatchQueue.main.async { [weak self] in _ = self?.editDiagram(at: index) }
     }
 
     // MARK: Changes made elsewhere

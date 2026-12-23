@@ -45,6 +45,8 @@ public indirect enum SavedLayout: Codable, Equatable, Sendable {
         public var searchNote: String?
         public var isNeovim: Bool
         public var place: Place?
+        /// The tab has a diagram of the note on the canvas.
+        public var diagram: Diagram?
 
         public init(path: String, isNeovim: Bool = false, place: Place? = nil) {
             self.path = path
@@ -62,6 +64,17 @@ public indirect enum SavedLayout: Codable, Equatable, Sendable {
 
         /// The search, in a search tab.
         public var query: SearchQuery? { search.map { .init($0, mode: searchMode ?? .words, note: searchNote, folder: searchNote == nil ? root : nil) } }
+    }
+
+    /// One of a note's diagrams: its code, as a number, and which it was.
+    public struct Diagram: Codable, Equatable, Sendable {
+        public var fingerprint: String
+        public var index: Int
+
+        public init(fingerprint: String, index: Int) {
+            self.fingerprint = fingerprint
+            self.index = index
+        }
     }
 
     /// Where in a note: a line and byte column, and how far down the view.
