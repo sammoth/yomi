@@ -102,6 +102,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             panes.openDiff(comparison)
             isOpeningDiff = false
         }
+        history.onSync = { [weak self] in self?.sync($0, $1) }
         panes.onRestore = { [weak self] in self?.restore($0, in: $1) }
         sidebar.limitChanged = { [weak self] in self?.windows.layoutChanged() }
         panes.onChange = { [weak self] in self?.activeTabChanged() }
@@ -471,6 +472,25 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         committer?.isEnabled.toggle()
     }
 
+    @objc func pullChanges(_ sender: Any?) { committer.map { sync($0, .pull) } }
+    @objc func pushChanges(_ sender: Any?) { committer.map { sync($0, .push) } }
+    @objc func syncChanges(_ sender: Any?) { committer.map { sync($0, .sync) } }
+
+    /// As asked for by the user, who is told if it fails.
+    private func sync(_ committer: AutoCommitter, _ action: GitSync.Action) {
+        committer.sync.run(action) { [weak self] problem in
+            guard let problem, let window = self?.window else { return }
+            let alert = NSAlert()
+            alert.messageText = switch action {
+            case .pull: "\u{201C}\(committer.folder.name)\u{201D} couldn\u{2019}t be pulled"
+            case .push: "\u{201C}\(committer.folder.name)\u{201D} couldn\u{2019}t be pushed"
+            case .sync: "\u{201C}\(committer.folder.name)\u{201D} couldn\u{2019}t be synced"
+            }
+            alert.informativeText = problem
+            alert.beginSheetModal(for: window)
+        }
+    }
+
     /// For the notes folder the active tab is in, or else the first.
     private var committer: AutoCommitter? { (content.fileURL ?? content.diff?.folder).flatMap(git.committer(for:)) ?? git.all.first }
 
@@ -478,14 +498,16 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     private var shownCommitter: AutoCommitter? { git.all.first(where: \.hasFailed) ?? committer }
 
     @objc private func statusClicked() {
-        guard let committer = shownCommitter, case .failed(let message) = committer.state, let window else { return }
+        guard let committer = shownCommitter, let (title, message) = committer.failure, let window else { return }
+        let isSync = committer.sync.problem == message
         let alert = NSAlert()
-        alert.messageText = workspace.folders.count > 1 ? "Git commit failed in \u{201C}\(committer.folder.name)\u{201D}" : "Git commit failed"
+        alert.messageText = workspace.folders.count > 1 ? "\(title) in \u{201C}\(committer.folder.name)\u{201D}" : title
         alert.informativeText = message
         alert.addButton(withTitle: "Try Again")
         alert.addButton(withTitle: "Close")
-        alert.beginSheetModal(for: window) { response in
-            if response == .alertFirstButtonReturn { committer.dismissFailure() }
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            if isSync { self?.sync(committer, .sync) } else { committer.dismissFailure() }
         }
     }
 
@@ -529,6 +551,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             return !workspace.folders.isEmpty && content.search == nil && content.diff == nil
         case #selector(commitChangesNow(_:)):
             return committer.map { $0.isRepository && $0.isEnabled } ?? false
+        case #selector(pullChanges(_:)), #selector(pushChanges(_:)), #selector(syncChanges(_:)):
+            return committer.map { $0.isRepository && $0.sync.activity == nil } ?? false
         case #selector(toggleAutoCommit(_:)):
             let committer = committer
             item.title = workspace.folders.count > 1 ? "Auto-Commit Changes in \u{201C}\(committer?.folder.name ?? "")\u{201D}" : "Auto-Commit Changes"

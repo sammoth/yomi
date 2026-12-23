@@ -52,6 +52,16 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
     /// A line was picked.
     var onOpen: ((Comparison) -> Void)?
     private var isReloading = false
+    var onSync: ((AutoCommitter, GitSync.Action) -> Void)?
+    private let remoteLabel = NSTextField(labelWithString: "")
+    private let pullButton = NSButton(title: "Pull", target: nil, action: nil)
+    private let pushButton = NSButton(title: "Push", target: nil, action: nil)
+    private let syncButton = NSButton(title: "Sync", target: nil, action: nil)
+    private let automaticButton = NSButton(checkboxWithTitle: "Sync automatically", target: nil, action: nil)
+    /// About the remote, at the foot. Hidden without a repository.
+    private lazy var footer = NSStackView(views: [remoteLabel, buttons, automaticButton])
+    private lazy var buttons = NSStackView(views: [pullButton, pushButton, syncButton])
+    private var upstream: GitRepository.Upstream?
 
     private let scopeControl = NSSegmentedControl(labels: ["This Note", "Whole Folder"], trackingMode: .selectOne, target: nil, action: nil)
     private let nameLabel = NSTextField(labelWithString: "")
@@ -126,7 +136,25 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
         scroll.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
 
-        for view in [scopeControl, nameLabel, scroll, messageLabel] {
+        remoteLabel.font = .systemFont(ofSize: 11)
+        remoteLabel.textColor = .secondaryLabelColor
+        remoteLabel.lineBreakMode = .byTruncatingTail
+        remoteLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        for (button, action, help) in [(pullButton, #selector(pull), "Get the commits on the remote"), (pushButton, #selector(push), "Send your commits to the remote"),
+                                       (syncButton, #selector(syncBoth), "Pull, then push"), (automaticButton, #selector(automaticChosen), "After commits, every 5 minutes, and when you come back to Yomi")] {
+            button.controlSize = .small
+            button.font = .systemFont(ofSize: 11)
+            button.target = self
+            button.action = action
+            button.toolTip = help
+        }
+        buttons.distribution = .fillEqually
+        buttons.spacing = 6
+        footer.orientation = .vertical
+        footer.alignment = .leading
+        footer.spacing = 7
+        footer.isHidden = true
+        for view in [scopeControl, nameLabel, scroll, messageLabel, footer] {
             view.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(view)
         }
@@ -140,7 +168,11 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
             scroll.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 6),
             scroll.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            scroll.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -8),
+            footer.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
+            footer.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
+            footer.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -10),
+            buttons.widthAnchor.constraint(equalTo: footer.widthAnchor),
             messageLabel.topAnchor.constraint(equalTo: scroll.topAnchor, constant: 40),
             messageLabel.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 20),
             messageLabel.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -20),
@@ -172,7 +204,9 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
 
     /// Once for many changes together.
     @objc private func somethingChanged() {
-        guard isShown, timer == nil else { return }
+        guard isShown else { return }
+        updateFooter()
+        guard timer == nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.reload() }
         }
@@ -194,6 +228,8 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
         _ = view
         generation += 1
         let committer = note.flatMap(git.committer(for:)) ?? git.all.first
+        shownCommitter = committer
+        updateFooter()
         guard let committer else { return show([], for: nil, name: "", message: "No notes folder is open.") }
         let folder = committer.folder
         guard let repository = committer.repository else {
@@ -215,12 +251,14 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
         queue.async { [weak self] in
             let result = Result {
                 let changes = try repository.uncommittedChanges().filter { path == nil || $0.path == path }
-                return (changes, try repository.history(of: path, limit: limit))
+                return (changes, try repository.history(of: path, limit: limit), try repository.upstream())
             }
             DispatchQueue.main.async {
                 guard let self, self.generation == generation else { return }
                 switch result {
-                case .success(let (changes, commits)):
+                case .success(let (changes, commits, upstream)):
+                    self.upstream = upstream
+                    self.updateFooter()
                     self.hasMore = commits.count == limit
                     let rows = Self.rows(changes, commits, isOneFile: path != nil)
                     self.show(rows, for: source, name: name, message: rows.isEmpty ? "Nothing has been committed yet." : nil)
@@ -231,6 +269,34 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
             }
         }
     }
+
+    // MARK: The remote
+
+    private weak var shownCommitter: AutoCommitter?
+
+    private func updateFooter() {
+        let sync = shownCommitter?.sync
+        footer.isHidden = shownCommitter?.isRepository != true
+        let isIdle = sync?.activity == nil
+        if let activity = sync?.activity { remoteLabel.stringValue = activity }
+        else if let upstream {
+            let counts = [upstream.ahead > 0 ? "\(upstream.ahead) to push" : nil, upstream.behind > 0 ? "\(upstream.behind) to pull" : nil].compactMap { $0 }
+            remoteLabel.stringValue = "\(upstream.name):  " + (counts.isEmpty ? "nothing to push" : counts.joined(separator: ", "))
+        } else { remoteLabel.stringValue = "Not connected to a remote branch" }
+        remoteLabel.textColor = sync?.problem != nil && isIdle ? .systemOrange : .secondaryLabelColor
+        if let problem = sync?.problem, isIdle { remoteLabel.stringValue = "Sync failed"; remoteLabel.toolTip = problem } else { remoteLabel.toolTip = nil }
+        for button in [pullButton, pushButton, syncButton] { button.isEnabled = isIdle && upstream != nil }
+        automaticButton.isEnabled = upstream != nil
+        automaticButton.state = sync?.isAutomatic == true ? .on : .off
+    }
+
+    /// What it says about the remote (tests).
+    var remoteText: String { footer.isHidden ? "" : remoteLabel.stringValue }
+
+    @objc private func pull() { shownCommitter.map { onSync?($0, .pull) } }
+    @objc private func push() { shownCommitter.map { onSync?($0, .push) } }
+    @objc private func syncBoth() { shownCommitter.map { onSync?($0, .sync) } }
+    @objc private func automaticChosen() { shownCommitter?.sync.isAutomatic = automaticButton.state == .on }
 
     private func show(_ new: [Row], for source: Source?, name: String, message: String?) {
         nameLabel.stringValue = name

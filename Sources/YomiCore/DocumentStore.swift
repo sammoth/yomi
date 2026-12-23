@@ -45,6 +45,11 @@ public final class DocumentStore<Document: OpenDocument> {
         for document in openDocuments { document.flush() }
     }
 
+    /// Files changed on disk.
+    public func reloadAll() {
+        for document in openDocuments { document.fileMayHaveChanged() }
+    }
+
     /// A file, or a folder holding open files, moved on disk. `new` exists by
     /// now and `old` doesn't.
     public func moved(from old: URL, to new: URL) {

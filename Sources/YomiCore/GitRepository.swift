@@ -175,8 +175,8 @@ public struct GitRepository: Sendable {
         var output: String { String(decoding: data, as: UTF8.self) }
     }
 
-    func run(_ arguments: [String]) -> Result {
-        Self.run(arguments, in: notesRoot)
+    func run(_ arguments: [String], timeout: TimeInterval? = nil) -> Result {
+        Self.run(arguments, in: notesRoot, timeout: timeout)
     }
 
     @discardableResult
@@ -195,13 +195,19 @@ public struct GitRepository: Sendable {
         return "/usr/bin/git"
     }()
 
-    static func run(_ arguments: [String], in folder: URL) -> Result {
+    /// It's stopped after `timeout` seconds, if there is one.
+    static func run(_ arguments: [String], in folder: URL, timeout: TimeInterval? = nil) -> Result {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = ["-C", folder.path] + arguments
         var environment = ProcessInfo.processInfo.environment
         environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:" + (environment["PATH"] ?? "")
+        // Nobody would see a question. Keys and passwords that are stored are
+        // still used; this only answers when there'd be something to type.
         environment["GIT_TERMINAL_PROMPT"] = "0"
+        environment["GIT_ASKPASS"] = "/usr/bin/false"
+        environment["SSH_ASKPASS"] = "/usr/bin/false"
+        environment["SSH_ASKPASS_REQUIRE"] = "force"
         process.environment = environment
         // Separate pipes: warnings on stderr mustn't end up in parsed output.
         let out = Pipe(), err = Pipe()
@@ -213,6 +219,12 @@ public struct GitRepository: Sendable {
         } catch {
             return Result(status: -1, data: Data("couldn't run \(executable): \(error.localizedDescription)".utf8))
         }
+        var stop: DispatchWorkItem?
+        if let timeout {
+            let work = DispatchWorkItem { process.terminate() }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: work)
+            stop = work
+        }
         // Read stderr alongside stdout so neither pipe can fill up and stall git.
         var errData = Data()
         let errDone = DispatchSemaphore(value: 0)
@@ -223,6 +235,10 @@ public struct GitRepository: Sendable {
         let outData = out.fileHandleForReading.readDataToEndOfFile()
         errDone.wait()
         process.waitUntilExit()
+        stop?.cancel()
+        if process.terminationReason == .uncaughtSignal, let timeout, errData.isEmpty {
+            return Result(status: -1, data: Data("no answer after \(Int(timeout)) seconds".utf8))
+        }
         let status = process.terminationStatus
         // On failure the useful text is usually on stderr.
         return Result(status: status, data: status == 0 || errData.isEmpty ? outData : errData)

@@ -22,6 +22,7 @@ final class AppWindows {
     init(workspace: Workspace) {
         self.workspace = workspace
         git = GitCommitters(workspace: workspace)
+        GitSync.saveNeovims = { [neovims] done in neovims.saveAll(then: done) }
         NotificationCenter.default.addObserver(self, selector: #selector(foldersDidChange), name: Workspace.didChangeFolders, object: workspace)
     }
 

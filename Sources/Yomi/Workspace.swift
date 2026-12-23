@@ -35,6 +35,12 @@ final class Workspace {
         storageDocuments.flushAll()
     }
 
+    /// Shows what's on disk now in every open note without unsaved edits.
+    func reloadDocuments() {
+        textDocuments.reloadAll()
+        storageDocuments.reloadAll()
+    }
+
     private func documentsMoved(from old: URL, to new: URL) {
         textDocuments.moved(from: old, to: new)
         storageDocuments.moved(from: old, to: new)

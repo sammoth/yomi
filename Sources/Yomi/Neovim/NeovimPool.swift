@@ -66,4 +66,22 @@ final class NeovimPool {
     func stopAll() {
         all.forEach { $0.session.stop() }
     }
+
+    /// Saves what's in them. Calls back when that's done, or after a few
+    /// seconds if one doesn't answer.
+    func saveAll(then done: @escaping @MainActor () -> Void) {
+        let group = DispatchGroup()
+        for controller in all where controller.session.isRunning {
+            group.enter()
+            controller.session.saveAll { group.leave() }
+        }
+        var isDone = false
+        func finish() {
+            guard !isDone else { return }
+            isDone = true
+            done()
+        }
+        group.notify(queue: .main) { MainActor.assumeIsolated { finish() } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { MainActor.assumeIsolated { finish() } }
+    }
 }

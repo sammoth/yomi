@@ -550,6 +550,11 @@ struct PaneScript {
         case "history":
             // Nothing, note or folder.
             if argument.isEmpty { controller.toggleHistory(nil) } else { controller.history.show(argument == "folder" ? .folder : .note) }
+        case "pull": controller.pullChanges(nil)
+        case "push": controller.pushChanges(nil)
+        case "sync": controller.syncChanges(nil)
+        case "nocommit": controller.workspace.folders.forEach { windows.git.committer(for: $0.url)?.isEnabled = false }
+        case "autosync": controller.workspace.folders.forEach { windows.git.committer(for: $0.url)?.sync.isAutomatic = true }
         case "pick": controller.history.pick(Int(argument)!)
         case "restore": controller.content.diff.map { $0.restore(Int(argument)!) }
         case "source": controller.content.diff?.showsSource.toggle()
@@ -601,9 +606,17 @@ struct PaneScript {
         }
         NSLog("Yomi do:   keyboard=\(window.firstResponder.map { String(describing: type(of: $0)) } ?? "none") border=\(panes.all.filter(\.showsFocus).compactMap { $0.fileURL?.lastPathComponent })")
         if controller.history.isShown {
-            NSLog("Yomi do:   history \(controller.history.message) \(controller.history.rows.map { "\($0.title) (\($0.detail)) \($0.children.count)" })")
+            NSLog("Yomi do:   history [\(controller.history.remoteText)] alert=\((window.attachedSheet?.contentView).map { FindText.all(in: $0) } ?? "") \(controller.history.message) \(controller.history.rows.map { "\($0.title) (\($0.detail)) \($0.children.count)" })")
         }
         NSLog("Yomi do:   panes=\(panes.paneCount) tabs=\(panes.tabCount) title=\(window.title) folders=\(controller.workspace.folders.map { $0.name + ($0.isMissing ? "?" : "") }) colors=\(controller.workspace.folders.map { $0.color?.rawValue ?? "-" }) listed=\(controller.sidebar.list.numberOfRows(in: controller.sidebar.list.tableView))\(controller.sidebar.listedFolder.map { " in \($0.name)" } ?? "") git=\(controller.sidebar.statusButton.isHidden ? "" : controller.sidebar.statusButton.title) sidebar=\(controller.sidebar.list.selectedEntry.map { controller.workspace.place(of: $0) + "/" + $0.url.lastPathComponent } ?? "none") nvims idle=\(panes.neovims.idle.count)")
+    }
+}
+
+/// What a window says.
+@MainActor
+private enum FindText {
+    static func all(in view: NSView) -> String {
+        ([(view as? NSTextField)?.stringValue] + view.subviews.map { all(in: $0) }).compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " / ")
     }
 }
 

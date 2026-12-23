@@ -39,9 +39,13 @@ final class AutoCommitter {
     private var lastCommitAt: Date?
     private var lastMessage: String?
     private lazy var wasMissing = folder.isMissing
+    private(set) lazy var sync = GitSync(committer: self, workspace: workspace)
+    private let workspace: Workspace
 
     init(folder: NotesFolder, workspace: Workspace) {
         self.folder = folder
+        self.workspace = workspace
+        _ = sync
         NotificationCenter.default.addObserver(self, selector: #selector(workspaceDidChange(_:)),
                                                name: Workspace.didChange, object: workspace)
         findRepository()
@@ -49,13 +53,16 @@ final class AutoCommitter {
 
     // MARK: Settings
 
+    /// Tests leave the real settings alone.
+    private var isEnabledInTest: Bool?
     private var settingsKey: String { "autoCommit:" + folder.url.path }
 
     /// On by default for any folder in a repository.
     var isEnabled: Bool {
-        get { UserDefaults.standard.object(forKey: settingsKey) as? Bool ?? true }
+        get { isEnabledInTest ?? UserDefaults.standard.object(forKey: settingsKey) as? Bool ?? true }
         set {
-            UserDefaults.standard.set(newValue, forKey: settingsKey)
+            if ProcessInfo.processInfo.environment["YOMI_SNAPSHOT"] != nil { isEnabledInTest = newValue }
+            else { UserDefaults.standard.set(newValue, forKey: settingsKey) }
             refreshState()
             if newValue { schedule(after: 0) }
         }
@@ -63,9 +70,16 @@ final class AutoCommitter {
 
     var isRepository: Bool { repository != nil }
 
-    var hasFailed: Bool {
-        if case .failed = state { true } else { false }
+    var hasFailed: Bool { failure != nil }
+
+    /// What to call what went wrong, and what git said.
+    var failure: (title: String, message: String)? {
+        if case .failed(let message) = state { return ("Git commit failed", message) }
+        return sync.problem.map { ("Git sync failed", $0) }
     }
+
+    /// Something that's shown did.
+    func changed() { NotificationCenter.default.post(name: Self.didChange, object: self) }
 
     // MARK: Folder changes
 
@@ -153,6 +167,7 @@ final class AutoCommitter {
         case .success(.committed(let message)):
             lastCommitAt = Date()
             lastMessage = message
+            sync.committed()
             state = .idle(lastCommit: lastCommitAt, message: message)
         case .success(.nothingToCommit):
             state = .idle(lastCommit: lastCommitAt, message: lastMessage)
@@ -172,6 +187,23 @@ final class AutoCommitter {
         }
         if changedDuringCommit { schedule(after: Self.settleDelay) }
     }
+
+    /// Commits what there is now, if that's on, without waiting any longer.
+    func commitPending(then done: @escaping @MainActor () -> Void) {
+        guard let repository, isEnabled, !folder.isMissing else { return done() }
+        timer?.invalidate()
+        timer = nil
+        queue.async {
+            let result = Result { try repository.commitChanges() }
+            DispatchQueue.main.async {
+                self.finishCommit(result)
+                done()
+            }
+        }
+    }
+
+    /// Does something between commits, and waits for it.
+    func whileIdle<T>(_ body: () -> T) -> T { queue.sync(execute: body) }
 
     /// Commits what there is, if that's on, so that a file can be replaced
     /// without losing anything. Then says which files still have changes that
@@ -196,6 +228,7 @@ final class AutoCommitter {
 
     /// Clears an error so the next change tries again.
     func dismissFailure() {
+        sync.dismissProblem()
         if case .failed = state {
             state = .idle(lastCommit: lastCommitAt, message: lastMessage)
             schedule(after: 0)
@@ -206,7 +239,9 @@ final class AutoCommitter {
 
     /// One line for the sidebar footer, nil to hide it.
     var statusText: String? {
-        switch state {
+        if let activity = sync.activity { return activity }
+        if let failure { return failure.title }
+        return switch state {
         case .notRepository: nil
         case .off: "Auto-commit off"
         case .committing: "Committing…"
@@ -219,8 +254,8 @@ final class AutoCommitter {
     }
 
     var statusDetail: String? {
-        switch state {
-        case .failed(let message): message
+        if let failure { return failure.message }
+        return switch state {
         case .waiting: "A merge or rebase isn\u{2019}t finished in this folder. Changes will be committed once it is."
         case .idle(_, let message?): "Last commit: " + message
         default: nil
@@ -243,6 +278,7 @@ final class GitCommitters {
     @objc private func foldersDidChange() {
         let closed = all.filter { committer in !workspace.folders.contains { $0 === committer.folder } }
         all = workspace.folders.map { folder in all.first { $0.folder === folder } ?? AutoCommitter(folder: folder, workspace: workspace) }
+        closed.forEach { $0.sync.stop() }
         Self.commitLast(closed)
         NotificationCenter.default.post(name: AutoCommitter.didChange, object: nil)
     }

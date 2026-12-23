@@ -193,6 +193,10 @@ enum MainMenu {
         let git = submenu(in: main, title: "Git")
         git.addItem(withTitle: "Show History", action: #selector(MainWindowController.toggleHistory(_:)), keyEquivalent: "y")
         git.addItem(.separator())
+        git.addItem(withTitle: "Pull", action: #selector(MainWindowController.pullChanges(_:)), keyEquivalent: "")
+        git.addItem(withTitle: "Push", action: #selector(MainWindowController.pushChanges(_:)), keyEquivalent: "")
+        git.addItem(item("Pull and Push", #selector(MainWindowController.syncChanges(_:)), "y", [.command, .shift]))
+        git.addItem(.separator())
         git.addItem(item("Commit Changes Now", #selector(MainWindowController.commitChangesNow(_:)), "s", [.command, .option]))
         git.addItem(withTitle: "Auto-Commit Changes", action: #selector(MainWindowController.toggleAutoCommit(_:)), keyEquivalent: "")
 
