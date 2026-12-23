@@ -471,7 +471,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
     }
 
     /// Opens the panes and tabs of `layout` in place of a single empty tab.
-    func restore(_ layout: SavedLayout) {
+    func restore(_ layout: SavedLayout, takesFocus: Bool = true) {
         let existing = { (tab: SavedLayout.Tab) in
             guard let path = tab.search == nil ? tab.path : tab.searchNote else { return true }
             guard let folder = self.workspace.folder(of: tab) else { return false }
@@ -504,10 +504,12 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
             }
         }
         build(layout, in: bonsplit.allPaneIds[0])
-        if let focused { bonsplit.focusPane(focused) }
+        bonsplit.focusPane(focused ?? bonsplit.allPaneIds[0])
         isRestoring = false
-        sync()
-        focusActiveTab()
+        if takesFocus {
+            sync()
+            focusActiveTab()
+        } else { keepingKeyboardFocus { sync() } }
     }
 
     func splitTabBar(_ controller: BonsplitController, didChangeGeometry snapshot: LayoutSnapshot) { onLayoutChange?() }

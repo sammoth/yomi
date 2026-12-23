@@ -28,6 +28,10 @@ final class CommandServer {
             let library = try await library()
             switch request.command {
             case .open(let command): return try await reply(open(command, from: request.directory, in: library), to: request) { _ in "" }
+            case .layout(let command):
+                let plan = try await layout(command, from: request.directory, in: library)
+                // What's open is only told as JSON.
+                return try reply(plan, to: request, asJSON: request.asJSON || command.plan == nil) { _ in "" }
             case .current: return try reply(current(in: library), to: request, text: \.text)
             }
         } catch let failure as NoteAddress.Failure {
@@ -37,8 +41,8 @@ final class CommandServer {
         } catch { return .init(problem: error.localizedDescription) }
     }
 
-    private func reply<T: Encodable>(_ answer: T, to request: CommandRequest, text: (T) -> String) throws -> CommandReply {
-        guard request.asJSON else { return .init(output: text(answer)) }
+    private func reply<T: Encodable>(_ answer: T, to request: CommandRequest, asJSON: Bool? = nil, text: (T) -> String) throws -> CommandReply {
+        guard asJSON ?? request.asJSON else { return .init(output: text(answer)) }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         return .init(output: String(decoding: try encoder.encode(answer), as: UTF8.self))
@@ -88,11 +92,19 @@ final class CommandServer {
         let line: Int?
     }
 
-    private func open(_ command: Command.Open, from directory: String, in library: LibrarySnapshot) async throws -> Opened {
-        let address = try await find(command.note, from: directory, in: library)
+    /// The front window; the ones there were, if they're all closed.
+    private func frontWindow() -> MainWindowController? {
+        if windows.all.isEmpty { windows.restoreLayout() }
+        return windows.front
+    }
+
+    /// Finds a note and the line to go to, so that what's wrong is known before
+    /// anything is opened.
+    private func locate(_ note: String, words: String? = nil, inNeovim: Bool, from directory: String,
+                        in library: LibrarySnapshot) async throws -> (url: URL, place: NotePlace?, line: Int?) {
+        let address = try await find(note, from: directory, in: library)
         let (url, kind) = (address.url, NoteKind(url: address.url))
-        let place = command.words.map { NotePlace.passage(start: $0, end: nil, before: nil, after: nil) } ?? address.place
-        // Known before anything is opened.
+        let place = words.map { NotePlace.passage(start: $0, end: nil, before: nil, after: nil) } ?? address.place
         var line = address.line
         if place != nil || line != nil {
             guard [.markdown, .plainText, .richText].contains(kind) else { throw CommandProblem("Yomi can\u{2019}t go to a place in \(self.address(of: url)).") }
@@ -103,10 +115,14 @@ final class CommandServer {
                 line = found
             }
         }
-        if command.inNeovim, ![.markdown, .plainText, .html].contains(kind) { throw CommandProblem("\(self.address(of: url)) can\u{2019}t be edited in Neovim.") }
+        if inNeovim, ![.markdown, .plainText, .html].contains(kind) { throw CommandProblem("\(self.address(of: url)) can\u{2019}t be edited in Neovim.") }
+        return (url, place, line)
+    }
 
-        if windows.all.isEmpty { windows.restoreLayout() }
-        guard let front = windows.front else { throw CommandProblem("Yomi has no window.") }
+    private func open(_ command: Command.Open, from directory: String, in library: LibrarySnapshot) async throws -> Opened {
+        let (url, place, line) = try await locate(command.note, words: command.words, inNeovim: command.inNeovim, from: directory, in: library)
+
+        guard let front = frontWindow() else { throw CommandProblem("Yomi has no window.") }
         var window = front
         var destination: PanesController.Destination = switch command.destination {
         case nil: .currentTab
@@ -133,6 +149,96 @@ final class CommandServer {
             if !command.inNeovim { window.focusNote() }
         }
         return Opened(note: self.address(of: url), path: url.path, line: line.map { $0 + 1 })
+    }
+
+    // MARK: Panes and tabs
+
+    /// Opens a layout, and answers with it as it was opened; or as it is.
+    private func layout(_ command: Command.Layout, from directory: String, in library: LibrarySnapshot) async throws -> LayoutPlan {
+        guard let plan = command.plan else {
+            guard let plan = windows.front?.panes.layout().flatMap(printed) else { throw CommandProblem("No note is open.") }
+            return plan
+        }
+        var tabs: [SavedLayout.Tab] = []
+        for tab in plan.tabs { tabs.append(try await found(tab, from: directory, in: library)) }
+        let inNeovim = tabs.filter(\.isNeovim)
+        if let twice = inNeovim.enumerated().first(where: { i, tab in inNeovim[..<i].contains { $0.path == tab.path && $0.root == tab.root } })?.element {
+            throw CommandProblem("\((twice.path as NSString).lastPathComponent) can only be in one Neovim.")
+        }
+        guard let front = frontWindow() else { throw CommandProblem("Yomi has no window.") }
+
+        // Typing goes on in a window that's kept, and nowhere in one that isn't.
+        let window: MainWindowController
+        if command.replaces || front.panes.tabCount == 1 && front.content.isEmpty {
+            window = front
+            window.closeAll()
+        } else { window = windows.open(from: front, focuses: command.focuses) }
+        // A note in Neovim stays in that one.
+        let taken = Set(windows.all.flatMap(\.panes.all).filter(\.isShowingNeovim).compactMap(\.fileURL?.path))
+        var rest = tabs[...]
+        let saved = plan.saved { _ in
+            var tab = rest.removeFirst()
+            if let folder = workspace.folder(of: tab), taken.contains(folder.url.appendingPathComponent(tab.path).path) { tab.isNeovim = false }
+            return tab
+        }
+        window.panes.restore(saved, takesFocus: command.focuses)
+        if command.focuses {
+            NSApp.activate(ignoringOtherApps: true)
+            window.window?.makeKeyAndOrderFront(nil)
+            window.focusNote()
+        }
+        return window.panes.layout().flatMap(printed) ?? plan
+    }
+
+    private func found(_ tab: LayoutPlan.Tab, from directory: String, in library: LibrarySnapshot) async throws -> SavedLayout.Tab {
+        func file(_ url: URL) throws -> (NotesFolder, String) {
+            guard let folder = workspace.folder(of: url), let path = folder.relativePath(of: url) else { throw NoteAddress.Failure.elsewhere(url.path) }
+            return (folder, path)
+        }
+        if let text = tab.search {
+            var query = SearchQuery(text, mode: tab.mode ?? .words)
+            if let problem = query.pattern.problem { throw CommandProblem("\u{201C}\(text)\u{201D} can\u{2019}t be searched for: \(problem)") }
+            var root: String?
+            if let note = tab.note {
+                let (folder, path) = try file(try await find(note, from: directory, in: library).url)
+                (query.note, root) = (path, folder.url.path)
+            } else if let name = tab.folder {
+                guard let folder = workspace.folders.first(where: { $0.name.lowercased() == name.lowercased() }) else {
+                    throw CommandProblem("There\u{2019}s no notes folder \u{201C}\(name)\u{201D} open in Yomi.")
+                }
+                root = folder.url.path
+            }
+            var saved = SavedLayout.Tab(search: query)
+            saved.root = root
+            return saved
+        }
+        let (url, _, line) = try await locate(tab.note ?? "", inNeovim: tab.isNeovim, from: directory, in: library)
+        let (folder, path) = try file(url)
+        var saved = SavedLayout.Tab(path: path, isNeovim: tab.isNeovim)
+        if let line = tab.line.map({ $0 - 1 }) ?? line {
+            saved.place = .init(line: line, column: (tab.column ?? 1) - 1, fraction: tab.fromTop.map { Double($0) / 100 } ?? 0.2)
+        }
+        saved.root = folder.url.path
+        return saved
+    }
+
+    private func printed(_ layout: SavedLayout) -> LayoutPlan? {
+        LayoutPlan(layout) { tab in
+            let folder = workspace.folder(of: tab)
+            @MainActor func note(_ path: String) -> String? { folder.map { address(of: $0.url.appendingPathComponent(path)) } }
+            var printed = LayoutPlan.Tab()
+            if let text = tab.search {
+                (printed.search, printed.mode) = (text, tab.searchMode)
+                if let path = tab.searchNote { printed.note = note(path) } else if tab.root != nil { printed.folder = folder?.name }
+                return printed
+            }
+            guard let note = note(tab.path) else { return nil }
+            (printed.note, printed.isNeovim) = (note, tab.isNeovim)
+            if let place = tab.place {
+                (printed.line, printed.column, printed.fromTop) = (place.line + 1, place.column + 1, min(max(Int((place.fraction * 100).rounded()), 0), 100))
+            }
+            return printed
+        }
     }
 
     private static func name(of place: NotePlace) -> String {

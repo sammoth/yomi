@@ -5,6 +5,17 @@ public enum Command: Codable, Equatable, Sendable {
     case open(Open)
     /// The open note, where the caret is and what's selected.
     case current
+    /// Opens panes and tabs, or without them tells which are open.
+    case layout(Layout)
+
+    public struct Layout: Codable, Equatable, Sendable {
+        public var plan: LayoutPlan?
+        /// In the front window, instead of what it has. Otherwise a new one.
+        public var replaces = false
+        public var focuses = false
+
+        public init(_ plan: LayoutPlan? = nil) { self.plan = plan }
+    }
 
     public struct Open: Codable, Equatable, Sendable {
         /// As it was typed: see `NoteAddress`.
@@ -27,6 +38,7 @@ public enum Command: Codable, Equatable, Sendable {
     public var startsApp: Bool {
         switch self {
         case .open: true
+        case .layout(let layout): layout.plan != nil
         case .current: false
         }
     }
@@ -102,6 +114,35 @@ public enum CommandLineCall: Equatable, Sendable {
               yomi open Work/Plan:42 --tab
               yomi open Ideas --text "some words"
             """),
+        Guide(name: "layout", summary: "Open notes in panes and tabs, or show which are open", details: """
+            Usage: yomi layout [<layout> | -] [options]
+
+            Opens notes side by side, stacked and in tabs, in a new window. Without a
+            layout, prints the front window's as JSON, which can be changed and given
+            back. - reads the layout from the input.
+
+            <layout> has notes as for yomi open, with | between panes side by side, / with
+            spaces around it between stacked ones, and commas between tabs. Parentheses
+            group. Put double quotes around names with any of these in them.
+
+              --replace   in the front window, instead of what's open there
+              --focus     bring Yomi to the front too
+              --json      answer with the layout as it was opened
+
+            As JSON, a layout is one of:
+              {"tabs": [<tab>, ...], "selected": 1, "focused": true}
+              {"columns": [<layout>, ...], "sizes": [30, 70]}
+              {"rows": [<layout>, ...], "sizes": [50, 50]}
+            <tab> is a note as for yomi open, or
+              {"note": "Plan.md", "line": 42, "neovim": true}
+              {"search": "some words", "mode": "words", "folder": "Work"}
+            mode is words, regex or fuzzy. Only the main parts are needed.
+
+            Examples:
+              yomi layout "Plan.md#Next steps, Tasks.md | Log.txt / Ideas.md"
+              yomi layout "(Plan | Tasks) / Log.txt" --replace
+              yomi layout > layout.json; yomi layout - < layout.json
+            """),
         Guide(name: "current", summary: "Show the open note, the caret's line and the selected text", details: """
             Usage: yomi current [--json]
 
@@ -128,8 +169,9 @@ public enum CommandLineCall: Equatable, Sendable {
             """
     }
 
-    public static func parse(_ arguments: [String]) throws -> CommandLineCall {
-        var words: [String] = [], flags: Set<String> = [], values: [String: String] = [:]
+    /// `input` reads what was piped in.
+    public static func parse(_ arguments: [String], input: () -> String = { "" }) throws -> CommandLineCall {
+        var words: ArraySlice<String> = [], flags: Set<String> = [], values: [String: String] = [:]
         var rest = arguments[...], endsOptions = false
         while let argument = rest.popFirst() {
             if endsOptions || !argument.hasPrefix("-") || argument == "-" { words.append(argument); continue }
@@ -173,6 +215,12 @@ public enum CommandLineCall: Equatable, Sendable {
             open.focuses = take("--focus")
             command = .open(open)
         case "current": command = .current
+        case "layout":
+            var layout = Command.Layout(try words.popFirst().map { try LayoutPlan($0 == "-" ? input() : $0) })
+            layout.replaces = take("--replace")
+            layout.focuses = take("--focus")
+            if layout.plan == nil, layout.replaces || layout.focuses { throw CommandProblem("yomi layout needs a layout for that.") }
+            command = .layout(layout)
         default: throw unknown(name)
         }
         if let extra = flags.sorted().first ?? values.keys.sorted().first { throw CommandProblem("yomi \(name) has no option \(extra).") }

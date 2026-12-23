@@ -13,6 +13,11 @@ import Testing
         #expect(try parse("open", "--right", "Plan.md#Next steps", "--text", "two words", "--focus", "--json") == .run(.open(open), asJSON: true))
         #expect(try parse("open", "--text=two words", "--right", "--focus", "--", "Plan.md#Next steps") == .run(.open(open), asJSON: false))
         #expect(try parse("open", "--", "-odd.md") == .run(.open(.init(note: "-odd.md")), asJSON: false))
+        #expect(try parse("layout") == .run(.layout(.init()), asJSON: false))
+        var layout = Command.Layout(try LayoutPlan("a | b"))
+        #expect(try parse("layout", "a | b") == .run(.layout(layout), asJSON: false))
+        layout.replaces = true
+        #expect(try CommandLineCall.parse(["layout", "-", "--replace"]) { "a|b" } == .run(.layout(layout), asJSON: false))
         #expect(try parse("current") == .run(.current, asJSON: false))
         var sized = Command.Open(note: "a")
         (sized.destination, sized.ratio) = (.down, 30)
@@ -21,7 +26,7 @@ import Testing
         for help in [["open", "-h"], ["help", "open"], ["open", "a", "--help"]] { #expect(try CommandLineCall.parse(help) == .help("open")) }
         #expect(CommandLineCall.help(for: nil).contains("\n  open      Open"))
         #expect(CommandLineCall.help(for: "open").contains("--ratio"))
-        for wrong in [["open"], ["open", "a", "b"], ["open", "a", "--sideways"], ["open", "a", "--text"], ["open", "a", "--tab", "--down"], ["fly"], ["current", "x"], ["--json"], ["current", "--text", "x"],
+        for wrong in [["open"], ["open", "a", "b"], ["open", "a", "--sideways"], ["open", "a", "--text"], ["open", "a", "--tab", "--down"], ["fly"], ["current", "x"], ["layout", "--replace"], ["layout", "a |"], ["--json"], ["current", "--text", "x"],
                       ["help", "fly"], ["open", "a", "--ratio", "30"], ["open", "a", "--down", "--ratio", "0"], ["open", "a", "--down", "--ratio", "x"]] {
             #expect(throws: CommandProblem.self) { try CommandLineCall.parse(wrong) }
         }

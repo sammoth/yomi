@@ -52,7 +52,7 @@ func ask(_ request: CommandRequest) throws -> CommandReply {
 }
 
 let call: CommandLineCall
-do { call = try CommandLineCall.parse(Array(CommandLine.arguments.dropFirst())) } catch { fail("\(error)", code: 2) }
+do { call = try CommandLineCall.parse(Array(CommandLine.arguments.dropFirst())) { String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self) } } catch { fail("\(error)", code: 2) }
 do {
     switch call {
     case .help(let command): print(CommandLineCall.help(for: command))
