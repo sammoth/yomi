@@ -3,7 +3,7 @@ import WebKit
 import YomiCore
 import GhosttyUI
 
-// Normal launch: `Yomi [folder]`.
+// Normal launch: `Yomi [folder…]`, with those besides the ones open last time.
 //
 // Snapshot mode, for checking rendering without a window on screen:
 //   YOMI_SNAPSHOT=out.png Yomi <folder>

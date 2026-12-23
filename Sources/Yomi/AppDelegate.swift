@@ -8,7 +8,7 @@ import YomiCore
 final class AppDelegate: GhosttyUI.AppDelegate {
     let workspace = Workspace()
     private(set) lazy var windows = AppWindows(workspace: workspace)
-    /// Folders from the command line, if any.
+    /// Folders from the command line, if any: opened besides the last ones.
     var initialFolders: [URL] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -22,11 +22,16 @@ final class AppDelegate: GhosttyUI.AppDelegate {
 
         windows.layoutDefaults = .standard
         AutoCommitter.keepSettings(for: Workspace.lastFolders)
-        let folders = initialFolders.isEmpty ? Workspace.lastFolders : initialFolders
-        if !folders.isEmpty { workspace.open(folders) }
+        let last = Workspace.lastFolders
+        if !last.isEmpty { workspace.open(last) }
+        var problems: [Error] = []
+        for folder in initialFolders {
+            do { try workspace.add(folder) } catch { problems.append(error) }
+        }
         windows.restoreLayout()
         NSApp.activate()
-        if folders.isEmpty { openFolder(nil) }
+        problems.forEach { NSAlert(error: $0).runModal() }
+        if workspace.folders.isEmpty { openFolder(nil) }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -86,9 +91,10 @@ final class AppDelegate: GhosttyUI.AppDelegate {
         if windows.all.isEmpty { windows.restoreLayout() }
     }
 
+    /// Dropped on the Dock icon, say.
     func application(_ application: NSApplication, open urls: [URL]) {
         let folders = urls.filter(NotesFolder.exists)
-        if !folders.isEmpty { windows.open(folders: folders) }
+        if !folders.isEmpty { add(folders) }
     }
 }
 
