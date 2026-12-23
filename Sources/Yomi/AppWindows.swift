@@ -1,0 +1,155 @@
+import AppKit
+import YomiCore
+
+/// The windows on the notes folder, and what they share: the open notes, the
+/// git commits and the Neovims. Each has its own sidebar, tabs and panes.
+///
+/// They're remembered for each notes folder. Closing one forgets it, except
+/// the last, which is as good as quitting.
+@MainActor
+final class AppWindows {
+    let workspace: Workspace
+    let git: AutoCommitter
+    let neovims = NeovimPool()
+    /// In the order they were opened.
+    private(set) var all: [MainWindowController] = []
+    /// Makes the windows instead of `MainWindowController` (tests).
+    var makeWindow: (() -> NSWindow)?
+
+    init(workspace: Workspace) {
+        self.workspace = workspace
+        git = AutoCommitter(workspace: workspace)
+    }
+
+    /// The one in front, or last used.
+    var front: MainWindowController? {
+        NSApp.orderedWindows.lazy.compactMap { window in self.all.first { $0.window === window } }.first ?? all.last
+    }
+
+    // MARK: Opening and closing
+
+    /// A window on `url`, or with nothing open, beside `source` and the same
+    /// size.
+    func open(_ url: URL? = nil, from source: MainWindowController?) {
+        let controller = add()
+        if let source {
+            controller.recentPaths = source.recentPaths
+            controller.placeBeside(source)
+            controller.sidebar.show(source.sidebar.mode, remember: false)
+        }
+        controller.showWindow(nil)
+        if let url {
+            controller.open(url)
+            controller.focusNote()
+        } else {
+            controller.focusSidebar()
+        }
+        layoutChanged()
+    }
+
+    private func add() -> MainWindowController {
+        let controller = MainWindowController(windows: self, window: makeWindow?())
+        all.append(controller)
+        return controller
+    }
+
+    /// A window is closing.
+    func closed(_ controller: MainWindowController) {
+        // Without the last there'd be nothing to remember.
+        if all.count == 1 { saveLayout() }
+        workspace.flushDocuments()
+        controller.tearDown()
+        // Not released while AppKit is still closing it.
+        DispatchQueue.main.async { withExtendedLifetime(controller) {} }
+        all.removeAll { $0 === controller }
+        git.commitNow()
+        saveLayout()
+    }
+
+    /// Opens another notes folder, with the windows it had.
+    func open(root: URL, remember: Bool = true) {
+        workspace.flushDocuments()
+        saveLayout()
+        let kept = front
+        isReplacing = true
+        neovims.stopAll()
+        for controller in all where controller !== kept { controller.close() }
+        kept?.rootDidChange()
+        isReplacing = false
+        workspace.open(root: root, remember: remember)
+        restoreLayout()
+    }
+
+    /// Quitting: saves everything and stops the Neovims.
+    func stop() {
+        // Before Neovim quits, which changes its tabs.
+        saveLayout()
+        layoutDefaults = nil
+        workspace.flushDocuments()
+        // Neovim saves its buffers first, so the final commit includes them.
+        neovims.stopAll()
+        git.commitBeforeQuit()
+    }
+
+    // MARK: Remembering
+
+    /// Where to keep the windows for the next launch; nil doesn't.
+    var layoutDefaults: UserDefaults?
+    private var layoutTimer: Timer?
+    private static let layoutsKey = "layouts"
+    /// Set while windows are closed or rebuilt by the app, half done.
+    private var isReplacing = false
+
+    /// Saves soon, once for many changes together.
+    func layoutChanged() {
+        guard layoutDefaults != nil, !isReplacing else { return }
+        layoutTimer?.invalidate()
+        layoutTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.saveLayout() }
+        }
+    }
+
+    /// Each notes folder has its own.
+    func saveLayout() {
+        layoutTimer?.invalidate()
+        guard !isReplacing, !all.isEmpty, let layoutDefaults, let root = workspace.root else { return }
+        // Back to front, so opening them in turn leaves the same one in front.
+        let order = NSApp.orderedWindows
+        func depth(_ controller: MainWindowController) -> Int { order.firstIndex { $0 === controller.window } ?? .max }
+        let saved = all.sorted { depth($0) > depth($1) }.map { $0.saved(in: root) }
+        var layouts = layoutDefaults.dictionary(forKey: Self.layoutsKey) ?? [:]
+        layouts[root.path] = try? JSONEncoder().encode(saved)
+        layoutDefaults.set(layouts, forKey: Self.layoutsKey)
+    }
+
+    /// Opens the windows the folder had, starting with one that's there
+    /// already. At least one.
+    func restoreLayout() {
+        var saved: [SavedWindow] = []
+        if let root = workspace.root, let data = layoutDefaults?.dictionary(forKey: Self.layoutsKey)?[root.path] as? Data {
+            saved = SavedWindow.decode(data)
+        }
+        isReplacing = true
+        if saved.isEmpty {
+            (all.first ?? add()).showWindow(nil)
+        }
+        for (i, window) in saved.enumerated() {
+            let controller = i < all.count ? all[i] : add()
+            controller.restoreWindow(window)
+            controller.showWindow(nil)
+            if let root = workspace.root, let layout = window.layout { controller.panes.restore(layout, in: root) }
+        }
+        isReplacing = false
+    }
+
+    // MARK: Files
+
+    /// Tabs in every window follow a file or folder that moved.
+    func followMove(from old: URL, to new: URL) {
+        for controller in all { controller.panes.followMove(from: old, to: new) }
+    }
+
+    func closeTabs(on urls: [URL]) {
+        for controller in all { controller.panes.closeTabs(on: urls) }
+    }
+}

@@ -78,3 +78,30 @@ public indirect enum SavedLayout: Codable, Equatable, Sendable {
         }
     }
 }
+
+/// A window, to open again with its notes folder.
+public struct SavedWindow: Codable, Equatable, Sendable {
+    /// Nil with no files open.
+    public var layout: SavedLayout?
+    /// As AppKit describes it, with the screen it was on.
+    public var frame: String?
+    public var sidebarWidth: Double?
+    public var isSidebarHidden: Bool
+    /// The sidebar shows folders, not the list of notes.
+    public var showsFolders: Bool
+
+    public init(layout: SavedLayout?, frame: String? = nil, sidebarWidth: Double? = nil, isSidebarHidden: Bool = false, showsFolders: Bool = false) {
+        self.layout = layout
+        self.frame = frame
+        self.sidebarWidth = sidebarWidth
+        self.isSidebarHidden = isSidebarHidden
+        self.showsFolders = showsFolders
+    }
+
+    /// The windows saved for a folder, back to front. Before there could be
+    /// several, only the panes were saved.
+    public static func decode(_ data: Data) -> [SavedWindow] {
+        if let windows = try? JSONDecoder().decode([SavedWindow].self, from: data) { return windows }
+        return (try? JSONDecoder().decode(SavedLayout.self, from: data)).map { [.init(layout: $0)] } ?? []
+    }
+}

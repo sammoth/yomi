@@ -16,7 +16,8 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
     private var contents: [TabID: ContentViewController] = [:]
     /// Where the views of tabs that aren't selected wait (see TabHostView).
     private let parking = NSView()
-    let neovims = NeovimPool()
+    private unowned let windows: AppWindows
+    var neovims: NeovimPool { windows.neovims }
 
     var searchTerms: [String] = []
     /// The active tab changed, or what it shows did.
@@ -29,14 +30,13 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
     /// Set while the change comes from the app, so keyboard focus stays put.
     private var keepsKeyboardFocus = false
     private var focusGeneration = 0
-    /// Ignores answers from Neovims to a request that was superseded.
-    private var neovimRequest = 0
     private var linkDrag: LinkDrag?
     private var mouseMonitor: Any?
     private var responderObservation: NSKeyValueObservation?
 
-    init(workspace: Workspace) {
-        self.workspace = workspace
+    init(windows: AppWindows) {
+        self.windows = windows
+        workspace = windows.workspace
         bonsplit = BonsplitController(configuration: Self.configuration)
         super.init(nibName: nil, bundle: nil)
         bonsplit.delegate = self
@@ -158,32 +158,32 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
 
     /// Two Neovims on one file would each have their own unsaved version, so
     /// a note is only ever shown in one. Before `content` opens it in Neovim,
-    /// another tab showing it there saves it and goes back to Yomi's view.
+    /// another tab showing it there, in any window, saves it and goes back to Yomi's view.
     /// If it can't be saved, or that Neovim doesn't answer (it's waiting at
     /// a prompt), that tab is selected instead.
     private func takeNeovim(to content: ContentViewController, for url: URL, then open: @escaping @MainActor () -> Void) {
-        neovimRequest += 1
-        let request = neovimRequest
-        let others = contents.values.filter { $0 !== content && $0.isShowingNeovim && $0.neovim != nil }
+        neovims.request += 1
+        let request = neovims.request
+        let others = windows.all.flatMap(\.panes.contents.values).filter { $0 !== content && $0.isShowingNeovim && $0.neovim != nil }
         guard !others.isEmpty else { open(); return }
 
         let wasShowing = content.current
         var unanswered = others
         var showing: [ContentViewController] = []
         func finish() {
-            guard request == neovimRequest else { return }
+            guard request == neovims.request else { return }
             // Closed, or showing something else by now.
             guard tab(of: content) != nil, content.current === wasShowing else { return }
             keepingKeyboardFocus(open)
         }
         func goTo(_ other: ContentViewController) {
-            guard request == neovimRequest else { return }
-            neovimRequest += 1
-            if let tab = tab(of: other) { bonsplit.selectTab(tab) }
+            guard request == neovims.request else { return }
+            neovims.request += 1
+            for controller in windows.all where controller.panes.show(other) { controller.window?.makeKeyAndOrderFront(nil) }
         }
         for other in others {
             other.neovim?.session.saveAndFind(NeovimController.editableFile(for: url)) { [weak self] holding in
-                guard let self, request == self.neovimRequest else { return }
+                guard let self, request == self.neovims.request else { return }
                 unanswered.removeAll { $0 === other }
                 switch holding {
                 case .unsaved: goTo(other); return
@@ -207,6 +207,13 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
         }
     }
 
+    /// Selects a tab. False if it isn't in this window.
+    private func show(_ content: ContentViewController) -> Bool {
+        guard let tab = tab(of: content) else { return false }
+        bonsplit.selectTab(tab)
+        return true
+    }
+
     func newTab() {
         bonsplit.createTab(title: "", inPane: bonsplit.focusedPaneId)
     }
@@ -226,9 +233,19 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
         return true
     }
 
+    /// The window is closing: every tab saves and gives up its Neovim.
+    func tearDown() {
+        isRestoring = true
+        if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
+        mouseMonitor = nil
+        responderObservation = nil
+        let closing = contents.values
+        contents = [:]
+        closing.forEach { $0.close() }
+    }
+
     /// Closes everything but one empty tab (another folder is opening).
     func closeAll() {
-        neovims.stopAll()
         keepingKeyboardFocus {
             for tab in bonsplit.allTabIds.dropFirst() { bonsplit.closeTab(tab) }
             active.clear()
@@ -253,7 +270,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
 
     // MARK: Saving the layout
 
-    /// Set while the panes are being rebuilt, half done.
+    /// Set while the panes are being rebuilt, half done, or closed for good.
     private var isRestoring = false
 
     func isActive(_ content: ContentViewController) -> Bool { content === active }
@@ -613,6 +630,9 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
         }
         DispatchQueue.main.async { MainActor.assumeIsolated { attempt(0) } }
     }
+
+    /// Keyboard focus is going elsewhere after all.
+    func cancelFocus() { focusGeneration += 1 }
 
     /// Marks the pane that typing and menu commands go to, unless keyboard
     /// focus is in the sidebar. One pane alone needs no mark.

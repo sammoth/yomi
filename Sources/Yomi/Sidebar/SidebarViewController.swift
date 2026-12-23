@@ -11,6 +11,7 @@ protocol FileActions: AnyObject {
     func trash(_ urls: [URL])
     func reveal(_ url: URL)
     func openInNewTab(_ url: URL)
+    func openInNewWindow(_ url: URL)
     func openToTheRight(_ url: URL)
     /// Keyboard focus to the open note.
     func focusNote()
@@ -117,7 +118,8 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
 
     func show(_ newMode: Mode, remember: Bool = true) {
         mode = newMode
-        if remember { UserDefaults.standard.set(newMode.rawValue, forKey: "sidebarMode") }
+        // Snapshots mustn't change the real app's setting.
+        if remember, ProcessInfo.processInfo.environment["YOMI_SNAPSHOT"] == nil { UserDefaults.standard.set(newMode.rawValue, forKey: "sidebarMode") }
         modeControl.selectedSegment = newMode.rawValue
         let (visible, hidden): (NSViewController, NSViewController) = newMode == .list ? (list, tree) : (tree, list)
         hidden.view.removeFromSuperview()
@@ -127,6 +129,11 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
 
     @objc private func modeControlChanged() {
         show(Mode(rawValue: modeControl.selectedSegment) ?? .list)
+    }
+
+    func reload() {
+        list.reload()
+        tree.reload()
     }
 
     /// Selection follows the open file in both modes.

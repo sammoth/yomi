@@ -197,6 +197,7 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
             return
         }
         menu.addItem(withTitle: "Open in New Tab", action: #selector(openInNewTabClicked), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Open in New Window", action: #selector(openInNewWindowClicked), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Open to the Right", action: #selector(openToTheRightClicked), keyEquivalent: "").target = self
         menu.addItem(.separator())
         addNewNoteItems(to: menu, suffix: " in \u{201C}\(entry.folderPath.isEmpty ? workspace.root?.lastPathComponent ?? "Notes" : entry.folderPath)\u{201D}")
@@ -223,6 +224,10 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
 
     @objc private func openInNewTabClicked() {
         if let entry = clickedEntry { actions?.openInNewTab(entry.url) }
+    }
+
+    @objc private func openInNewWindowClicked() {
+        if let entry = clickedEntry { actions?.openInNewWindow(entry.url) }
     }
 
     @objc private func openToTheRightClicked() {

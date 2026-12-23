@@ -7,7 +7,7 @@ import YomiCore
 /// shared app and config through `NSApp.delegate`.
 final class AppDelegate: GhosttyUI.AppDelegate {
     let workspace = Workspace()
-    private(set) var windowController: MainWindowController?
+    private(set) lazy var windows = AppWindows(workspace: workspace)
     /// Folder from the command line, if any.
     var initialRoot: URL?
 
@@ -16,37 +16,37 @@ final class AppDelegate: GhosttyUI.AppDelegate {
         NSApp.setActivationPolicy(.regular)
         // Always dark: the window is black (see Theme).
         NSApp.appearance = NSAppearance(named: .darkAqua)
+        // Yomi has tabs of its own.
+        NSWindow.allowsAutomaticWindowTabbing = false
         NSApp.mainMenu = MainMenu.build()
 
-        let controller = MainWindowController(workspace: workspace)
-        windowController = controller
-        controller.layoutDefaults = .standard
-        controller.showWindow(nil)
+        windows.layoutDefaults = .standard
+        let root = initialRoot ?? Workspace.lastRoot
+        if let root { workspace.open(root: root) }
+        windows.restoreLayout()
         NSApp.activate()
-
-        if let root = initialRoot ?? Workspace.lastRoot {
-            workspace.open(root: root)
-            controller.restoreLayout()
-        } else {
-            openFolder(nil)
-        }
+        if root == nil { openFolder(nil) }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationWillResignActive(_ notification: Notification) {
-        windowController?.saveLayout()
+        windows.saveLayout()
         workspace.flushDocuments()
     }
 
-    func applicationWillTerminate(_ notification: Notification) {
-        // Before Neovim quits, which changes its tabs.
-        windowController?.saveLayout()
-        windowController?.layoutDefaults = nil
-        workspace.flushDocuments()
-        // Neovim saves its buffers first, so the final commit includes them.
-        windowController?.panes.neovims.stopAll()
-        windowController?.git.commitBeforeQuit()
+    func applicationWillTerminate(_ notification: Notification) { windows.stop() }
+
+    /// The Dock icon was clicked. All the windows may be closed with only
+    /// Settings open.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        guard windows.all.isEmpty else { return true }
+        windows.restoreLayout()
+        return false
+    }
+
+    @objc func newWindow(_ sender: Any?) {
+        if windows.all.isEmpty { windows.restoreLayout() } else { windows.open(from: windows.front) }
     }
 
     @objc func showSettings(_ sender: Any?) {
@@ -67,22 +67,14 @@ final class AppDelegate: GhosttyUI.AppDelegate {
         panel.message = "Choose the folder that holds your notes."
         panel.directoryURL = workspace.root
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        open(root: url)
-    }
-
-    func open(root: URL) {
-        workspace.flushDocuments()
-        windowController?.saveLayout()
-        windowController?.rootDidChange()
-        workspace.open(root: root)
-        windowController?.restoreLayout()
+        windows.open(root: url)
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
         guard let url = urls.first else { return }
         var isDir: ObjCBool = false
         if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
-            open(root: url)
+            windows.open(root: url)
         }
     }
 }
@@ -111,6 +103,7 @@ enum MainMenu {
 
         let file = submenu(in: main, title: "File")
         file.addItem(withTitle: "New Tab", action: #selector(MainWindowController.newTab(_:)), keyEquivalent: "t")
+        file.addItem(item("New Window", #selector(AppDelegate.newWindow(_:)), "n", [.command, .option]))
         file.addItem(withTitle: "New Note", action: #selector(MainWindowController.newNote(_:)), keyEquivalent: "n")
         file.addItem(withTitle: "New Plain Text Note", action: #selector(MainWindowController.newPlainTextNote(_:)), keyEquivalent: "")
         file.addItem(withTitle: "New Rich Text Note", action: #selector(MainWindowController.newRichTextNote(_:)), keyEquivalent: "")
@@ -192,6 +185,8 @@ enum MainMenu {
         window.addItem(.separator())
         window.addItem(item("Show Previous Tab", #selector(MainWindowController.selectPreviousTab(_:)), "[", [.command, .shift]))
         window.addItem(item("Show Next Tab", #selector(MainWindowController.selectNextTab(_:)), "]", [.command, .shift]))
+        window.addItem(.separator())
+        window.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
         NSApp.windowsMenu = window
 
         return main

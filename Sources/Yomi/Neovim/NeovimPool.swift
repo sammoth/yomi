@@ -1,6 +1,6 @@
 import AppKit
 
-/// The window's Neovims. A tab takes one while it shows Neovim and gives it
+/// The Neovims, shared by every window. A tab takes one while it shows Neovim and gives it
 /// back after, still running with its buffers, for whichever tab wants one
 /// next. So there's normally one, and more only while several tabs show
 /// Neovim at the same time.
@@ -9,6 +9,9 @@ final class NeovimPool {
     private var all: [NeovimController] = []
     private(set) var idle: [NeovimController] = []
     private var checkTimeScheduled = false
+    /// The latest request by a tab to have a note in Neovim. Answers to
+    /// earlier ones are ignored.
+    var request = 0
 
     func take() -> NeovimController {
         if let controller = idle.popLast() { return controller }

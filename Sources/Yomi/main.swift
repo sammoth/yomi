@@ -68,15 +68,20 @@ enum Snapshot {
         // captures blank. YOMI_TITLED=1 shows the title bar and toolbar instead.
         let style: NSWindow.StyleMask = env["YOMI_TITLED"] != nil
             ? [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView] : [.borderless]
-        let window = OffscreenWindow(contentRect: frame, styleMask: style, backing: .buffered, defer: false)
         // The app is always dark (as AppDelegate sets it).
-        window.appearance = NSAppearance(named: .darkAqua)
-        app.appearance = window.appearance
+        app.appearance = NSAppearance(named: .darkAqua)
         let workspace = Workspace()
-        let controller = MainWindowController(workspace: workspace, window: window)
-        window.setFrame(frame, display: true)
-        window.orderBack(nil)
+        let windows = AppWindows(workspace: workspace)
+        windows.makeWindow = {
+            let window = OffscreenWindow(contentRect: frame, styleMask: style, backing: .buffered, defer: false)
+            window.appearance = app.appearance
+            window.setFrame(frame, display: true)
+            return window
+        }
         workspace.open(root: root, remember: false)
+        windows.restoreLayout()
+        let controller = windows.all[0]
+        let window = controller.window!
         if let mode = env["YOMI_SIDEBAR"] {
             controller.sidebar.show(mode == "tree" ? .tree : .list, remember: false)
         }
@@ -87,7 +92,7 @@ enum Snapshot {
         }
 
         after(1.0) {
-            if let steps = env["YOMI_DO"] { PaneScript(controller: controller, window: window).run(steps) }
+            if let steps = env["YOMI_DO"] { PaneScript(windows: windows).run(steps) }
             if let query = env["YOMI_SEARCH"] { controller.sidebar.setSearch(query) }
             if env["YOMI_RESULTS"] != nil {
                 after(0.3) { controller.showSearchResults(nil) }
@@ -270,6 +275,9 @@ enum Snapshot {
                     }
                 }
                 after(2.0 + (Double(env["YOMI_WAIT"] ?? "") ?? 0)) {
+                    // The one in front by now.
+                    let controller = windows.all.first { $0.window === OffscreenWindow.key } ?? windows.all.last ?? controller
+                    let window = controller.window!
                     if env["YOMI_DEBUG"] != nil {
                         let textView = controller.content.current.flatMap { SearchHighlight.findTextView(in: $0.view) }
                         if let session = controller.neovim?.session {
@@ -303,8 +311,8 @@ enum Snapshot {
                     @MainActor func finish() {
                         try? rep.representation(using: .png, properties: [:])?.write(to: output)
                         workspace.flushDocuments()
-                        controller.panes.neovims.stopAll()
-                        controller.git.commitBeforeQuit()
+                        windows.neovims.stopAll()
+                        windows.git.commitBeforeQuit()
                         exit(0)
                     }
                     var remaining = webViews.count
@@ -342,9 +350,24 @@ enum Snapshot {
 
 /// A titled window that stays where it's put, even off every screen.
 final class OffscreenWindow: NSWindow {
+    /// The last one brought to the front.
+    static weak var key: NSWindow?
+
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
     /// Simulated clicks act as in the active app, instead of only activating it.
-    override var isKeyWindow: Bool { ProcessInfo.processInfo.environment["YOMI_DO"] != nil }
+    override var isKeyWindow: Bool { ProcessInfo.processInfo.environment["YOMI_DO"] != nil && Self.key === self }
+    override func makeKeyAndOrderFront(_ sender: Any?) {
+        let old = Self.key
+        Self.key = self
+        if old !== self, let old { NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: old) }
+        orderFront(sender)
+    }
+    // AppKit's own would move it onto a screen.
+    override func setFrame(from descriptor: NSWindow.PersistableFrameDescriptor) {
+        let numbers = descriptor.split(separator: " ").compactMap { Double($0) }
+        setFrame(NSRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3]), display: true)
+    }
+    override func cascadeTopLeft(from point: NSPoint) -> NSPoint { NSPoint(x: frame.minX + 28, y: frame.maxY - 28) }
 }
 
 
@@ -354,6 +377,7 @@ final class OffscreenWindow: NSWindow {
 ///   dragout right|down (the tab, to its pane's edge), close, blank (new empty tab), focus (the editor), nvim (⌘E)
 ///   caret <line>:<column>, type <text>, undo, redo, keys <text> (into Neovim)
 ///   relaunch [layout]          save the layout, close everything, restore it (or the JSON given)
+///   newwindow [path], window <n> (to the front), closewindow
 ///   press <key>                such as cmd+opt+left, return, cmd+p
 ///   click <x>,<y>              what's at a point (from the top left), and a click there
 ///   finder|side <x>,<y>|<path> a file dropped at a point, from Finder or from the sidebar
@@ -361,14 +385,16 @@ final class OffscreenWindow: NSWindow {
 ///   wait, log
 @MainActor
 struct PaneScript {
-    let controller: MainWindowController
-    let window: NSWindow
+    let windows: AppWindows
+    /// The window in front, which the steps are done in.
+    private var controller: MainWindowController { windows.all.first { $0.window === OffscreenWindow.key } ?? windows.all.last! }
+    private var window: NSWindow { controller.window! }
 
     func run(_ script: String) {
         for (i, step) in script.split(separator: ";").enumerated() {
             let parts = step.trimmingCharacters(in: .whitespaces).split(separator: " ", maxSplits: 1).map(String.init)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.7 * Double(i + 1)) {
-                MainActor.assumeIsolated { perform(parts[0], parts.count > 1 ? parts[1] : "") }
+                MainActor.assumeIsolated { if !windows.all.isEmpty { perform(parts[0], parts.count > 1 ? parts[1] : "") } }
             }
         }
     }
@@ -394,6 +420,19 @@ struct PaneScript {
             }
         case "close": controller.closeTab(nil)
         case "dragout": controller.panes.moveActiveTabToNewPane(argument == "down" ? .vertical : .horizontal)
+        case "newwindow": windows.open(argument.isEmpty ? nil : url(argument), from: controller)
+        case "window": windows.all[Int(argument)! - 1].window?.makeKeyAndOrderFront(nil)
+        case "closewindow":
+            let (closing, count) = (controller, windows.all.count)
+            closing.close()
+            OffscreenWindow.key = windows.front?.window
+            let name = "window \(count)"
+            weak let (released, panes) = (closing, closing.panes)
+            for delay in [0.5, 3] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                    MainActor.assumeIsolated { NSLog("Yomi do: closed \(name) after \(delay) s: released=\(released == nil) panes released=\(panes == nil)") }
+                }
+            }
         case "press":
             // Such as cmd+opt+left: to the window, then the menus.
             var names = argument.split(separator: "+").map(String.init)
@@ -419,19 +458,16 @@ struct PaneScript {
         case "relaunch":
             // Closes everything and puts it back, as quitting and opening does.
             let defaults = MemoryDefaults()
-            controller.layoutDefaults = defaults
-            controller.saveLayout()
+            windows.layoutDefaults = defaults
+            windows.saveLayout()
             let root = controller.workspace.root!
-            if !argument.isEmpty { defaults.values["layouts"] = [root.path: Data(argument.utf8)] }
             let saved = (defaults.values["layouts"] as? [String: Data])?[root.path]
             NSLog("Yomi do: layout \(saved.flatMap { String(data: $0, encoding: .utf8) } ?? "none")")
-            controller.layoutDefaults = nil
-            controller.rootDidChange()
-            controller.layoutDefaults = defaults
+            if !argument.isEmpty { defaults.values["layouts"] = [root.path: Data(argument.utf8)]; defaults.isLocked = true }
             let start = Date()
-            controller.restoreLayout()
+            windows.open(root: root, remember: false)
             NSLog("Yomi do: restored in \(Int(Date().timeIntervalSince(start) * 1000)) ms")
-            controller.layoutDefaults = nil
+            windows.layoutDefaults = nil
         case "blank": controller.newTab(nil)
         case "focus": controller.content.focusCurrentEditor()
         case "nvim": controller.toggleNeovim(nil)
@@ -485,7 +521,13 @@ struct PaneScript {
     }
 
     private func log() {
+        for (i, controller) in windows.all.enumerated() { log(controller, name: "window \(i + 1)") }
+    }
+
+    private func log(_ controller: MainWindowController, name: String) {
         let panes = controller.panes
+        let window = controller.window!
+        if windows.all.count > 1 { NSLog("Yomi do:   \(name)\(window === OffscreenWindow.key ? " in front" : "") frame=\(window.frame)") }
         for content in panes.all {
             let textView = content.current.flatMap { SearchHighlight.findTextView(in: $0.view) }
             let caret = textView.map { "\(TextCaret.of($0))" } ?? "-"
@@ -501,8 +543,9 @@ struct PaneScript {
 /// Settings kept in memory, so tests leave the real ones alone.
 private final class MemoryDefaults: UserDefaults {
     var values: [String: Any] = [:]
+    var isLocked = false
     override func dictionary(forKey key: String) -> [String: Any]? { values[key] as? [String: Any] }
-    override func set(_ value: Any?, forKey key: String) { values[key] = value }
+    override func set(_ value: Any?, forKey key: String) { if !isLocked { values[key] = value } }
 }
 
 /// A file being dragged, for PaneScript.

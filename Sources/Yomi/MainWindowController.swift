@@ -1,9 +1,11 @@
 import AppKit
 import YomiCore
 
-/// The single window: note list on the left, tabs and panes on the right.
+/// A window: note list on the left, tabs and panes on the right.
 @MainActor
 final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindowDelegate, FileActions, NSMenuItemValidation {
+    /// All of them, this one included.
+    private let windows: AppWindows
     let workspace: Workspace
     let sidebar: SidebarViewController
     let panes: PanesController
@@ -16,11 +18,12 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     let git: AutoCommitter
     private var statusTimer: Timer?
 
-    init(workspace: Workspace, window: NSWindow? = nil) {
-        self.workspace = workspace
-        git = AutoCommitter(workspace: workspace)
+    init(windows: AppWindows, window: NSWindow? = nil) {
+        self.windows = windows
+        workspace = windows.workspace
+        git = windows.git
         sidebar = SidebarViewController(workspace: workspace)
-        panes = PanesController(workspace: workspace)
+        panes = PanesController(windows: windows)
 
         let isNormalWindow = window == nil
         let window = window ?? NSWindow(
@@ -46,7 +49,10 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         split.addSplitViewItem(contentItem)
         if isNormalWindow { split.splitView.autosaveName = "YomiSplit" }
 
+        // This shrinks the window to its content's smallest size.
+        let frame = window.frame
         window.contentViewController = split
+        window.setFrame(frame, display: false)
         window.delegate = self
         window.backgroundColor = Theme.background
         window.isOpaque = true
@@ -60,9 +66,11 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
         window.toolbar = toolbar
+        window.isReleasedWhenClosed = false
         if isNormalWindow {
+            window.center()
+            // One window at a time has the name; the others aren't placed by it.
             window.setFrameAutosaveName("YomiMain")
-            if window.frame.width < 600 { window.setContentSize(NSSize(width: 1100, height: 760)); window.center() }
         }
 
         sidebar.onSelect = { [weak self] url in self?.panes.open(url) }
@@ -70,7 +78,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         sidebar.onSearch = { [weak self] terms, hits in self?.searchChanged(terms, hits) }
         sidebar.onShowAllResults = { [weak self] in self?.showSearchResults(nil) }
         panes.onChange = { [weak self] in self?.activeTabChanged() }
-        panes.onLayoutChange = { [weak self] in self?.layoutChanged() }
+        panes.onLayoutChange = { [weak self] in self?.windows.layoutChanged() }
         panes.onLeftNote = { [weak self] in self?.git.commitNow() }
         NotificationCenter.default.addObserver(self, selector: #selector(workspaceDidChange),
                                                name: Workspace.didChange, object: workspace)
@@ -84,6 +92,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         statusTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.gitStateChanged() }
         }
+        // For a window opened later on, the folder has been read already.
+        if workspace.snapshot != nil { sidebar.reload() }
+        gitStateChanged()
         updateTitle()
     }
 
@@ -149,34 +160,46 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     // MARK: Layout
 
-    /// Where to keep the panes and tabs for the next launch; nil doesn't.
-    var layoutDefaults: UserDefaults?
-    private var layoutTimer: Timer?
-    private static let layoutsKey = "layouts"
-
-    /// Saves soon, once for many changes together.
-    private func layoutChanged() {
-        guard layoutDefaults != nil else { return }
-        layoutTimer?.invalidate()
-        layoutTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { self?.saveLayout() }
-        }
+    /// This window, to open again later.
+    func saved(in root: URL) -> SavedWindow {
+        let isHidden = split.splitViewItems[0].isCollapsed
+        return .init(layout: panes.layout(in: root), frame: normalFrame, sidebarWidth: isHidden ? nil : sidebar.view.frame.width,
+                     isSidebarHidden: isHidden, showsFolders: sidebar.mode == .tree)
     }
 
-    /// Each notes folder has its own.
-    func saveLayout() {
-        layoutTimer?.invalidate()
-        guard let layoutDefaults, let root = workspace.root else { return }
-        var layouts = layoutDefaults.dictionary(forKey: Self.layoutsKey) ?? [:]
-        layouts[root.path] = panes.layout(in: root).flatMap { try? JSONEncoder().encode($0) }
-        layoutDefaults.set(layouts, forKey: Self.layoutsKey)
+    /// Everything but the panes, which want the window on screen first.
+    func restoreWindow(_ saved: SavedWindow) {
+        if let frame = saved.frame { window?.setFrame(from: frame) }
+        window?.layoutIfNeeded()
+        split.splitViewItems[0].isCollapsed = saved.isSidebarHidden
+        if let width = saved.sidebarWidth { split.splitView.setPosition(width, ofDividerAt: 0) }
+        sidebar.show(saved.showsFolders ? .tree : .list, remember: false)
     }
 
-    func restoreLayout() {
-        guard let root = workspace.root,
-              let data = layoutDefaults?.dictionary(forKey: Self.layoutsKey)?[root.path] as? Data,
-              let layout = try? JSONDecoder().decode(SavedLayout.self, from: data) else { return }
-        panes.restore(layout, in: root)
+    /// The frame before full screen, while in it.
+    private var frameBeforeFullScreen: String?
+    private var normalFrame: String? { frameBeforeFullScreen ?? window?.frameDescriptor }
+
+    func windowWillEnterFullScreen(_ notification: Notification) { frameBeforeFullScreen = window?.frameDescriptor }
+    func windowDidExitFullScreen(_ notification: Notification) { frameBeforeFullScreen = nil }
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) { frameBeforeFullScreen = nil }
+    func windowDidMove(_ notification: Notification) { windows.layoutChanged() }
+    func windowDidResize(_ notification: Notification) { windows.layoutChanged() }
+
+    /// The size of another window, a little down and to the right of it.
+    func placeBeside(_ other: MainWindowController) {
+        guard let window, let frame = other.normalFrame else { return }
+        window.setFrame(from: frame)
+        window.setFrameTopLeftPoint(window.cascadeTopLeft(from: .zero))
+    }
+
+    func windowWillClose(_ notification: Notification) { windows.closed(self) }
+
+    /// The window is closing for good.
+    func tearDown() {
+        statusTimer?.invalidate()
+        NotificationCenter.default.removeObserver(self)
+        panes.tearDown()
     }
 
     func rootDidChange() {
@@ -213,8 +236,13 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     func focusNote() { panes.focusActiveTab() }
 
+    func focusSidebar() {
+        panes.cancelFocus()
+        sidebar.focusNotes()
+    }
+
     /// Files shown lately, newest first; the open one is first.
-    private var recentPaths: [String] = []
+    var recentPaths: [String] = []
 
     /// Offers the notes shown lately, then the rest, newest first. The open
     /// one isn't among them, so Return goes back to the one before.
@@ -466,7 +494,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         perform {
             panes.flush()
             let renamed = try workspace.rename(url, to: name)
-            panes.followMove(from: url, to: renamed)
+            windows.followMove(from: url, to: renamed)
         }
     }
 
@@ -479,11 +507,12 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         perform {
             panes.flush()
             try workspace.trash(urls)
-            panes.closeTabs(on: urls)
+            windows.closeTabs(on: urls)
         }
     }
 
     func openInNewTab(_ url: URL) { open(url, in: .newTab) }
+    func openInNewWindow(_ url: URL) { windows.open(url, from: self) }
     func openToTheRight(_ url: URL) { open(url, in: .rightPane) }
 
     func reveal(_ url: URL) {
@@ -495,7 +524,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             panes.flush()
             for url in urls {
                 let moved = try workspace.transfer(url, into: folder, copy: copy)
-                if !copy { panes.followMove(from: url, to: moved) }
+                if !copy { windows.followMove(from: url, to: moved) }
             }
         }
     }

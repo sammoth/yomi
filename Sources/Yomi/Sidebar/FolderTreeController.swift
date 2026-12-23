@@ -363,6 +363,7 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         menu.removeAllItems()
         if let node = clickedNode, !node.isFolder {
             menu.addItem(withTitle: "Open in New Tab", action: #selector(openInNewTabClicked), keyEquivalent: "").target = self
+            menu.addItem(withTitle: "Open in New Window", action: #selector(openInNewWindowClicked), keyEquivalent: "").target = self
             menu.addItem(withTitle: "Open to the Right", action: #selector(openToTheRightClicked), keyEquivalent: "").target = self
             menu.addItem(.separator())
         }
@@ -379,6 +380,7 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
     }
 
     @objc private func openInNewTabClicked() { if let node = clickedNode { actions?.openInNewTab(node.url) } }
+    @objc private func openInNewWindowClicked() { if let node = clickedNode { actions?.openInNewWindow(node.url) } }
     @objc private func openToTheRightClicked() { if let node = clickedNode { actions?.openToTheRight(node.url) } }
     @objc private func newNoteClicked() { actions?.newNote(in: clickedFolder, kind: .markdown) }
     @objc private func newPlainTextClicked() { actions?.newNote(in: clickedFolder, kind: .plainText) }

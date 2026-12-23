@@ -29,4 +29,12 @@ import Testing
         #expect(pane("a", "b", "gone", selected: 2).filtered(keep) == pane("a", "b", selected: 1))
         #expect(pane("a", "b", "gone", selected: 0).filtered(keep) == pane("a", "b", selected: 0))
     }
+
+    @Test func windowsSurviveSaving() throws {
+        let windows = [SavedWindow(layout: pane("a.md"), frame: "0 0 800 600 0 0 1920 1080 ", sidebarWidth: 250, showsFolders: true),
+                       SavedWindow(layout: nil, isSidebarHidden: true)]
+        #expect(try SavedWindow.decode(JSONEncoder().encode(windows)) == windows)
+        #expect(try SavedWindow.decode(JSONEncoder().encode(pane("a.md"))) == [SavedWindow(layout: pane("a.md"))])
+        #expect(SavedWindow.decode(Data("nonsense".utf8)).isEmpty)
+    }
 }
