@@ -694,6 +694,14 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
         if destination == .newTab || destination == .rightPane { focusActiveTab() }
     }
 
+    func content(_ content: ContentViewController, preview url: URL, at place: NotePlace?, near point: NSPoint) -> LinkPreview? {
+        preview(url, at: place, near: point)
+    }
+
+    func preview(_ url: URL, line: Int? = nil, at place: NotePlace? = nil, near point: NSPoint) -> LinkPreview {
+        LinkPreview(url, line: line, at: place, workspace: workspace, in: view, near: view.convert(point, from: nil))
+    }
+
     // MARK: Keeping up with Bonsplit
 
     /// Brings everything else in line with Bonsplit's tabs and panes: drops

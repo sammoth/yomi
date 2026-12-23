@@ -23,6 +23,8 @@ protocol ContentHost: AnyObject {
     func content(_ content: ContentViewController, restore file: Comparison.File, in repository: GitRepository)
     /// The user followed a link, on `line` of the note if that's known.
     func content(_ content: ContentViewController, open url: URL, at place: NotePlace?, from line: Int?, in destination: PanesController.Destination)
+    /// The mouse is held down on a link, at a point in the window.
+    func content(_ content: ContentViewController, preview url: URL, at place: NotePlace?, near point: NSPoint) -> LinkPreview?
 }
 
 /// One tab: shows its file with the controller for that kind of file, or
@@ -53,6 +55,10 @@ final class ContentViewController: NSViewController {
         let controller = MarkdownEditorController(workspace: workspace)
         controller.model.onOpenLink = { [weak self] link, destination, line in self?.openLink(link, in: destination, from: line) }
         controller.model.opensLink = { [weak self] link in if case .file = self?.goal(of: link) { true } else { false } }
+        controller.model.onPreviewLink = { [weak self] link, point in
+            guard let self, case .file(let url, let place) = self.goal(of: link) else { return nil }
+            return self.host?.content(self, preview: url, at: place, near: point)
+        }
         return controller
     }()
     private lazy var plainText = PlainTextController(workspace: workspace)
@@ -257,7 +263,19 @@ final class ContentViewController: NSViewController {
         host?.contentChanged(self)
         shownPlace += 1
         if let spot { go(to: spot, in: url) } else if let place { show(place, in: url) }
+        if isPreview, place == nil, let line {
+            onceShown(url) { textView in
+                let text = textView.string as NSString
+                let start = SearchHighlight.lineStart(line, in: text)
+                var end = 0
+                text.getLineStart(nil, end: nil, contentsEnd: &end, for: NSRange(location: start, length: 0))
+                SearchHighlight.mark(NSRange(location: start, length: end - start), in: textView)
+            }
+        }
     }
+
+    /// It's in a `LinkPreview`, where what the link goes to stays marked.
+    var isPreview = false
 
     /// How the note is scrolled, and what's selected.
     var spot: SearchHighlight.Spot? {
@@ -280,6 +298,7 @@ final class ContentViewController: NSViewController {
             guard let number = self?.shownPlace,
                   let range = place.range(in: textView.string, isMarkdown: NoteKind(url: url) == .markdown) else { return }
             SearchHighlight.scroll(range, in: textView, toFraction: 0.25)
+            if self?.isPreview == true { return SearchHighlight.mark(range, in: textView) }
             SearchHighlight.flash(range, in: textView) { [weak self] in
                 if self?.shownPlace == number { self?.updateHighlights() }
             }

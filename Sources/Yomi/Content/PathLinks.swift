@@ -73,7 +73,9 @@ enum PathLinks {
     static func openTarget(at event: NSEvent, in textView: NSTextView) -> OpenTarget? {
         guard let (link, range) = link(at: event, in: textView), let model = model(of: textView) else { return nil }
         let line = line(of: range.location, in: textView)
-        return OpenTarget(id: [ObjectIdentifier(textView), range] as [AnyHashable]) { model.onOpenLink?(link, $0, line) }
+        var target = OpenTarget(id: [ObjectIdentifier(textView), range] as [AnyHashable], open: { model.onOpenLink?(link, $0, line) })
+        if model.opensLink?(link) == true { target.preview = { model.onPreviewLink?(link, $0) } }
+        return target
     }
 
     /// The last click for a menu. The engine doesn't say where its menu is for.

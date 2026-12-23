@@ -576,4 +576,5 @@ final class PanelOutlineView: NSOutlineView, OpensRows {
     }
 
     var rowOpener: ((Int) -> (@MainActor (PanesController.Destination) -> Void)?)?
+    var rowPreviewer: ((Int, NSPoint) -> LinkPreview?)?
 }

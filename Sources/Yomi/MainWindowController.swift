@@ -106,6 +106,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             isOpeningDiff = false
             showInPanel()
         }
+        panel.backlinks.onPreview = { [weak self] in self?.panes.preview($0, line: $1, near: $2) }
         panel.backlinks.onOpen = { [weak self] in self?.open($0, line: $1, in: $2) }
         panel.onModeChange = { [weak self] in
             self?.updatePanelSwitch()

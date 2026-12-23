@@ -539,6 +539,20 @@ struct PaneScript {
                 } else { NSApp.postEvent(event, atStart: true) }
             }
             if let down { NSApp.sendEvent(down) }
+        case "hold", "drag", "letgo":
+            // <x>,<y>: the mouse button goes down, moves, or up.
+            let numbers = argument.split(separator: ",").compactMap { Double($0) }
+            let type: NSEvent.EventType = step == "hold" ? .leftMouseDown : step == "drag" ? .leftMouseDragged : .leftMouseUp
+            func event(_ type: NSEvent.EventType) -> NSEvent? {
+                NSEvent.mouseEvent(with: type, location: NSPoint(x: numbers[0], y: window.contentView!.bounds.height - numbers[1]), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                   windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+            }
+            // A view that got it may wait for the button to go up, and the next steps with it.
+            let up = event(.leftMouseUp)!
+            let release = DispatchWorkItem { NSLog("Yomi do: \(argument) wasn't held on a link"); NSApp.postEvent(up, atStart: false) }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 1, execute: release)
+            event(type).map(NSApp.sendEvent)
+            release.cancel()
         case "webmenu":
             // <x>,<y>|<title>: the same in a web view.
             let numbers = pair[0].split(separator: ",").compactMap { Double($0) }

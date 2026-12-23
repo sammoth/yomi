@@ -89,6 +89,8 @@ final class MarkdownEditorModel: ObservableObject, TextDocumentObserver {
     var onOpenLink: ((String, PanesController.Destination, _ line: Int?) -> Void)?
     /// Whether it goes to a file here.
     var opensLink: ((String) -> Bool)?
+    /// Shows it near a point in the window.
+    var onPreviewLink: ((String, NSPoint) -> LinkPreview?)?
     var onError: ((Error) -> Void)?
 
     private let workspace: Workspace

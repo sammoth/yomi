@@ -20,6 +20,8 @@ struct OpenTarget {
     /// Tells it from others, between pressing the button and letting go.
     let id: AnyHashable
     let open: @MainActor (PanesController.Destination) -> Void
+    /// Shows what it opens, near a point in the window. Nil if it can't.
+    var preview: (@MainActor (NSPoint) -> LinkPreview?)?
 }
 
 /// A view with some in it.
@@ -33,19 +35,26 @@ protocol HasOpenTargets: NSView {
 protocol OpensRows: NSTableView, HasOpenTargets {
     /// Opens a row, if it's of the kind that does.
     var rowOpener: ((Int) -> (@MainActor (PanesController.Destination) -> Void)?)? { get }
+    var rowPreviewer: ((Int, NSPoint) -> LinkPreview?)? { get }
 }
 
 extension OpensRows {
+    var rowPreviewer: ((Int, NSPoint) -> LinkPreview?)? { nil }
+
     func openTarget(at event: NSEvent) -> OpenTarget? {
         let row = row(at: convert(event.locationInWindow, from: nil))
         guard row >= 0, let open = rowOpener?(row) else { return nil }
-        return OpenTarget(id: [ObjectIdentifier(self), row] as [AnyHashable], open: open)
+        return OpenTarget(id: [ObjectIdentifier(self), row] as [AnyHashable], open: open,
+                          preview: rowPreviewer.map { previewer in { previewer(row, $0) } })
     }
 }
 
 /// Clicks that open something elsewhere than in the current tab. They're
 /// taken before the views get them, which would select text or rows, or show
 /// a menu for ⌃. It counts when the button is let go where it was pressed.
+///
+/// Holding the button down on a link shows what it goes to. The view only gets
+/// the click once it's clear that it isn't that.
 @MainActor
 enum OpenClicks {
     private static var monitor: Any?
@@ -53,10 +62,63 @@ enum OpenClicks {
 
     static func start() {
         guard monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .otherMouseDown, .otherMouseUp]) { event in
-            MainActor.assumeIsolated { takes(event) } ? nil : event
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .otherMouseDown, .otherMouseUp]) { event in
+            MainActor.assumeIsolated { holds(event) || takes(event) } ? nil : event
+        }
+        // The button may be let go in another app.
+        NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { endHold() }
         }
     }
+
+    // MARK: Holding
+
+    private static let holdTime: TimeInterval = 0.45
+    /// The button is down on a link, and what's shown for it.
+    private static var held: (down: NSEvent, timer: Timer, preview: LinkPreview?)?
+    private static var isPassingOn = false
+
+    private static func endHold() {
+        held?.timer.invalidate()
+        held?.preview?.close()
+        held = nil
+    }
+
+    private static func holds(_ event: NSEvent) -> Bool {
+        switch event.type {
+        case .leftMouseDown:
+            endHold()
+            guard !isPassingOn, event.clickCount == 1, event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]),
+                  let preview = target(at: event)?.preview else { return false }
+            let timer = Timer(timeInterval: holdTime, repeats: false) { _ in
+                MainActor.assumeIsolated { held?.preview = preview(event.locationInWindow) }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            held = (event, timer, nil)
+            return true
+        case .leftMouseDragged, .leftMouseUp:
+            guard let held else { return false }
+            if held.preview != nil {
+                if event.type == .leftMouseUp { endHold() }
+                return true
+            }
+            let (from, to) = (held.down.locationInWindow, event.locationInWindow)
+            // Hands shake a little.
+            if event.type == .leftMouseDragged, hypot(to.x - from.x, to.y - from.y) < 4 { return true }
+            endHold()
+            // Views follow the mouse from the press on, taking the next
+            // events themselves.
+            NSApp.postEvent(event, atStart: true)
+            isPassingOn = true
+            NSApp.sendEvent(held.down)
+            isPassingOn = false
+            return true
+        default:
+            return false
+        }
+    }
+
+    // MARK: Opening elsewhere
 
     private static func takes(_ event: NSEvent) -> Bool {
         if event.type == .leftMouseDown || event.type == .otherMouseDown {

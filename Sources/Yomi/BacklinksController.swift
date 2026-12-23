@@ -50,6 +50,8 @@ final class BacklinksController: NSViewController, NSOutlineViewDataSource, NSOu
     private var isReloading = false
     /// A line was clicked.
     var onOpen: ((URL, _ line: Int?, PanesController.Destination) -> Void)?
+    /// The mouse is held down on one, at a point in the window.
+    var onPreview: ((URL, _ line: Int?, NSPoint) -> LinkPreview?)?
 
     private let nameLabel = NSTextField(labelWithString: "")
     private let messageLabel = NSTextField(wrappingLabelWithString: "")
@@ -81,6 +83,10 @@ final class BacklinksController: NSViewController, NSOutlineViewDataSource, NSOu
         outlineView.action = #selector(rowClicked)
         outlineView.onReturn = { [weak self] in self.map { $0.open($0.outlineView.selectedRow) } }
         outlineView.rowOpener = { [weak self] in self?.opener(of: $0) }
+        outlineView.rowPreviewer = { [weak self] in
+            guard let self, let row = outlineView.item(atRow: $0) as? Row, let url = row.url else { return nil }
+            return onPreview?(url, row.line, $1)
+        }
         let menu = NSMenu()
         menu.delegate = self
         outlineView.menu = menu

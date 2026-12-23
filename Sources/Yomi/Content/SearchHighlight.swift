@@ -54,26 +54,28 @@ enum SearchHighlight {
         return ranges.count
     }
 
+    /// Marks a range as if it had been searched for.
+    static func mark(_ range: NSRange, in textView: NSTextView, alpha: CGFloat = 1) {
+        let color = color.withAlphaComponent(color.alphaComponent * alpha)
+        if let layout = textView.textLayoutManager, let content = layout.textContentManager {
+            if let range = textRange(range, in: content) { layout.addRenderingAttribute(.backgroundColor, value: color, for: range) }
+        } else {
+            textView.layoutManager?.addTemporaryAttribute(.backgroundColor, value: color, forCharacterRange: range)
+        }
+        redraw(textView)
+    }
+
     /// Marks a range for a moment. `done` puts back what was highlighted before.
     static func flash(_ range: NSRange, in textView: NSTextView, then done: @escaping @MainActor () -> Void) {
         let length = (textView.string as NSString).length
-        func mark(_ alpha: CGFloat) {
-            // Its text changed.
-            guard (textView.string as NSString).length == length else { return }
-            let color = color.withAlphaComponent(color.alphaComponent * alpha)
-            if let layout = textView.textLayoutManager, let content = layout.textContentManager {
-                if let range = textRange(range, in: content) { layout.addRenderingAttribute(.backgroundColor, value: color, for: range) }
-            } else {
-                textView.layoutManager?.addTemporaryAttribute(.backgroundColor, value: color, forCharacterRange: range)
-            }
-            redraw(textView)
-        }
-        mark(1)
+        mark(range, in: textView)
         let hold = 1.5, steps = 6
         for step in 1...steps {
             DispatchQueue.main.asyncAfter(deadline: .now() + hold + Double(step) * 0.05) { [weak textView] in
                 MainActor.assumeIsolated {
-                    if textView == nil || step == steps { done() } else { mark(1 - CGFloat(step) / CGFloat(steps)) }
+                    guard let textView, step < steps else { done(); return }
+                    // Not if its text changed.
+                    if (textView.string as NSString).length == length { mark(range, in: textView, alpha: 1 - CGFloat(step) / CGFloat(steps)) }
                 }
             }
         }
