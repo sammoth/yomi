@@ -455,12 +455,43 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     @objc func newPlainTextNote(_ sender: Any?) { newNote(kind: .plainText) }
     @objc func newRichTextNote(_ sender: Any?) { newNote(kind: .richText) }
 
-    private func newNote(kind: Workspace.NewNoteKind) {
+    private func newNote(kind: Workspace.NewNoteKind) { newNote(in: folderForNewNote, kind: kind) }
+
+    /// Where a new note goes when no folder was asked for.
+    private var folderForNewNote: URL? {
         // Beside the active note, unless the list doesn't show that folder's.
         let beside = content.current?.fileURL.flatMap { url in
             sidebar.listedFolder.map { $0.relativePath(of: url) == nil } == true ? nil : url.deletingLastPathComponent()
         }
-        newNote(in: workspace.folderForNewNotes ?? sidebar.folderForNewItems ?? beside, kind: kind)
+        return workspace.folderForNewNotes ?? sidebar.folderForNewItems ?? beside
+    }
+
+    @objc func newNoteFromClipboard(_ sender: Any?) {
+        guard let folder = folderForNewNote ?? folderForNewItems, let copied = ClipboardNote.read() else { return NSSound.beep() }
+        perform {
+            let name = ClipboardNote.name()
+            var plain: String?
+            let url: URL
+            switch copied {
+            case .text(let text, let copied):
+                plain = copied
+                url = try workspace.createNote(in: folder, named: CopiedText.name(for: text) ?? name, text: text)
+            case .image(let data, let type):
+                let image = try workspace.attach(data, named: "\(name).\(type)", in: folder)
+                url = try workspace.createNote(in: folder, named: name, text: MarkdownLink.image(image, from: folder) + "\n")
+            case .files(let files):
+                let lines = try files.map { file in
+                    let file = workspace.contains(file) ? file : try workspace.attach(file, to: folder.appendingPathComponent(name))
+                    return NoteKind(url: file) == .image ? MarkdownLink.image(file, from: folder)
+                        : MarkdownLink.link(file.lastPathComponent, path: MarkdownLink.relativePath(of: file, from: folder), place: nil)
+                }
+                url = try workspace.createNote(in: folder, named: files.count == 1 ? files[0].deletingPathExtension().lastPathComponent : name,
+                                               text: lines.joined(separator: "\n\n") + "\n")
+            }
+            open(url)
+            content.focusCurrentEditor()
+            if let plain { (content.current as? MarkdownEditorController)?.letUndo(to: plain) }
+        }
     }
 
     @objc func newFolder(_ sender: Any?) {
@@ -626,6 +657,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         case #selector(toggleNeovim(_:)):
             item.state = content.isShowingNeovim ? .on : .off
             return !workspace.folders.isEmpty && content.search == nil && content.diff == nil
+        case #selector(newNoteFromClipboard(_:)):
+            return !workspace.folders.isEmpty && ClipboardNote.isAvailable
         case #selector(selectNumberedTab(_:)):
             return panes.hasTab(number: item.tag)
         case #selector(copyLinkToSelection(_:)), #selector(copyAsQuote(_:)):

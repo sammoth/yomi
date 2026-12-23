@@ -124,6 +124,7 @@ enum MainMenu {
         file.addItem(withTitle: "New Tab", action: #selector(MainWindowController.newTab(_:)), keyEquivalent: "t")
         file.addItem(item("New Window", #selector(AppDelegate.newWindow(_:)), "n", [.command, .option]))
         file.addItem(withTitle: "New Note", action: #selector(MainWindowController.newNote(_:)), keyEquivalent: "n")
+        file.addItem(item("New Note from Clipboard", #selector(MainWindowController.newNoteFromClipboard(_:)), "n", [.command, .control]))
         file.addItem(withTitle: "New Plain Text Note", action: #selector(MainWindowController.newPlainTextNote(_:)), keyEquivalent: "")
         file.addItem(withTitle: "New Rich Text Note", action: #selector(MainWindowController.newRichTextNote(_:)), keyEquivalent: "")
         file.addItem(item("New Folder", #selector(MainWindowController.newFolder(_:)), "n", [.command, .shift]))

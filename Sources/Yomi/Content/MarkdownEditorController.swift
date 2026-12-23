@@ -370,6 +370,43 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
         }
     }
 
+    /// Has the first undo in a new note leave this text instead.
+    func letUndo(to text: String) {
+        let url = model.url
+        whenReady { [weak self] in
+            guard let self, self.model.url == url, let textView = SearchHighlight.findTextView(in: self.view),
+                  Self.sameNote(textView.string, self.model.text) else { return }
+            guard let undoManager = textView.undoManager, undoManager.groupingLevel == 0 else { return }
+            // A step of its own, also if more is typed right away: its own
+            // groups stay open for a while.
+            textView.breakUndoCoalescing()
+            undoManager.groupsByEvent = false
+            undoManager.beginUndoGrouping()
+            self.registerUndo(to: text, of: url, in: textView)
+            undoManager.endUndoGrouping()
+            undoManager.groupsByEvent = true
+        }
+    }
+
+    /// The text view can't undo what replaces all its text while undoing, so
+    /// each of the two texts is put back by the step for it.
+    private func registerUndo(to text: String, of url: URL?, in textView: NSTextView) {
+        guard let undoManager = textView.undoManager else { return }
+        undoManager.registerUndo(withTarget: self) { [weak textView] controller in
+            guard let textView, controller.model.url == url, let storage = textView.textStorage else { return }
+            var now = storage.string
+            now.makeContiguousUTF8()
+            controller.registerUndo(to: now, of: url, in: textView)
+            undoManager.disableUndoRegistration()
+            defer { undoManager.enableUndoRegistration() }
+            let all = NSRange(location: 0, length: storage.length)
+            guard textView.shouldChangeText(in: all, replacementString: text) else { return }
+            storage.replaceCharacters(in: all, with: text)
+            textView.didChangeText()
+        }
+        undoManager.setActionName("Formatting")
+    }
+
     // MARK: Width
 
     /// In a pane narrower than the reading column, the text wraps to the

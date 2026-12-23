@@ -302,6 +302,14 @@ final class Workspace {
         return url
     }
 
+    /// A new markdown note with something in it already.
+    func createNote(in folder: URL, named name: String, text: String) throws -> URL {
+        let url = Self.uniqueURL(in: folder, name: Self.cleanName(name, fallback: "Untitled") + ".md")
+        try write(text, to: url)
+        rescan()
+        return url
+    }
+
     func createFolder(in folder: URL, named name: String) throws -> URL {
         let url = Self.uniqueURL(in: folder, name: Self.cleanName(name, fallback: "New Folder"))
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
@@ -402,8 +410,7 @@ final class Workspace {
     /// Copies a file into the note's attachments folder and returns the copy.
     /// A file that's already there, the same, isn't copied again.
     func attach(_ file: URL, to note: URL) throws -> URL {
-        let folder = note.deletingLastPathComponent().appendingPathComponent(Self.attachmentsFolder, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let folder = try makeAttachmentsFolder(in: note.deletingLastPathComponent())
         let name = MarkdownLink.linkableName(file.lastPathComponent)
         let existing = folder.appendingPathComponent(name)
         if FileManager.default.contentsEqual(atPath: file.path, andPath: existing.path) { return existing }
@@ -411,6 +418,20 @@ final class Workspace {
         try FileManager.default.copyItem(at: file, to: target)
         rescan()
         return target
+    }
+
+    /// Writes a new file in the attachments of the notes in `folder`.
+    func attach(_ data: Data, named name: String, in folder: URL) throws -> URL {
+        let target = Self.uniqueURL(in: try makeAttachmentsFolder(in: folder), name: name)
+        try data.write(to: target, options: .atomic)
+        rescan()
+        return target
+    }
+
+    private func makeAttachmentsFolder(in folder: URL) throws -> URL {
+        let attachments = folder.appendingPathComponent(Self.attachmentsFolder, isDirectory: true)
+        try FileManager.default.createDirectory(at: attachments, withIntermediateDirectories: true)
+        return attachments
     }
 
     func trash(_ urls: [URL]) throws {

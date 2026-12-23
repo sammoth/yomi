@@ -667,6 +667,23 @@ struct PaneScript {
         case "mv": try? FileManager.default.moveItem(atPath: pair[0], toPath: pair[1]); controller.workspace.folders.forEach { $0.checkAvailable() }
         case "transfer": controller.transfer([url(pair[0])], into: url(pair[1]), copy: false)
         case "newnote": controller.newNote(nil)
+        case "clip":
+            // <type>|<text>, more after |||; type is string, html, rtf or a file's path (as file, png or tiff). With its shortcut.
+            let board = NSPasteboard(name: .init("yomi-test-clip-\(getpid())"))
+            ClipboardNote.pasteboard = board
+            board.clearContents()
+            for part in argument.components(separatedBy: "|||") {
+                let pair = part.split(separator: "|", maxSplits: 1).map { $0.replacingOccurrences(of: "\\n", with: "\n").replacingOccurrences(of: "\\s", with: ";") }
+                switch pair[0] {
+                case "string": board.setString(pair[1], forType: .string)
+                case "html": board.setString(pair[1], forType: .html)
+                case "png", "tiff", "rtf":
+                    if let data = FileManager.default.contents(atPath: pair[1]) { board.setData(data, forType: ["png": .png, "tiff": .tiff][pair[0]] ?? .rtf) }
+                case "files": board.writeObjects(pair[1].split(separator: ",").map { NSURL(fileURLWithPath: String($0)) })
+                default: break
+                }
+            }
+            perform("press", "ctrl+cmd+n")
         case "link": NSLog("Yomi do: \((controller.content.current as? MarkdownEditorController).map { "\($0.model.link(to: url(pair[0]))) → \($0.model.target(ofLink: pair[1])?.url.path ?? "nothing")" } ?? "no note")")
         case "select":
             // Text, the last place that has it.
