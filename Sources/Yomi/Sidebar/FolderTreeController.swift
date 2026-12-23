@@ -97,6 +97,10 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
             if !urls.isEmpty { self.actions?.trash(urls) }
         }
         // Opens or closes a folder; a file is already open, so goes to it.
+        outlineView.middleClick.action = { [weak self] row in
+            guard let self, let node = self.outlineView.item(atRow: row) as? TreeNode, !node.isFolder else { return }
+            self.actions?.openInNewTab(node.url)
+        }
         outlineView.onReturn = { [weak self] in
             guard let self, let node = self.outlineView.item(atRow: self.outlineView.selectedRow) as? TreeNode else { return }
             guard node.isFolder else {

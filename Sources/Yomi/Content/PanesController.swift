@@ -40,6 +40,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
         bonsplit = BonsplitController(configuration: Self.configuration, tabDragTransferRegistry: windows.tabDrags)
         super.init(nibName: nil, bundle: nil)
         bonsplit.delegate = self
+        bonsplit.tabMiddleClickCapture = { AnyView(TabMiddleClick(action: $0)) }
         bonsplit.onExternalFileDrop = { [weak self] request in self?.drop(request) ?? false }
         bonsplit.onExternalTabDrop = { [weak self] request in self?.drop(request) ?? false }
         bonsplit.onTabDragEnd = { [weak self] tab, point in self?.tabDragEnded(tab, at: point) }

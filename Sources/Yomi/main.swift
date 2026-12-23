@@ -535,6 +535,20 @@ struct PaneScript {
                 } else { NSApp.postEvent(event, atStart: true) }
             }
             if let down { NSApp.sendEvent(down) }
+        case "middle":
+            // <x>,<y>, and |<x>,<y> to let go elsewhere.
+            for (type, place) in [(CGEventType.otherMouseDown, pair[0]), (.otherMouseUp, pair.last!)] {
+                let numbers = place.split(separator: ",").compactMap { Double($0) }
+                let point = NSPoint(x: numbers[0], y: window.contentView!.bounds.height - numbers[1])
+                guard let plain = NSEvent.mouseEvent(with: type == .otherMouseDown ? .otherMouseDown : .otherMouseUp, location: point, modifierFlags: [],
+                                                     timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                                     context: nil, eventNumber: 0, clickCount: 1, pressure: 1), let cg = plain.cgEvent else { continue }
+                // Which button can only be set there.
+                cg.setIntegerValueField(.mouseEventButtonNumber, value: 2)
+                guard let event = NSEvent(cgEvent: cg) else { continue }
+                NSLog("Yomi do: middle button=\(event.buttonNumber) at \(event.locationInWindow) in window=\(event.window === window)")
+                NSApp.sendEvent(event)
+            }
         case "finder", "side":
             // <x>,<y>|<path>: a file dragged from Finder or the sidebar, dropped there.
             let numbers = pair[0].split(separator: ",").compactMap { Double($0) }

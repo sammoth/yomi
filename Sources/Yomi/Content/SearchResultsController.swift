@@ -314,7 +314,9 @@ final class SearchResultsController: NSViewController, NoteContentController, WK
         decisionHandler(.cancel)
         let raw = url.absoluteString.dropFirst("yomi-result:".count)
         if let index = Int(raw), index < targets.count {
-            onOpen?(targets[index].0, targets[index].1, navigationAction.modifierFlags.contains(.command))
+            // WebKit's number for the middle button.
+            let isMiddle = navigationAction.buttonNumber == 4
+            onOpen?(targets[index].0, targets[index].1, isMiddle || navigationAction.modifierFlags.contains(.command))
         }
     }
 }

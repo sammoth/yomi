@@ -62,6 +62,7 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
             guard let self, self.notes.indices.contains(row) else { return }
             self.actions?.openInNewTab(self.notes[row].url)
         }
+        tableView.middleClick.action = tableView.onCommandClick
 
         let menu = NSMenu()
         menu.delegate = self
@@ -265,6 +266,16 @@ final class SidebarTableView: NSTableView {
     var onReturn: (() -> Void)?
     /// ⌘-click on a row: opens it in a new tab.
     var onCommandClick: ((Int) -> Void)?
+    /// Does the same.
+    var middleClick = RowMiddleClick()
+
+    override func otherMouseDown(with event: NSEvent) {
+        if !middleClick.down(event, in: self) { super.otherMouseDown(with: event) }
+    }
+
+    override func otherMouseUp(with event: NSEvent) {
+        if !middleClick.up(event, in: self) { super.otherMouseUp(with: event) }
+    }
 
     override func mouseDown(with event: NSEvent) {
         let row = row(at: convert(event.locationInWindow, from: nil))
@@ -290,6 +301,16 @@ final class SidebarTableView: NSTableView {
 final class SidebarOutlineView: NSOutlineView {
     var onTrash: (() -> Void)?
     var onReturn: (() -> Void)?
+    /// On a file: opens it in a new tab.
+    var middleClick = RowMiddleClick()
+
+    override func otherMouseDown(with event: NSEvent) {
+        if !middleClick.down(event, in: self) { super.otherMouseDown(with: event) }
+    }
+
+    override func otherMouseUp(with event: NSEvent) {
+        if !middleClick.up(event, in: self) { super.otherMouseUp(with: event) }
+    }
 
     override func keyDown(with event: NSEvent) {
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
