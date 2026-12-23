@@ -278,7 +278,7 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
         let (generation, limit) = (generation, limit)
         queue.async { [weak self] in
             let result = Result {
-                let changes = try repository.uncommittedChanges().filter { path == nil || $0.path == path }
+                let changes = try repository.uncommittedChanges().filter { path == nil ? !$0.isHidden : $0.path == path }
                 return (changes, try repository.history(of: path, limit: limit), try repository.upstream())
             }
             DispatchQueue.main.async {
@@ -288,7 +288,7 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
                     self.upstream = upstream
                     self.updateFooter()
                     self.hasMore = commits.count == limit
-                    let rows = Self.rows(changes, commits, isOneFile: path != nil)
+                    let rows = Self.rows(changes, commits.compactMap(\.shown), isOneFile: path != nil)
                     self.show(rows, for: source, name: name, message: rows.isEmpty ? "Nothing has been committed yet." : nil)
                 case .failure(let error):
                     self.hasMore = false

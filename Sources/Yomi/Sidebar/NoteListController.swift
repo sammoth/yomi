@@ -88,10 +88,13 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
 
     func reload() {
         _ = view
+        let pinned = workspace.snapshot?.pinnedInList ?? []
         notes = (workspace.snapshot?.entries(in: folder) ?? [])
             .filter { $0.kind.isNote && (searchHits == nil || searchHits?[$0.id] != nil) }
             .sorted {
                 if searchHits != nil { return searchRanks[$0.id] ?? .max < searchRanks[$1.id] ?? .max }
+                let isPinned = pinned.contains($0.id)
+                if isPinned != pinned.contains($1.id) { return isPinned }
                 if $0.modified != $1.modified { return $0.modified > $1.modified }
                 // Committed together.
                 return $0.title.localizedStandardCompare($1.title) == .orderedAscending
@@ -152,7 +155,7 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
         let entry = notes[row]
         // With one folder's notes there's no need to say which.
         cell.configure(with: entry, place: folder == nil ? workspace.place(of: entry) : entry.folderPath,
-                       color: folder == nil ? workspace.snapshot?.color(of: entry) : nil, snippet: searchHits?[entry.id]?.snippet, pattern: pattern)
+                       color: folder == nil ? workspace.snapshot?.color(of: entry) : nil, isPinned: workspace.isPinnedInList(entry), snippet: searchHits?[entry.id]?.snippet, pattern: pattern)
         return cell
     }
 
@@ -214,6 +217,8 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
         menu.addItem(.separator())
         addNewNoteItems(to: menu, suffix: " in \u{201C}\(workspace.place(of: entry).isEmpty ? workspace.folder(of: entry.url)?.name ?? "Notes" : workspace.place(of: entry))\u{201D}")
         menu.addItem(.separator())
+        let isPinned = workspace.isPinnedInList(entry)
+        menu.addItem(ActionMenuItem("Pin to Top of List", isOn: isPinned) { [weak self] in self?.actions?.setPinnedInList(!isPinned, entry) })
         menu.addItem(withTitle: "Rename…", action: #selector(renameClicked), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Show in Finder", action: #selector(revealClicked), keyEquivalent: "").target = self
         menu.addItem(.separator())
@@ -347,8 +352,8 @@ final class NoteCellView: NSTableCellView {
     required init?(coder: NSCoder) { fatalError() }
 
     /// While searching, `snippet` replaces the preview and matches are highlighted.
-    func configure(with entry: NoteEntry, place: String, color: FolderColor?, snippet: String? = nil, pattern: SearchPattern = .none) {
-        shown = (entry, snippet, pattern)
+    func configure(with entry: NoteEntry, place: String, color: FolderColor?, isPinned: Bool = false, snippet: String? = nil, pattern: SearchPattern = .none) {
+        shown = (entry, isPinned, snippet, pattern)
         applyText()
         let folder = place
         let date = Self.format(entry.modified)
@@ -364,15 +369,27 @@ final class NoteCellView: NSTableCellView {
         toolTip = place.isEmpty ? entry.relativePath : place + "/" + entry.url.lastPathComponent
     }
 
-    private var shown: (entry: NoteEntry, snippet: String?, pattern: SearchPattern)?
+    private var shown: (entry: NoteEntry, isPinned: Bool, snippet: String?, pattern: SearchPattern)?
+
+    private static let pin: NSAttributedString = {
+        let attachment = NSTextAttachment()
+        attachment.image = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: "Pinned")?
+            .withSymbolConfiguration(.init(pointSize: 9, weight: .regular).applying(.init(paletteColors: [NSColor(white: 1, alpha: 0.6)])))
+        let pin = NSMutableAttributedString(attachment: attachment)
+        pin.append(NSAttributedString(string: " "))
+        pin.addAttributes([.font: titleFont, .baselineOffset: 1], range: NSRange(location: 0, length: pin.length))
+        return pin
+    }()
 
     /// Title and preview, with search terms highlighted; the preview is
     /// brighter on a selected row.
     private func applyText() {
         guard let shown else { return }
         let selected = backgroundStyle == .emphasized
-        title.attributedStringValue = Self.highlighted(shown.entry.title, pattern: shown.pattern, font: Self.titleFont,
-                                                       color: Theme.text)
+        let name = NSMutableAttributedString(attributedString: Self.highlighted(shown.entry.title, pattern: shown.pattern, font: Self.titleFont,
+                                                                                color: Theme.text))
+        if shown.isPinned { name.insert(Self.pin, at: 0) }
+        title.attributedStringValue = name
         preview.attributedStringValue = Self.highlighted(Self.previewText(shown.entry, snippet: shown.snippet), pattern: shown.pattern,
                                                          font: Self.previewFont,
                                                          color: selected ? NSColor.white.withAlphaComponent(0.85) : .secondaryLabelColor,

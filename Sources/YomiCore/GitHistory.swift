@@ -1,5 +1,10 @@
 import Foundation
 
+extension GitRepository.Change {
+    /// A dotfile, or in a folder that's one. The app doesn't show those.
+    public var isHidden: Bool { path.split(separator: "/").contains { $0.hasPrefix(".") } }
+}
+
 extension GitRepository {
     public struct Commit: Equatable, Sendable, Identifiable {
         public let id: String
@@ -9,6 +14,13 @@ extension GitRepository {
         public let subject: String
         /// Empty for a merge. In a file's history, only that file's.
         public let changes: [Change]
+        /// Without the hidden files; nil if it changed nothing else.
+        public var shown: Commit? {
+            guard changes.contains(where: \.isHidden) else { return self }
+            let visible = changes.filter { !$0.isHidden }
+            return visible.isEmpty ? nil : .init(id: id, date: date, author: author, subject: subject, changes: visible, restored: restored)
+        }
+
         /// The version it put back, when that's what it did.
         public let restored: Version?
 

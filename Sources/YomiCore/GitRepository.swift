@@ -134,6 +134,10 @@ public struct GitRepository: Sendable {
             if case .renamed(let from) = change.kind { return "Rename \(from) to \(change.path)" }
             return "\(verb(change.kind)) \(change.path)"
         }
+        // Yomi's own files only when there's nothing else to say.
+        let others = changes.filter { !Pins.isPinsFile($0.path) }
+        if others.isEmpty, !changes.isEmpty { return "Change what\u{2019}s pinned" }
+        let changes = others
         if changes.count == 1 { return line(changes[0]) }
         let verbs = Set(changes.map { verb($0.kind) })
         let subject = verbs.count == 1

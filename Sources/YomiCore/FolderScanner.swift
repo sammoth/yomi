@@ -10,8 +10,10 @@ public struct FolderSnapshot: Sendable {
     public var folders: [String]
     /// Full text of notes, keyed by `NoteEntry.id`, for previews and search.
     public var texts: [String: String]
+    public var pins: Pins
 
-    public init(root: URL, entries: [NoteEntry] = [], folders: [String] = [], texts: [String: String] = [:]) {
+    public init(root: URL, entries: [NoteEntry] = [], folders: [String] = [], texts: [String: String] = [:], pins: Pins = .init()) {
+        self.pins = pins
         self.root = root
         self.entries = entries
         self.folders = folders
@@ -82,7 +84,7 @@ public final class FolderScanner: @unchecked Sendable {
         }
 
         cache = fresh
-        return FolderSnapshot(root: root, entries: entries, folders: folders.sorted(), texts: texts)
+        return FolderSnapshot(root: root, entries: entries, folders: folders.sorted(), texts: texts, pins: Pins.read(in: root, folders: folders))
     }
 
     static func read(_ url: URL, relative: String, modified: Date, size: Int) -> (entry: NoteEntry, text: String?) {

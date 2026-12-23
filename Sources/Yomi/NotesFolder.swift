@@ -96,7 +96,7 @@ final class NotesFolder {
             DispatchQueue.main.async {
                 guard let self, !self.isClosed else { return }
                 self.isScanning = false
-                let isSame = !isChanged && self.snapshot.map { $0.entries == result.entries && $0.folders == result.folders && $0.texts == result.texts } == true
+                let isSame = !isChanged && self.snapshot.map { $0.entries == result.entries && $0.folders == result.folders && $0.texts == result.texts && $0.pins == result.pins } == true
                     && self.isMissing == !isThere
                 self.snapshot = result
                 if isThere, self.isMissing { self.watch() }

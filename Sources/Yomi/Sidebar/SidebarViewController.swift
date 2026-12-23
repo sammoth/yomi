@@ -18,6 +18,8 @@ protocol FileActions: AnyObject {
     /// notes folders and files are copied in.
     func takeDropped(_ urls: [URL])
     func removeNotesFolder(_ folder: NotesFolder)
+    func setPinnedInList(_ isPinned: Bool, _ entry: NoteEntry)
+    func setPinnedInFolder(_ isPinned: Bool, _ url: URL)
 }
 
 /// The sidebar: a list of notes or a folder tree, switched from its header

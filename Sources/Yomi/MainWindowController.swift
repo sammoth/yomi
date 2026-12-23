@@ -743,6 +743,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     func removeNotesFolder(_ folder: NotesFolder) { windows.remove(folder) }
 
+    func setPinnedInList(_ isPinned: Bool, _ entry: NoteEntry) { perform { try workspace.setPinnedInList(isPinned, entry) } }
+    func setPinnedInFolder(_ isPinned: Bool, _ url: URL) { perform { try workspace.setPinnedInFolder(isPinned, url) } }
+
     func newFolder(in folder: URL?) {
         guard let folder = folder ?? folderForNewItems else { return }
         askForName(title: "New Folder", message: "Name for the new folder:", initial: "New Folder") { [weak self] name in

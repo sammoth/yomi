@@ -30,7 +30,7 @@ final class TreeNode: NSObject {
     override var hash: Int { path.hashValue }
 }
 
-/// Folders first, then files, each sorted the way Finder sorts names. With
+/// What's pinned first, then folders, then files, each sorted the way Finder sorts names. With
 /// several notes folders open, each is a row at the top level.
 @MainActor
 final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
@@ -162,8 +162,11 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         for (path, n) in fresh where n.notesFolder == nil {
             if let parent = fresh[(path as NSString).deletingLastPathComponent] { parent.children.append(n) } else { top.append(n) }
         }
+        let pinned = snapshot.pinnedInFolders
         func sort(_ list: inout [TreeNode]) {
             list.sort { a, b in
+                let isPinned = pinned.contains(a.path)
+                if isPinned != pinned.contains(b.path) { return isPinned }
                 if a.isFolder != b.isFolder { return a.isFolder }
                 return a.name.localizedStandardCompare(b.name) == .orderedAscending
             }
@@ -432,7 +435,10 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let node = item as? TreeNode else { return nil }
         let cell = outlineView.makeView(withIdentifier: TreeCellView.identifier, owner: nil) as? TreeCellView ?? TreeCellView()
-        cell.configure(with: node, marks: node.isFolder && workspace.isForNewNotes(node.url) ? [.newNotes] : [], pattern: pattern)
+        var marks: [TreeCellView.Mark] = []
+        if node.isFolder, workspace.isForNewNotes(node.url) { marks.append(.newNotes) }
+        if workspace.isPinnedInFolder(node.url) { marks.append(.pinned) }
+        cell.configure(with: node, marks: marks, pattern: pattern)
         return cell
     }
 
@@ -532,6 +538,8 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
             return
         }
         if node.isFolder { menu.addNewNotesItem(for: node.url, in: workspace) }
+        let isPinned = workspace.isPinnedInFolder(node.url)
+        menu.addItem(ActionMenuItem("Pin to Top of Folder", isOn: isPinned) { [weak self] in self?.actions?.setPinnedInFolder(!isPinned, node.url) })
         menu.addItem(withTitle: "Rename…", action: #selector(renameClicked), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Show in Finder", action: #selector(revealClicked), keyEquivalent: "").target = self
         menu.addItem(.separator())
@@ -606,11 +614,12 @@ final class TreeCellView: NSTableCellView {
 
     /// Shown small at the right.
     enum Mark: String {
-        case newNotes = "square.and.pencil"
+        case newNotes = "square.and.pencil", pinned = "pin.fill"
 
         var label: String {
             switch self {
             case .newNotes: "New notes go here"
+            case .pinned: "Pinned to the top of its folder"
             }
         }
     }

@@ -3,8 +3,8 @@ import CoreServices
 
 /// Recursive FSEvents watch on one folder. Calls `onChange` on the main
 /// queue with the paths that changed, batched by `latency`. Changes inside
-/// hidden folders (`.git`, `.obsidian`) are dropped, so commits don't cause
-/// rescans.
+/// hidden folders (`.git`, `.obsidian`) and to hidden files, except for pins,
+/// are dropped, so commits don't cause rescans.
 public final class FileWatcher {
     public let root: URL
     private var stream: FSEventStreamRef?
@@ -42,9 +42,15 @@ public final class FileWatcher {
         let visible = paths.filter { path in
             let path = Self.canonical(path)
             guard path.hasPrefix(rootPath) else { return true }
-            return !path.dropFirst(rootPath.count).split(separator: "/").contains { $0.hasPrefix(".") }
+            return !Self.isHidden(String(path.dropFirst(rootPath.count)))
         }
         if !visible.isEmpty { onChange(visible) }
+    }
+
+    /// Pins aren't shown, but what they do is.
+    static func isHidden(_ path: String) -> Bool {
+        let path = Pins.isPinsFile(path) ? (path as NSString).deletingLastPathComponent : path
+        return path.split(separator: "/").contains { $0.hasPrefix(".") }
     }
 
     /// FSEvents reports real paths (`/private/tmp/…`), while a resolved URL

@@ -45,6 +45,7 @@ final class Workspace {
         textDocuments.moved(from: old, to: new)
         storageDocuments.moved(from: old, to: new)
         if let path = newNotesPath, let moved = Self.path(path, movedFrom: old, to: new) { newNotesPath = moved }
+        movePins(from: old, to: new)
     }
 
     /// Where something is after a file or folder that it is, or is in, moved;
@@ -197,6 +198,37 @@ final class Workspace {
     func useForNewNotes(_ folder: URL?) {
         newNotesPath = folder.map { NotesFolder.resolved($0).path }
         contentChanged([])
+    }
+
+    // MARK: Pinning
+
+    func isPinnedInList(_ entry: NoteEntry) -> Bool { snapshot?.pinnedInList.contains(entry.id) ?? false }
+    func isPinnedInFolder(_ url: URL) -> Bool { snapshot?.pinnedInFolders.contains(url.path) ?? false }
+
+    /// To the top of the list of notes, or not any more.
+    func setPinnedInList(_ isPinned: Bool, _ entry: NoteEntry) throws {
+        guard let folder = folder(of: entry.url) else { return }
+        try Pins.setInList(isPinned, entry.relativePath, in: folder.url)
+        rescan()
+    }
+
+    /// To the top of the folder it's in, or not any more.
+    func setPinnedInFolder(_ isPinned: Bool, _ url: URL) throws {
+        try Pins.setInFolder(isPinned, url)
+        rescan()
+    }
+
+    /// After something moved, or is gone. A pin that's lost isn't worth
+    /// stopping for.
+    private func movePins(from old: URL, to new: URL?) {
+        func place(_ url: URL) -> (root: URL, path: String)? {
+            // The old one isn't there, so only its folder can be resolved.
+            let url = NotesFolder.resolved(url.deletingLastPathComponent()).appendingPathComponent(url.lastPathComponent)
+            guard let folder = folder(of: url), let path = folder.relativePath(of: url), !path.isEmpty else { return nil }
+            return (folder.url, path)
+        }
+        guard let from = place(old) else { return }
+        try? Pins.moved(from: from, to: new.flatMap(place))
     }
 
     private static let foldersKey = "rootPaths"
@@ -437,6 +469,7 @@ final class Workspace {
     func trash(_ urls: [URL]) throws {
         for url in urls {
             try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+            movePins(from: url, to: nil)
             if let path = newNotesPath, Self.path(path, movedFrom: url, to: url) != nil { newNotesPath = nil }
         }
         rescan()
