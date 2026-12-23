@@ -13,7 +13,7 @@ xcuserdata/
 .claude/.cc-writes/
 
 # Example notes library (local test data, not part of the app)
-Samples/
+Samples*/
 
 # Ghostty build output (scripts/build-ghostty.sh)
 Vendor/ghostty/.zig-cache/
