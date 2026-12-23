@@ -316,6 +316,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     }
     @objc func selectNextTab(_ sender: Any?) { panes.selectNextTab() }
     @objc func selectPreviousTab(_ sender: Any?) { panes.selectPreviousTab() }
+    @objc func selectNumberedTab(_ sender: NSMenuItem) { panes.selectTab(number: sender.tag) }
 
     /// The sidebar counts as the pane furthest left.
     @objc func focusPaneLeft(_ sender: Any?) {
@@ -624,6 +625,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         case #selector(toggleNeovim(_:)):
             item.state = content.isShowingNeovim ? .on : .off
             return !workspace.folders.isEmpty && content.search == nil && content.diff == nil
+        case #selector(selectNumberedTab(_:)):
+            return panes.hasTab(number: item.tag)
         case #selector(copyLinkToSelection(_:)), #selector(copyAsQuote(_:)):
             return content.hasPassage
         case #selector(commitChangesNow(_:)):

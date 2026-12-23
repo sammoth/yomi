@@ -3015,13 +3015,13 @@ final class BonsplitTests: XCTestCase {
         }
     }
 
-    func testTabControlShortcutHintPolicyDefaultsToShowingHoldHints() {
+    func testTabControlShortcutHintPolicyDefaultsToShowingHintsForControlOnly() {
         withShortcutHintDefaultsSuite { defaults in
             defaults.removeObject(forKey: TabControlShortcutHintPolicy.showHintsOnCommandHoldKey)
             defaults.removeObject(forKey: TabControlShortcutHintPolicy.showHintsOnControlHoldKey)
 
             XCTAssertEqual(TabControlShortcutHintPolicy.hintModifier(for: [.control], defaults: defaults)?.symbol, "⌃")
-            XCTAssertEqual(TabControlShortcutHintPolicy.hintModifier(for: [.command], defaults: defaults)?.symbol, "⌃")
+            XCTAssertNil(TabControlShortcutHintPolicy.hintModifier(for: [.command], defaults: defaults))
         }
     }
 

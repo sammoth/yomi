@@ -20,7 +20,7 @@ final class SearchResultsController: NSViewController, NoteContentController, WK
     private let searchField = SearchField()
     /// Says which note or folder a search is limited to; pressing it lifts that.
     private let noteButton = NSButton(title: "", target: nil, action: nil)
-    private var webView: WKWebView!
+    private var webView: LinkWebView!
     private(set) var targets: [(URL, Int)] = []
     /// The results on the page or on their way, to draw again when settings
     /// change.
@@ -50,7 +50,9 @@ final class SearchResultsController: NSViewController, NoteContentController, WK
     override func loadView() {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
-        webView = WKWebView(frame: .zero, configuration: config)
+        webView = LinkWebView(frame: .zero, configuration: config)
+        webView.isOwnPage = true
+        webView.onOpenLink = { [weak self] in self?.open($0, in: $1) }
         webView.navigationDelegate = self
         webView.setValue(false, forKey: "drawsBackground")
         webView.loadHTMLString(SearchResultsHTML.shell, baseURL: nil)
@@ -312,11 +314,12 @@ final class SearchResultsController: NSViewController, NoteContentController, WK
             return
         }
         decisionHandler(.cancel)
-        let raw = url.absoluteString.dropFirst("yomi-result:".count)
-        if let index = Int(raw), index < targets.count {
-            // WebKit's number for the middle button.
-            let isMiddle = navigationAction.buttonNumber == 4
-            onOpen?(targets[index].0, targets[index].1, .init(navigationAction.modifierFlags, isMiddle: isMiddle) ?? .currentTab)
-        }
+        // 4 is WebKit's number for the middle button.
+        open(url, in: .init(navigationAction.modifierFlags, isMiddle: navigationAction.buttonNumber == 4) ?? .currentTab)
+    }
+
+    private func open(_ link: URL, in destination: PanesController.Destination) {
+        guard link.scheme == "yomi-result", let index = Int(link.absoluteString.dropFirst("yomi-result:".count)), targets.indices.contains(index) else { return }
+        onOpen?(targets[index].0, targets[index].1, destination)
     }
 }

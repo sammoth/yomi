@@ -114,7 +114,7 @@ final class RichTextController: NSViewController, NoteContentController, NSTextV
 final class WebController: NSViewController, NoteContentController, WKNavigationDelegate {
     private(set) var fileURL: URL?
     private let workspace: Workspace
-    private var webView: WKWebView!
+    private var webView: LinkWebView!
     private var loadedDate: Date?
     /// A find to run once the page has loaded.
     private var pendingFind: String?
@@ -149,7 +149,8 @@ final class WebController: NSViewController, NoteContentController, WKNavigation
             """,
             injectionTime: .atDocumentStart, forMainFrameOnly: true)
         config.userContentController.addUserScript(colorScheme)
-        webView = WKWebView(frame: .zero, configuration: config)
+        webView = LinkWebView(frame: .zero, configuration: config)
+        webView.onOpenLink = { [weak self] in self?.open($0, in: $1) }
         webView.navigationDelegate = self
         webView.allowsMagnification = true
         webView.setValue(false, forKey: "drawsBackground")
@@ -240,14 +241,17 @@ final class WebController: NSViewController, NoteContentController, WKNavigation
                 decisionHandler(.allow)
                 return
             }
-            decisionHandler(.cancel)
-            if FileManager.default.fileExists(atPath: target.path) {
-                // 4 is WebKit's number for the middle button.
-                onOpenFile?(target, .init(action.modifierFlags, isMiddle: action.buttonNumber == 4) ?? .currentTab)
-            }
-        } else {
-            decisionHandler(.cancel)
+        }
+        decisionHandler(.cancel)
+        // 4 is WebKit's number for the middle button.
+        open(target, in: .init(action.modifierFlags, isMiddle: action.buttonNumber == 4) ?? .currentTab)
+    }
+
+    private func open(_ target: URL, in destination: PanesController.Destination) {
+        if !target.isFileURL {
             NSWorkspace.shared.open(target)
+        } else if FileManager.default.fileExists(atPath: target.path) {
+            onOpenFile?(target, destination)
         }
     }
 }

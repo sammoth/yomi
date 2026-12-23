@@ -3431,7 +3431,7 @@ enum TabControlShortcutHintPolicy {
     static let intentionalHoldDelay: TimeInterval = 0.30
     static let showHintsOnCommandHoldKey = "shortcutHintShowOnCommandHold"
     static let showHintsOnControlHoldKey = "shortcutHintShowOnControlHold"
-    static let defaultShowHintsOnCommandHold = true
+    static let defaultShowHintsOnCommandHold = false
     static let defaultShowHintsOnControlHold = true
 
     static func showHintsOnCommandHoldEnabled(defaults: UserDefaults = .standard) -> Bool {

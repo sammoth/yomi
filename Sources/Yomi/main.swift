@@ -475,7 +475,7 @@ struct PaneScript {
             guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
                                                windowNumber: window.windowNumber, context: nil, characters: characters,
                                                charactersIgnoringModifiers: characters, isARepeat: false, keyCode: special[key]?.0 ?? 0) else { break }
-            if !flags.contains(.command) { window.sendEvent(event) }
+            if flags.isDisjoint(with: [.command, .control]) { window.sendEvent(event) }
             else {
                 // The menu item's action goes straight to the window's
                 // controller: AppKit only looks for it in the key window.
@@ -484,7 +484,9 @@ struct PaneScript {
                 let item = NSApp.mainMenu.map(items)?.first { $0.keyEquivalent == characters && $0.keyEquivalentModifierMask == flags }
                 if let item, let action = item.action, controller.responds(to: action), controller.validateMenuItem(item) {
                     controller.perform(action, with: item)
-                } else if !window.performKeyEquivalent(with: event) { NSLog("Yomi do: \(argument) not taken") }
+                } else if !window.performKeyEquivalent(with: event) {
+                    if flags.contains(.command) { NSLog("Yomi do: \(argument) not taken") } else { window.sendEvent(event) }
+                }
             }
         case "relaunch":
             // Closes everything and puts it back, as quitting and opening does.
@@ -537,6 +539,14 @@ struct PaneScript {
                 } else { NSApp.postEvent(event, atStart: true) }
             }
             if let down { NSApp.sendEvent(down) }
+        case "webmenu":
+            // <x>,<y>|<title>: the same in a web view.
+            let numbers = pair[0].split(separator: ",").compactMap { Double($0) }
+            LinkWebView.choice = pair[1]
+            for type in [NSEvent.EventType.rightMouseDown, .rightMouseUp] {
+                NSEvent.mouseEvent(with: type, location: NSPoint(x: numbers[0], y: window.contentView!.bounds.height - numbers[1]), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                   windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1).map(NSApp.sendEvent)
+            }
         case "menu":
             // <x>,<y>, and |<title> to choose that: the menu for a right click, which isn't shown.
             let numbers = pair[0].split(separator: ",").compactMap { Double($0) }

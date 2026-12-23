@@ -216,6 +216,14 @@ enum MainMenu {
         window.addItem(.separator())
         window.addItem(item("Show Previous Tab", #selector(MainWindowController.selectPreviousTab(_:)), "[", [.command, .shift]))
         window.addItem(item("Show Next Tab", #selector(MainWindowController.selectNextTab(_:)), "]", [.command, .shift]))
+        let tabs = NSMenu(title: "Go to Tab")
+        window.addItem(withTitle: "Go to Tab", action: nil, keyEquivalent: "").submenu = tabs
+        // What the tab bar shows while ⌃ is held.
+        for number in 1...9 {
+            let tab = item(number == 9 ? "Last Tab" : "Tab \(number)", #selector(MainWindowController.selectNumberedTab(_:)), "\(number)", .control)
+            tab.tag = number
+            tabs.addItem(tab)
+        }
         window.addItem(withTitle: "Move Tab to New Window", action: #selector(MainWindowController.moveTabToNewWindow(_:)), keyEquivalent: "")
         window.addItem(.separator())
         window.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")

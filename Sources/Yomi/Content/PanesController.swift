@@ -386,6 +386,14 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
 
     func selectNextTab() { bonsplit.selectNextTab() }
     func selectPreviousTab() { bonsplit.selectPreviousTab() }
+
+    /// A tab of the focused pane, counted from 1; 9 is the last, as in browsers.
+    func selectTab(number: Int) { numberedTab(number).map(bonsplit.selectTab) }
+    func hasTab(number: Int) -> Bool { numberedTab(number) != nil }
+    private func numberedTab(_ number: Int) -> TabID? {
+        guard let tabs = bonsplit.focusedPaneId.map(bonsplit.tabIds(inPane:)) else { return nil }
+        return number == 9 ? tabs.last : tabs.indices.contains(number - 1) ? tabs[number - 1] : nil
+    }
     /// Focuses the pane in that direction; false if there's none.
     @discardableResult
     func focusPane(_ direction: NavigationDirection) -> Bool {
