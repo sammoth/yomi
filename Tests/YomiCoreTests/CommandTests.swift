@@ -25,6 +25,12 @@ import Testing
         #expect(try parse("list") == .run(.list(.init()), asJSON: false))
         #expect(try parse("list", "Work", "--json") == .run(.list(.init("Work")), asJSON: true))
         #expect(try parse("backlinks", "Plan") == .run(.backlinks("Plan"), asJSON: false))
+        var new = Command.New("Log")
+        (new.text, new.folder) = ("- a", "Work")
+        #expect(try parse("new", "Log", "--text", "- a", "--in", "Work") == .run(.new(new), asJSON: false))
+        #expect(try CommandLineCall.parse(["new", "-", "Log", "--in", "Work"]) { "- a" } == .run(.new(new), asJSON: false))
+        #expect(try parse("rename", "a", "b") == .run(.rename("a", to: "b"), asJSON: false))
+        #expect(try parse("move", "a", "b", "c") == .run(.move(["a", "b"], into: "c"), asJSON: false))
         #expect(try parse("current") == .run(.current, asJSON: false))
         var sized = Command.Open(note: "a")
         (sized.destination, sized.ratio) = (.down, 30)
@@ -33,7 +39,7 @@ import Testing
         for help in [["open", "-h"], ["help", "open"], ["open", "a", "--help"]] { #expect(try CommandLineCall.parse(help) == .help("open")) }
         #expect(CommandLineCall.help(for: nil).contains("\n  open        Open"))
         #expect(CommandLineCall.help(for: "open").contains("--ratio"))
-        for wrong in [["open"], ["open", "a", "b"], ["open", "a", "--sideways"], ["open", "a", "--text"], ["open", "a", "--tab", "--down"], ["fly"], ["current", "x"], ["search"], ["search", " "], ["search", "--regex", "("], ["search", "a", "--limit", "0"], ["list", "a", "b"], ["backlinks"], ["layout", "--replace"], ["layout", "a |"], ["--json"], ["current", "--text", "x"],
+        for wrong in [["open"], ["open", "a", "b"], ["open", "a", "--sideways"], ["open", "a", "--text"], ["open", "a", "--tab", "--down"], ["fly"], ["current", "x"], ["search"], ["search", " "], ["search", "--regex", "("], ["search", "a", "--limit", "0"], ["list", "a", "b"], ["backlinks"], ["new"], ["new", ""], ["new", "-"], ["new", "a", "-", "--text", "b"], ["rename", "a"], ["rename", "a", "b/c"], ["move", "a"], ["layout", "--replace"], ["layout", "a |"], ["--json"], ["current", "--text", "x"],
                       ["help", "fly"], ["open", "a", "--ratio", "30"], ["open", "a", "--down", "--ratio", "0"], ["open", "a", "--down", "--ratio", "x"]] {
             #expect(throws: CommandProblem.self) { try CommandLineCall.parse(wrong) }
         }

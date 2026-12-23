@@ -15,6 +15,21 @@ public enum Command: Codable, Equatable, Sendable {
     /// What links to a note.
     case backlinks(String)
 
+    case new(New)
+    /// A note or folder, and what to call it.
+    case rename(String, to: String)
+    /// Notes or folders, and the folder to put them in.
+    case move([String], into: String)
+
+    public struct New: Codable, Equatable, Sendable {
+        /// Nil to name it after its text.
+        public var title: String?
+        public var text = ""
+        public var folder: String?
+
+        public init(_ title: String?) { self.title = title }
+    }
+
     public struct Search: Codable, Equatable, Sendable {
         public var text: String
         public var mode = SearchQuery.Mode.words
@@ -63,9 +78,9 @@ public enum Command: Codable, Equatable, Sendable {
     /// Whether the app is started for it.
     public var startsApp: Bool {
         switch self {
-        case .open: true
+        case .open, .new: true
         case .layout(let layout): layout.plan != nil
-        case .current, .search, .list, .backlinks: false
+        case .current, .search, .list, .backlinks, .rename, .move: false
         }
     }
 }
@@ -219,6 +234,38 @@ public enum CommandLineCall: Equatable, Sendable {
             Prints each line with a link to the note as path:line: text. With --json,
             also the lines that mention its name without a link: linked, mentioned.
             """),
+        Guide(name: "new", summary: "Make a note, and print its path", details: """
+            Usage: yomi new [<title>] [-] [options]
+
+            Makes a markdown note in the folder for new notes, and prints its full path.
+            With - its text is read from the input. Without a title, it's named after its
+            text. It isn't opened: for that, give the path to yomi open.
+
+              --in <folder>   in this folder
+              --text <text>   with this text
+              --json          answer with the note and its path
+
+            Examples:
+              yomi new "Shopping list" --text "- eggs"
+              date | yomi new "Log" - --in Work/Inbox
+              yomi open "$(yomi new Ideas)"
+            """),
+        Guide(name: "rename", summary: "Rename a note or folder", details: """
+            Usage: yomi rename <note|folder> <new name> [--json]
+
+            Prints the new path. A note keeps its extension if the new name has none. Its
+            tabs and pins follow, but links to it in other notes aren't changed: see
+            yomi backlinks.
+            """),
+        Guide(name: "move", summary: "Move notes and folders to another folder", details: """
+            Usage: yomi move <note|folder>... <folder> [--json]
+
+            Prints the new paths. Tabs and pins follow, but links in notes aren't changed:
+            see yomi backlinks.
+
+            Example:
+              yomi move Ideas "Old plan" Work/Archive
+            """),
     ]
 
     public static func help(for command: String?) -> String {
@@ -307,6 +354,28 @@ public enum CommandLineCall: Equatable, Sendable {
             list.showsFolders = take("--folders")
             list.limit = try limit()
             command = .list(list)
+        case "new":
+            var texts = [values.removeValue(forKey: "--text")].compactMap { $0 }
+            if let dash = words.firstIndex(of: "-") {
+                words.remove(at: dash)
+                texts.append(input())
+            }
+            if texts.count > 1 { throw CommandProblem("Choose one of --text and -.") }
+            var new = Command.New(words.popFirst())
+            new.text = texts.first ?? ""
+            new.folder = values.removeValue(forKey: "--in")
+            if new.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? new.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                throw CommandProblem("yomi new needs a title or a text.")
+            }
+            command = .new(new)
+        case "rename":
+            let old = try one("a note and a new name"), name = try one("a new name")
+            if name.contains("/") { throw CommandProblem("A name can\u{2019}t have a / in it. To put it in another folder, use yomi move.") }
+            command = .rename(old, to: name)
+        case "move":
+            guard words.count > 1, let folder = words.popLast() else { throw CommandProblem("yomi move needs a note and a folder.") }
+            command = .move(Array(words), into: folder)
+            words = []
         case "backlinks": command = .backlinks(try one("a note"))
         case "layout":
             var layout = Command.Layout(try words.popFirst().map { try LayoutPlan($0 == "-" ? input() : $0) })

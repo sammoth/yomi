@@ -31,7 +31,7 @@ final class CommandServer {
                 // A program may have changed a file just before asking.
                 await update()
                 library = workspace.snapshot ?? library
-            case .open, .current, .layout: break
+            case .open, .current, .layout, .new, .rename, .move: break
             }
             switch request.command {
             case .open(let command): return try await reply(open(command, from: request.directory, in: library), to: request) { _ in "" }
@@ -51,6 +51,10 @@ final class CommandServer {
                 let links = try await backlinks(note, from: request.directory, in: library)
                 return try reply(links, to: request, remark: links.linked.isEmpty ? "No notes link to it."
                     + (links.mentioned.isEmpty ? "" : " Some mention it: see --json.") : nil) { $0.linked.map(\.text).joined(separator: "\n") }
+            case .new(let command): return try reply(await new(command, from: request.directory, in: library), to: request, text: \.path)
+            case .rename(let old, let name): return try reply(await rename(old, to: name, from: request.directory, in: library), to: request, text: \.path)
+            case .move(let notes, let folder):
+                return try reply(await move(notes, into: folder, from: request.directory, in: library), to: request) { $0.map(\.path).joined(separator: "\n") }
             case .current: return try reply(current(in: library), to: request, text: \.text)
             }
         } catch let failure as NoteAddress.Failure {
@@ -370,6 +374,80 @@ final class CommandServer {
             }
             return Links(linked: notes(found.linked), mentioned: notes(found.unlinked))
         }.value
+    }
+
+    // MARK: Making and moving
+
+    struct Made: Encodable {
+        let note, path: String
+    }
+
+    private func made(_ url: URL) -> Made { .init(note: address(of: url), path: url.path) }
+
+    /// A folder that isn't there may be new too.
+    private func newestFolder(_ text: String, from directory: String, in library: LibrarySnapshot) async throws -> URL {
+        if let url = try? NoteAddress.folder(text, from: directory, in: library) { return url }
+        await update()
+        return try folder(text, from: directory, in: workspace.snapshot ?? library)
+    }
+
+    private func new(_ command: Command.New, from directory: String, in library: LibrarySnapshot) async throws -> Made {
+        let folder: URL
+        if let place = command.folder {
+            folder = try await newestFolder(place, from: directory, in: library)
+        } else if let usual = workspace.folderForNewNotes {
+            folder = usual
+        } else if workspace.folders.count == 1 {
+            folder = workspace.folders[0].url
+        } else { throw CommandProblem("Yomi has no folder for new notes. Say where with --in, or choose one in Yomi\u{2019}s sidebar.") }
+        if let title = command.title {
+            // Another by that name would be "Title 2", which is easily missed.
+            let url = folder.appendingPathComponent(Workspace.cleanName(title, fallback: "Untitled") + ".md")
+            if FileManager.default.fileExists(atPath: url.path) { throw CommandProblem("There\u{2019}s already a note \(address(of: url)).") }
+        }
+        let title = command.title ?? CopiedText.name(for: command.text) ?? "Untitled"
+        return made(try workspace.createNote(in: folder, named: title, text: command.text))
+    }
+
+    /// A note, or else a folder, but not a whole notes folder.
+    private func item(_ text: String, from directory: String, in library: LibrarySnapshot) async throws -> URL {
+        do { return try await find(text, from: directory, in: library).url } catch NoteAddress.Failure.missing {}
+        guard let url = try? NoteAddress.folder(text, from: directory, in: workspace.snapshot ?? library) else {
+            throw CommandProblem("There\u{2019}s no note or folder \u{201C}\(text)\u{201D}.")
+        }
+        if workspace.folder(of: url)?.relativePath(of: url) == "" { throw CommandProblem("\(url.lastPathComponent) is a whole notes folder, which Yomi doesn\u{2019}t move or rename.") }
+        return url
+    }
+
+    private func rename(_ old: String, to name: String, from directory: String, in library: LibrarySnapshot) async throws -> Made {
+        let url = try await item(old, from: directory, in: library)
+        workspace.flushDocuments()
+        let renamed = try workspace.rename(url, to: name)
+        windows.followMove(from: url, to: renamed)
+        return made(renamed)
+    }
+
+    private func move(_ notes: [String], into folder: String, from directory: String, in library: LibrarySnapshot) async throws -> [Made] {
+        let folder = try await newestFolder(folder, from: directory, in: library)
+        // All are known to be there, and to fit, before any is moved.
+        var items: [URL] = []
+        for note in notes { items.append(try await item(note, from: directory, in: library)) }
+        for (i, url) in items.enumerated() {
+            let target = folder.appendingPathComponent(url.lastPathComponent)
+            if items[..<i].contains(where: { $0.lastPathComponent.lowercased() == url.lastPathComponent.lowercased() }) {
+                throw CommandProblem("Two of them are called \(url.lastPathComponent). Nothing was moved.")
+            }
+            if (folder.path + "/").hasPrefix(url.path + "/") { throw CommandProblem("\(address(of: url)) can\u{2019}t go in itself. Nothing was moved.") }
+            if target.path != url.path, FileManager.default.fileExists(atPath: target.path) {
+                throw CommandProblem("There\u{2019}s already a \(address(of: target)). Nothing was moved.")
+            }
+        }
+        workspace.flushDocuments()
+        return try items.map { url in
+            let moved = try workspace.transfer(url, into: folder, copy: false)
+            windows.followMove(from: url, to: moved)
+            return made(moved)
+        }
     }
 
     // MARK: What's open
