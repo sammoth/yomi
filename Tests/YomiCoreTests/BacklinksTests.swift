@@ -102,6 +102,20 @@ import Testing
         #expect(shown(find("Work/Budget.md", home, work).linked) == ["C.md:0 Work/Plan <Budget>"])
     }
 
+    @Test func usesOfSeveralFiles() {
+        let library = LibrarySnapshot([
+            folder("Home", ["attachments/My photo.png": "", "plan.pdf": "", "alone.png": "",
+                            "A.md": "x\n![[my photo.png|200]] ![[My photo.png]]\n[[plan.pdf#page=2]]", "B.md": "![A](images/My%20photo.png)",
+                            "C.md": "```\n![[My photo.png]]\n```\nMy photo.png `[[plan.pdf]]`", "D.md": "[plan](plan.pdf)"]),
+            folder("Work", ["plan.pdf": "", "E.md": "[[plan.pdf]] [[Home/plan.pdf]]"]),
+        ])
+        let files = library.entries.filter { !$0.kind.isNote }
+        let uses = Backlinks.uses(of: files, in: library).mapValues { $0.map { "\($0.entry.relativePath):\($0.line)" } }
+        #expect(uses == ["/n/Home/attachments/My photo.png": ["A.md:1", "B.md:0"], "/n/Home/plan.pdf": ["A.md:2", "D.md:0", "E.md:0"], "/n/Work/plan.pdf": ["E.md:0"]])
+        // The same as one at a time.
+        for file in files { #expect(Backlinks.find(to: file, in: library).linked.map(\.entry) == (Backlinks.uses(of: files, in: library)[file.id] ?? []).map(\.entry)) }
+    }
+
     @Test func mentions() {
         let found = find("Home/sea.md", folder([
             "sea.md": "# The sea around us",

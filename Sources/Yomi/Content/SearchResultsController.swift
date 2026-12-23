@@ -24,7 +24,7 @@ final class SearchResultsController: NSViewController, NoteContentController, WK
     private(set) var targets: [(URL, Int)] = []
     /// The results on the page or on their way, to draw again when settings
     /// change.
-    private var last: (hits: [NoteSearch.Hit], query: SearchQuery, pattern: SearchPattern, snapshot: LibrarySnapshot)?
+    private var last: (found: SearchRunner.Found, query: SearchQuery, pattern: SearchPattern, snapshot: LibrarySnapshot)?
     private var shellLoaded = false
     /// Rendered but not yet on the page (the shell is still loading).
     private var pendingBody: String?
@@ -171,8 +171,8 @@ final class SearchResultsController: NSViewController, NoteContentController, WK
         rendering = true
         searching = true
         let (query, pattern) = (query, pattern)
-        runner.run(pattern, note: query.note, folder: query.folder, in: snapshot) { [weak self] hits in
-            self?.show(hits, query: query, pattern: pattern, snapshot: snapshot)
+        runner.run(pattern, note: query.note, folder: query.folder, in: snapshot, findsUses: true) { [weak self] found in
+            self?.show(found, query: query, pattern: pattern, snapshot: snapshot)
         }
     }
 
@@ -231,10 +231,10 @@ final class SearchResultsController: NSViewController, NoteContentController, WK
 
     // MARK: Showing
 
-    private func show(_ hits: [NoteSearch.Hit], query: SearchQuery, pattern: SearchPattern, snapshot: LibrarySnapshot) {
-        last = (hits, query, pattern, snapshot)
+    private func show(_ found: SearchRunner.Found, query: SearchQuery, pattern: SearchPattern, snapshot: LibrarySnapshot) {
+        last = (found, query, pattern, snapshot)
         var page = SearchResultsHTML(query: query, pattern: pattern)
-        let body = page.body(hits: hits, snapshot: snapshot)
+        let body = page.body(hits: found.hits, uses: found.uses, snapshot: snapshot)
         targets = page.targets
         put(body)
     }
@@ -247,7 +247,7 @@ final class SearchResultsController: NSViewController, NoteContentController, WK
     }
 
     @objc private func settingsChanged() {
-        if let last { show(last.hits, query: last.query, pattern: last.pattern, snapshot: last.snapshot) }
+        if let last { show(last.found, query: last.query, pattern: last.pattern, snapshot: last.snapshot) }
     }
 
     private func renderPending() {

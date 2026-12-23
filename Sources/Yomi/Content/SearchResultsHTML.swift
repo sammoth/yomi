@@ -25,7 +25,7 @@ struct SearchResultsHTML {
     }
 
     /// The page body for `hits`.
-    mutating func body(hits: [NoteSearch.Hit], snapshot: LibrarySnapshot?) -> String {
+    mutating func body(hits: [NoteSearch.Hit], uses: [String: [Backlinks.Use]] = [:], snapshot: LibrarySnapshot?) -> String {
         let entries = Dictionary((snapshot?.entries ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         if let problem = pattern.problem { return "<h1 class=\"summary\">\(problem.message)</h1>" }
         // Said once if it goes for every term.
@@ -55,7 +55,7 @@ struct SearchResultsHTML {
             let numbered = entry.kind == .markdown || entry.kind == .plainText
             let excerpt = SearchExcerpt.make(text: text, matchLines: hit.lines, pattern: pattern, markdown: markdown)
             let fileText = snapshot?.fileTexts[hit.id]
-            out += section(entry: entry, hit: hit, excerpt: excerpt) { numbered ? String($0 + 1) : fileText?.page(ofLine: $0).map { "p. \($0)" } }
+            out += section(entry: entry, hit: hit, excerpt: excerpt, uses: uses[hit.id] ?? []) { numbered ? String($0 + 1) : fileText?.page(ofLine: $0).map { "p. \($0)" } }
             linesShown += excerpt.groups.reduce(0) { $0 + $1.lines.count }
         }
         if hits.count > Self.maxFiles || linesShown >= Self.maxLines {
@@ -64,7 +64,7 @@ struct SearchResultsHTML {
         return out
     }
 
-    private mutating func section(entry: NoteEntry, hit: NoteSearch.Hit, excerpt: SearchExcerpt,
+    private mutating func section(entry: NoteEntry, hit: NoteSearch.Hit, excerpt: SearchExcerpt, uses: [Backlinks.Use],
                                   number: (Int) -> String?) -> String {
         let first = hit.lines.first ?? 0
         var count = "\(hit.matchCount) \(hit.matchCount == 1 ? "match" : "matches")"
@@ -107,9 +107,21 @@ struct SearchResultsHTML {
             }
             out += "</div>"
         }
+        out += line(for: uses)
         if entry.kind == .image { out += "</div>" }
         out += "</div></section>"
         return out
+    }
+
+    /// The notes a picture or PDF is in, each opening at it.
+    private mutating func line(for uses: [Backlinks.Use]) -> String {
+        guard !uses.isEmpty else { return "" }
+        let shown = uses.count == 4 ? 4 : 3
+        var names: [String] = []
+        for use in uses.prefix(shown) { names.append("<a class=\"wl\" href=\"\(link(use.entry.url, use.line))\">\(Self.escape(use.entry.title))</a>") }
+        if uses.count > shown { names.append("\(uses.count - shown) more") }
+        let list = names.count == 1 ? names[0] : names.dropLast().joined(separator: ", ") + " and " + names.last!
+        return "<div class=\"use\">In \(list)</div>"
     }
 
     private mutating func row(_ line: SearchExcerpt.Line, url: URL, number: String?, markdown: Bool,
@@ -389,6 +401,10 @@ struct SearchResultsHTML {
     .thumb img { max-width: 180px; max-height: 120px; min-height: 24px; border-radius: 4px; border: 1px solid var(--sep); background: #fff; }
     .ruled .body.picture { padding-left: 54px; }
     .ruled .bare .body.picture { padding-bottom: 14px; }
+    .use { margin-top: 8px; font-size: 12px; line-height: 18px; color: var(--muted); }
+    .use a:hover { text-decoration: underline; }
+    .ruled .prose:not(.picture) .use { margin-left: 54px; }
+    .picture .use:first-child { margin-top: 0; }
     .picture .row { display: block; }
     .picture .ln { display: none; }
     .ruled .picture .group + .group::before { margin-left: 0; }

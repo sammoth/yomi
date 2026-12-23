@@ -45,13 +45,69 @@ public struct Backlinks: Sendable, Equatable {
                 if isLinked { found.linked.append(source) } else { found.unlinked.append(source) }
             }
         }
-        func isBefore(_ a: Source, _ b: Source) -> Bool {
-            a.entry.modified != b.entry.modified ? a.entry.modified > b.entry.modified : a.entry.id < b.entry.id
-        }
-        found.linked.sort(by: isBefore)
-        found.unlinked.sort(by: isBefore)
+        found.linked.sort { isBefore($0.entry, $1.entry) }
+        found.unlinked.sort { isBefore($0.entry, $1.entry) }
         return found
     }
+
+    /// A note that a file is in, or that links to it.
+    public struct Use: Sendable, Equatable {
+        public let entry: NoteEntry
+        /// Zero-based line of the first link.
+        public let line: Int
+    }
+
+    /// The notes that link to each of `files`, by its `NoteEntry.id`, newest
+    /// first. For many at once, unlike `find`, and without mentions.
+    public static func uses(of files: [NoteEntry], in snapshot: LibrarySnapshot) -> [String: [Use]] {
+        guard !files.isEmpty else { return [:] }
+        let ids = Set(files.map(\.id))
+        /// Finding where a link goes takes longer than seeing that it can't
+        /// be one of these.
+        func key(_ path: String) -> String {
+            (((path.removingPercentEncoding ?? path) as NSString).lastPathComponent as NSString).precomposedStringWithCanonicalMapping.lowercased()
+        }
+        let keys = Set(files.map { key($0.url.lastPathComponent) })
+        func isCandidate(_ piece: Piece) -> Bool {
+            func isOne(_ link: String) -> Bool {
+                let name = key(link).trimmingCharacters(in: .whitespaces)
+                return keys.contains(name) || name.contains { $0 == "#" || $0 == "?" } && keys.contains { name.hasPrefix($0) }
+            }
+            return switch piece.kind {
+            case .text, .code: false
+            case .wiki(let name, let end): isOne(name) || end.map(isOne) == true
+            case .path(let path, _): isOne(path)
+            }
+        }
+        var uses: [String: [Use]] = [:]
+        for folder in snapshot.folders {
+            let links = NoteLinks(snapshot: snapshot, root: folder.content.root)
+            let found = concurrently(folder.content.entries, { entry -> [(id: String, use: Use)]? in
+                guard entry.kind == .markdown, let text = snapshot.texts[entry.id], text.contains("[[") || text.contains("](") else { return nil }
+                let lines = text.components(separatedBy: "\n")
+                var found: [(id: String, use: Use)] = []
+                for (i, line) in lines.enumerated() where line.contains("[[") || line.contains("](") {
+                    for piece in pieces(of: line) where isCandidate(piece) {
+                        guard let id = destination(of: piece, from: entry, links), ids.contains(id) else { continue }
+                        found.append((id, Use(entry: entry, line: i)))
+                    }
+                }
+                if found.isEmpty { return nil }
+                let kinds = SearchExcerpt.classify(lines)
+                var seen: Set<String> = []
+                return found.filter { id, use in
+                    switch kinds[use.line] {
+                    case .code, .frontMatter: false
+                    default: seen.insert(id).inserted
+                    }
+                }
+            }, isCancelled: { Task.isCancelled })
+            for (id, use) in found.joined() { uses[id, default: []].append(use) }
+        }
+        return uses.mapValues { $0.sorted { isBefore($0.entry, $1.entry) } }
+    }
+
+    private static func isBefore(_ a: NoteEntry, _ b: NoteEntry) -> Bool { a.modified != b.modified ? a.modified > b.modified : a.id < b.id }
 
     /// On all cores, a stretch at a time, in order.
     private static func concurrently<T: Sendable, R: Sendable>(_ items: [T], _ work: @Sendable (T) -> R?, isCancelled: () -> Bool) -> [R] {
@@ -86,7 +142,7 @@ public struct Backlinks: Sendable, Equatable {
         for (i, line) in lines.enumerated() where line.contains("[[") || line.contains("](") {
             let pieces = pieces(of: line).map { piece in
                 var piece = piece
-                piece.isMarked = isLink(piece, from: entry, to: target, links)
+                piece.isMarked = destination(of: piece, from: entry, links) == target.id
                 return piece
             }
             if pieces.contains(where: \.isMarked) { found.append((i, pieces)) }
@@ -94,17 +150,18 @@ public struct Backlinks: Sendable, Equatable {
         return mentions(found, in: lines, isMarkdown: true)
     }
 
-    private static func isLink(_ piece: Piece, from entry: NoteEntry, to target: NoteEntry, _ links: NoteLinks) -> Bool {
+    /// The `NoteEntry.id` of what a link goes to.
+    private static func destination(of piece: Piece, from entry: NoteEntry, _ links: NoteLinks) -> String? {
         switch piece.kind {
-        case .text, .code: return false
+        case .text, .code: return nil
         case .wiki(let name, let end):
             // Yomi puts the path after the `|`; others put what to show.
             for link in [end, name].compactMap({ $0 }) {
-                if let id = links.target(of: link, from: entry.folderPath)?.id { return links.url(forID: id)?.path == target.id }
+                if let id = links.target(of: link, from: entry.folderPath)?.id { return links.url(forID: id)?.path }
             }
-            return false
+            return nil
         case .path(let path, let isImage):
-            return links.url(forDestination: path, isImage: isImage, from: entry.folderPath)?.path == target.id
+            return links.url(forDestination: path, isImage: isImage, from: entry.folderPath)?.path
         }
     }
 
