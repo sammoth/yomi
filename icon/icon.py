@@ -231,9 +231,19 @@ def blurred(picture, radius):
     return np.fft.irfft2(np.fft.rfft2(picture, axes=(0, 1)) * kernel, s=(n, n), axes=(0, 1)).astype(np.float32)
 
 
+def edges():
+    """How light each point is: less towards the border, as on a curved screen.
+    Follows the corners as the system rounds them."""
+    corner, width, dark = 0.225, 0.17, 0.5
+    at = np.abs((np.arange(SIZE) + 0.5) / SIZE - 0.5) - (0.5 - corner)
+    x, y = at[None, :], at[:, None]
+    inside = corner - np.hypot(np.maximum(x, 0), np.maximum(y, 0)) - np.minimum(np.maximum(x, y), 0)
+    return (1 - dark * np.clip(1 - inside / width, 0, 1) ** 2)[..., None]
+
+
 def screen(picture):
     """Red and blue are half a pixel apart, every second row has a dark line,
-    and what's bright glows."""
+    what's bright glows, and it's a little darker at the borders."""
     at, d = np.arange(SIZE), round(SIZE / PIXELS / 2)
     out = np.dstack([picture[:, np.clip(at + by, 0, SIZE - 1), i] for i, by in enumerate((d, 0, -d))])
 
@@ -244,7 +254,7 @@ def screen(picture):
     bright = np.clip(out, 0, 1) ** 1.3
     out = out + 0.45 * (0.6 * blurred(bright, SIZE * 0.012) + 0.55 * blurred(bright, SIZE * 0.04))
     # What's too bright keeps its colour.
-    return np.clip(out / np.maximum(out.max(axis=2, keepdims=True), 1), 0, 1)
+    return np.clip(out / np.maximum(out.max(axis=2, keepdims=True), 1), 0, 1) * edges()
 
 
 def save(pixels, path):
