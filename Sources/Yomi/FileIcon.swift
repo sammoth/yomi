@@ -58,14 +58,15 @@ struct FileIcon {
         case .markdown: return rgb(0xD2573F)
         case .plainText: return rgb(0xE08A3C)
         case .richText: return rgb(0xB3263E)
-        case .html: return rgb(0x6A9FD8)
-        case .diagram: return rgb(0x5B8DEF)
+        case .html, .pdf: return rgb(0x6A9FD8)
+        // Mermaid's own.
+        case .diagram: return rgb(0x9370DB)
         case .image: return rgb(0x3FB25A)
-        case .pdf: return rgb(0xDB7093)
         case .other:
             switch symbol {
             case "tablecells.fill": return rgb(0x5F9E6E)
-            case "waveform", "film.fill": return rgb(0xB07CC6)
+            case "waveform": return rgb(0xB07CC6)
+            case "film.fill": return rgb(0x8EDB9F)
             case "archivebox.fill": return rgb(0x8F7650)
             case "curlybraces": return rgb(0xEBC247)
             default: return rgb(0x707070)
