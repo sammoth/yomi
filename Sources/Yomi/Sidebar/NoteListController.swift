@@ -272,6 +272,8 @@ final class SidebarTableView: NSTableView, OpensRows {
     var onTrash: (() -> Void)?
     var onReturn: (() -> Void)?
     var rowOpener: ((Int) -> (@MainActor (PanesController.Destination) -> Void)?)?
+    lazy var rowPointer = RowPointer(self)
+    override func mouseDown(with event: NSEvent) { rowPointer.click(event) { super.mouseDown(with: $0) } }
 
     override func keyDown(with event: NSEvent) {
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
@@ -292,6 +294,8 @@ final class SidebarOutlineView: NSOutlineView, OpensRows {
     /// its triangle.
     var onCollapseAll: ((Any?) -> Void)?
     var rowOpener: ((Int) -> (@MainActor (PanesController.Destination) -> Void)?)?
+    lazy var rowPointer = RowPointer(self)
+    override func mouseDown(with event: NSEvent) { rowPointer.click(event) { super.mouseDown(with: $0) } }
 
     override func collapseItem(_ item: Any?, collapseChildren: Bool) {
         if collapseChildren { onCollapseAll?(item) }

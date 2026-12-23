@@ -143,6 +143,24 @@ final class FolderStrip: NSScrollView {
 
         required init?(coder: NSCoder) { fatalError() }
 
+        private var isHovered = false { didSet { if isHovered != oldValue { needsDisplay = true } } }
+
+        /// Also when it's made under a pointer that doesn't move.
+        func updateHover() {
+            isHovered = window.map { $0.isKeyWindow && visibleRect.contains(convert($0.mouseLocationOutsideOfEventStream, from: nil)) } ?? false
+        }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if trackingAreas.isEmpty {
+                addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+            }
+            updateHover()
+        }
+
+        override func mouseEntered(with event: NSEvent) { isHovered = true }
+        override func mouseExited(with event: NSEvent) { isHovered = false }
+
         @objc private func press() {
             // Until the strip is drawn again, whatever that shows.
             state = state == .on ? .off : .on
@@ -165,8 +183,9 @@ final class FolderStrip: NSScrollView {
         override func menu(for event: NSEvent) -> NSMenu? { menuProvider?() }
 
         override func draw(_ dirtyRect: NSRect) {
-            if state == .on || isHighlighted {
-                Theme.selection.setFill()
+            let fills = [state == .on ? Theme.selection : nil, isHighlighted ? Theme.press : isHovered ? Theme.hover : nil]
+            for fill in fills.compactMap({ $0 }) {
+                fill.setFill()
                 NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
             }
             if let dot {

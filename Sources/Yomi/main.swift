@@ -365,6 +365,10 @@ final class OffscreenWindow: NSWindow {
     /// The last one brought to the front.
     static weak var key: NSWindow?
 
+    /// Where the pointer is said to be.
+    var pointer: NSPoint?
+    override var mouseLocationOutsideOfEventStream: NSPoint { pointer ?? super.mouseLocationOutsideOfEventStream }
+
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
     /// Simulated clicks act as in the active app, instead of only activating it.
     override var isKeyWindow: Bool { ProcessInfo.processInfo.environment["YOMI_DO"] != nil && Self.key === self }
@@ -605,6 +609,27 @@ struct PaneScript {
             DispatchQueue.global().asyncAfter(deadline: .now() + 1, execute: release)
             event(type).map(NSApp.sendEvent)
             release.cancel()
+        case "point", "pushdown":
+            // <x>,<y>: the pointer goes there, and the button down without
+            // the view under it knowing, which could wait for it to go up.
+            let numbers = argument.split(separator: ",").compactMap { Double($0) }
+            let point = NSPoint(x: numbers[0], y: window.contentView!.bounds.height - numbers[1])
+            (window as? OffscreenWindow)?.pointer = point
+            guard let event = NSEvent.mouseEvent(with: .mouseMoved, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0) else { break }
+            func tell(_ view: NSView) {
+                if let table = view as? OpensRows { table.rowPointer.update() }
+                view.subviews.forEach(tell)
+            }
+            tell(window.contentView!)
+            var hit = window.contentView!.superview!.hitTest(point)
+            if let button = hit as? NSButton {
+                button.updateTrackingAreas()
+                if step == "pushdown" { button.highlight(true) }
+            }
+            while let view = hit, !(view is OpensRows), !(view is WKWebView) { hit = view.superview }
+            if let web = hit as? WKWebView { web.mouseMoved(with: event) }
+            if step == "pushdown", let table = hit as? OpensRows { table.rowPointer.press(at: point) }
         case "webmenu":
             // <x>,<y>|<title>: the same in a web view.
             let numbers = pair[0].split(separator: ",").compactMap { Double($0) }

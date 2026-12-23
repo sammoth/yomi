@@ -318,10 +318,12 @@ struct SearchResultsHTML {
         return "rgb(\(channel(color.redComponent)),\(channel(color.greenComponent)),\(channel(color.blueComponent)))"
     }
 
+    private static func white(_ color: NSColor) -> String { "rgba(255,255,255,\(color.alphaComponent))" }
+
     /// How notes look in a page, for the history's differences too.
     static let baseCSS = """
     :root { --text: rgba(255,255,255,.93); --muted: rgba(255,255,255,.62); --faint: rgba(255,255,255,.45);
-      --sep: rgba(255,255,255,.12); --mono: ui-monospace, "SF Mono", Menlo, monospace; color-scheme: dark; }
+      --sep: rgba(255,255,255,.12); --sel: \(white(Theme.selection)); --hover: \(white(Theme.hover)); --press: \(white(Theme.press)); --mono: ui-monospace, "SF Mono", Menlo, monospace; color-scheme: dark; }
     html, body { margin: 0; background: #000; color: var(--text); font: 13px -apple-system, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
     a { color: inherit; text-decoration: none; cursor: pointer; }
     mark { background: var(--hl); color: #000; border-radius: 2px; padding: 0 1px; }
@@ -340,9 +342,10 @@ struct SearchResultsHTML {
     /* In a narrow pane the chips give way, not the title: those that don't fit wrap out of sight. */
     .chips { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; flex: 0 1000 auto; min-width: 0; height: 22px; overflow: hidden; }
     .chip { font: 11px/20px var(--mono); color: rgba(255,255,255,.7); border: 1px solid rgba(255,255,255,.18); border-radius: 10px; padding: 0 8px; }
-    a.chip:hover { background: rgba(255,255,255,.1); }
     .row { display: grid; grid-template-columns: 54px minmax(0, 1fr); }
-    .row:hover .t { color: var(--text); }
+    /* What can be clicked, over its own background: as rows are in the app's lists. */
+    :is(a.row, a.chip, a.button, summary):hover, .hdr:has(> .open:hover) { background-image: linear-gradient(var(--hover), var(--hover)); }
+    :is(a.row, a.chip, a.button, summary):active, .hdr:has(> .open:active) { background-image: linear-gradient(var(--press), var(--press)); }
     .ln { font: 11px var(--mono); color: var(--faint); text-align: right; padding-right: 14px; padding-top: 5px; }
     .prose .t { font-family: var(--prose); font-weight: var(--prose-weight); }
     .plain .t, .box .t, .table .t { font: 12.5px/21px var(--mono); white-space: pre-wrap; }
@@ -371,12 +374,13 @@ struct SearchResultsHTML {
     .ruled .summary { border-bottom: 1px solid var(--sep); }
     .ruled .note { border-bottom: 1px solid var(--sep); }
     .ruled .hdr { padding: 10px 24px; background: rgba(255,255,255,.05); }
-    .ruled .hdr:hover { background: rgba(255,255,255,.09); }
     .ruled .path .folder, .ruled .badge, .ruled .chips { display: none; }
-    .ruled .body { padding: 10px 24px 14px 0; }
+    .ruled .body { padding: 10px 0 14px; }
+    /* Highlights go to the edge, as in the lists. */
+    .ruled .body:not(.picture) :is(.t, .use) { margin-right: 24px; }
+    .ruled .body.picture { padding-right: 24px; }
     .ruled .prose .t { font-size: 15px; line-height: 24px; }
-    .ruled .row:hover { background: rgba(255,255,255,.04); }
-    .ruled .group + .group::before { content: ""; display: block; margin: 8px 0 8px 54px; border-top: 1px dashed rgba(255,255,255,.16); }
+    .ruled .group + .group::before { content: ""; display: block; margin: 8px 24px 8px 54px; border-top: 1px dashed rgba(255,255,255,.16); }
     .ruled .sec .t { font-family: -apple-system, system-ui, sans-serif; font-size: 14px; font-weight: 700; line-height: 24px; }
 
     /* Cards */
@@ -384,12 +388,10 @@ struct SearchResultsHTML {
     .cards #root { padding-bottom: 24px; }
     .cards .note { margin: 14px 24px 0; border: 1px solid var(--sep); border-radius: 10px; background: #0b0b0b; overflow: hidden; }
     .cards .hdr { padding: 11px 16px; border-bottom: 1px solid rgba(255,255,255,.08); }
-    .cards .hdr:hover .title { text-decoration: underline; text-decoration-color: rgba(255,255,255,.4); }
     .cards .icon, .cards .count, .cards .path .full { display: none; }
     .cards .title { font-size: 15px; }
     .cards .body { padding: 12px 20px 14px; }
     .cards .row { display: block; border-radius: 4px; }
-    .cards .row:hover { background: rgba(255,255,255,.04); }
     .cards .ln { display: none; }
     .cards .prose .t { font-size: 16px; line-height: 26px; }
     .cards .group + .group { border-top: 1px solid rgba(255,255,255,.08); margin: 12px -20px 0; padding: 12px 20px 0; }
@@ -408,10 +410,15 @@ struct SearchResultsHTML {
     .picture .use:first-child { margin-top: 0; }
     .picture .row { display: block; }
     .picture .ln { display: none; }
-    .ruled .picture .group + .group::before { margin-left: 0; }
+    .ruled .picture .group + .group::before { margin-left: 0; margin-right: 0; }
+
+    /* All of a header opens its note, but for what else is in it. */
+    .hdr { position: relative; }
+    .open::after { content: ""; position: absolute; inset: 0; }
+    .hdr a.chip { position: relative; z-index: 1; }
 
     /* The match Return opens. */
-    #root .row.sel, #root .bare .hdr.sel { background: rgba(255,255,255,.14); }
+    #root .row.sel, #root .bare .hdr.sel { background-color: var(--sel); }
     .row, .hdr { scroll-margin: 48px 0 24px; }
     .cards .bare .hdr { border-bottom: 0; }
 

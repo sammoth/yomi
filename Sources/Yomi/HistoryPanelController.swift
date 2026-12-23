@@ -130,6 +130,7 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
         outlineView.target = self
         outlineView.action = #selector(rowClicked)
         // A difference only opens in this window.
+        outlineView.itemIsClickable = { ($0 as? Row)?.isDay == false }
         outlineView.rowOpener = { [weak self] index in
             guard let row = self?.outlineView.item(atRow: index) as? Row, !row.isDay else { return nil }
             return { [weak self] _ in self?.openInNewTab(index) }
@@ -577,4 +578,10 @@ final class PanelOutlineView: NSOutlineView, OpensRows {
 
     var rowOpener: ((Int) -> (@MainActor (PanesController.Destination) -> Void)?)?
     var rowPreviewer: ((Int, NSPoint) -> LinkPreview?)?
+
+    /// Whether a click on an item does something, if not for all of them.
+    var itemIsClickable: ((Any) -> Bool)?
+    func isClickable(row: Int) -> Bool { item(atRow: row).map { itemIsClickable?($0) ?? true } ?? false }
+    lazy var rowPointer = RowPointer(self)
+    override func mouseDown(with event: NSEvent) { rowPointer.click(event) { super.mouseDown(with: $0) } }
 }

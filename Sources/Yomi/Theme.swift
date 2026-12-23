@@ -10,6 +10,11 @@ enum Theme {
     static let selection = NSColor(white: 1, alpha: 0.14)
     /// Selected rows while the list doesn't have keyboard focus.
     static let selectionInactive = NSColor(white: 1, alpha: 0.08)
+    /// Over whatever something clickable looks like, selected or not: while
+    /// the pointer is on it, and while the mouse button is down. The pages
+    /// for search results and differences have the same (`baseCSS`).
+    static let hover = NSColor(white: 1, alpha: 0.06)
+    static let press = NSColor(white: 1, alpha: 0.13)
 
     /// Around the pane with keyboard focus, when there are several.
     static let focusBorder = NSColor(white: 1, alpha: 0.45)
@@ -29,14 +34,23 @@ final class FlatRowView: NSTableRowView {
     /// In faint blue, besides what's selected.
     var isMarked = false { didSet { if isMarked != oldValue { needsDisplay = true } } }
 
+    /// Under the pointer, and with the mouse button down (see `RowPointer`).
+    var isHovered = false { didSet { if isHovered != oldValue { needsDisplay = true } } }
+    var isPressed = false { didSet { if isPressed != oldValue { needsDisplay = true } } }
+
     /// Left out of the highlight: at the top, a gap to the row before.
     var topGap: CGFloat = 0
 
     private var highlight: NSRect {
         var rect = bounds
         rect.origin.y += topGap
-        rect.size.height -= topGap
+        rect.size.height -= topGap + (drawsSeparator ? 1 : 0)
         return rect
+    }
+
+    override func viewWillMove(toSuperview newSuperview: NSView?) {
+        super.viewWillMove(toSuperview: newSuperview)
+        for table in [superview, newSuperview] { (table as? OpensRows)?.rowPointer.rowsChanged() }
     }
 
     override func drawBackground(in dirtyRect: NSRect) {
@@ -50,14 +64,16 @@ final class FlatRowView: NSTableRowView {
             Theme.separator.setFill()
             NSRect(x: bounds.minX, y: bounds.maxY - 1, width: bounds.width, height: 1).fill()
         }
+        if isPressed || isHovered {
+            (isPressed ? Theme.press : Theme.hover).setFill()
+            highlight.fill(using: .sourceOver)
+        }
     }
 
     override func drawSelection(in dirtyRect: NSRect) {
         guard selectionHighlightStyle != .none else { return }
         (isEmphasized ? Theme.selection : Theme.selectionInactive).setFill()
-        var rect = highlight
-        if drawsSeparator { rect.size.height -= 1 }
-        rect.fill(using: .sourceOver)
+        highlight.fill(using: .sourceOver)
     }
 
     /// Cells keep their normal colours on the flat selection.

@@ -597,7 +597,6 @@ final class DiffController: NSViewController, NoteContentController, WKNavigatio
     .count { display: flex; gap: 6px; min-height: 20px; }
     .button { font-size: 11px; line-height: 20px; color: var(--text); background: rgba(255,255,255,.12); border-radius: 5px; padding: 0 8px; }
     .restore { display: contents; } .current { line-height: 20px; }
-    .button:hover { background: rgba(255,255,255,.2); }
     .body { padding-top: 8px; }
     .prose .t { font-size: 15px; line-height: 24px; }
     .t { padding: 0 24px 0 10px; overflow-wrap: anywhere; border-left: 3px solid transparent; }
@@ -609,7 +608,7 @@ final class DiffController: NSViewController, NoteContentController, WKNavigatio
     mark { color: inherit; border-radius: 3px; }
     .del mark { background: rgba(255,90,90,.42); } .add mark { background: rgba(80,210,120,.38); }
     summary { cursor: pointer; margin: 6px 0; padding: 3px 0 3px 67px; font-size: 11px; color: var(--faint); background: rgba(255,255,255,.03); list-style: none; }
-    summary::before { content: "⋯  "; } summary:hover { color: var(--text); }
+    summary::before { content: "⋯  "; }
     .note { margin: 0; padding: 14px 24px 0; color: var(--muted); }
     .images { display: flex; gap: 20px; padding: 14px 24px 0; }
     figure { margin: 0; flex: 1 1 0; min-width: 0; } figcaption { color: var(--muted); font-size: 12px; margin-bottom: 8px; }

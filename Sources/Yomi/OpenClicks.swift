@@ -22,6 +22,9 @@ struct OpenTarget {
     let open: @MainActor (PanesController.Destination) -> Void
     /// Shows what it opens, near a point in the window. Nil if it can't.
     var preview: (@MainActor (NSPoint) -> LinkPreview?)?
+    /// Shows that the mouse button is down on it, or no longer is. Views do
+    /// that themselves for the clicks they get.
+    var showPress: (@MainActor (Bool) -> Void)?
 }
 
 /// A view with some in it.
@@ -36,16 +39,23 @@ protocol OpensRows: NSTableView, HasOpenTargets {
     /// Opens a row, if it's of the kind that does.
     var rowOpener: ((Int) -> (@MainActor (PanesController.Destination) -> Void)?)? { get }
     var rowPreviewer: ((Int, NSPoint) -> LinkPreview?)? { get }
+    /// Whether clicking a row does something.
+    func isClickable(row: Int) -> Bool
+    var rowPointer: RowPointer { get }
 }
 
 extension OpensRows {
     var rowPreviewer: ((Int, NSPoint) -> LinkPreview?)? { nil }
+    func isClickable(row: Int) -> Bool { true }
 
     func openTarget(at event: NSEvent) -> OpenTarget? {
         let row = row(at: convert(event.locationInWindow, from: nil))
         guard row >= 0, let open = rowOpener?(row) else { return nil }
         return OpenTarget(id: [ObjectIdentifier(self), row] as [AnyHashable], open: open,
-                          preview: rowPreviewer.map { previewer in { previewer(row, $0) } })
+                          preview: rowPreviewer.map { previewer in { previewer(row, $0) } },
+                          showPress: { [weak self] in
+                              if $0 { self?.rowPointer.press(at: event.locationInWindow) } else { self?.rowPointer.letGo() }
+                          })
     }
 }
 
@@ -59,6 +69,21 @@ extension OpensRows {
 enum OpenClicks {
     private static var monitor: Any?
     private static var pressed: (id: AnyHashable, button: Int, destination: PanesController.Destination)?
+    /// Ends the look of what the button is down on.
+    private static var endPress: (@MainActor () -> Void)?
+
+    private static func showPress(on target: OpenTarget) {
+        endPress?()
+        endPress = nil
+        guard let show = target.showPress else { return }
+        show(true)
+        endPress = { show(false) }
+    }
+
+    private static func letGo() {
+        endPress?()
+        endPress = nil
+    }
 
     static func start() {
         guard monitor == nil else { return }
@@ -67,7 +92,11 @@ enum OpenClicks {
         }
         // The button may be let go in another app.
         NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { _ in
-            MainActor.assumeIsolated { endHold() }
+            MainActor.assumeIsolated {
+                endHold()
+                pressed = nil
+                letGo()
+            }
         }
     }
 
@@ -79,6 +108,8 @@ enum OpenClicks {
     private static var isPassingOn = false
 
     private static func endHold() {
+        guard held != nil else { return }
+        letGo()
         held?.timer.invalidate()
         held?.preview?.close()
         held = nil
@@ -89,12 +120,13 @@ enum OpenClicks {
         case .leftMouseDown:
             endHold()
             guard !isPassingOn, event.clickCount == 1, event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]),
-                  let preview = target(at: event)?.preview else { return false }
+                  let target = target(at: event), let preview = target.preview else { return false }
             let timer = Timer(timeInterval: holdTime, repeats: false) { _ in
                 MainActor.assumeIsolated { held?.preview = preview(event.locationInWindow) }
             }
             RunLoop.main.add(timer, forMode: .common)
             held = (event, timer, nil)
+            showPress(on: target)
             return true
         case .leftMouseDragged, .leftMouseUp:
             guard let held else { return false }
@@ -127,10 +159,12 @@ enum OpenClicks {
                   let destination = PanesController.Destination(event.modifierFlags, isMiddle: event.isMiddleButton),
                   let target = target(at: event) else { return false }
             pressed = (target.id, event.buttonNumber, destination)
+            showPress(on: target)
             return true
         }
         guard let pressed, pressed.button == event.buttonNumber else { return false }
         self.pressed = nil
+        letGo()
         if let target = target(at: event), target.id == pressed.id {
             let window = event.window
             // Not while the event is still being handled.
