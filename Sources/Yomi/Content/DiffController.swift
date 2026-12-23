@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import WebKit
 import YomiCore
 
@@ -139,9 +140,9 @@ final class DiffController: NSViewController, NoteContentController, WKNavigatio
         load(top: true)
     }
 
-    /// One side is the file as it is now.
     @objc private func workspaceDidChange() {
-        if comparison?.files.contains(where: { $0.new == nil }) == true { load(top: false) }
+        // One side is the file as it is now.
+        if comparison?.files.contains(where: { $0.new == nil }) == true { load(top: false) } else { checkCurrent() }
     }
 
     @objc private func settingsChanged() { render(top: false) }
@@ -156,6 +157,90 @@ final class DiffController: NSViewController, NoteContentController, WKNavigatio
         }
         let content: Content
         let isAdded, isDeleted: Bool
+        /// What putting it back would write.
+        var version: Version?
+        /// The file is like that already.
+        var isCurrent = false
+    }
+
+    /// The contents of a file, or of the files in a package by their paths in
+    /// it, to compare with what's there now.
+    private struct Version: Sendable {
+        let files: [String: (size: Int, digest: SHA256.Digest)]
+        let isPackage: Bool
+
+        init?(_ file: Comparison.File, _ repository: GitRepository) {
+            guard let commit = file.new else { return nil }
+            // Before a commit that deleted it, as `Workspace.restore` does.
+            var source = (path: file.path, commit: commit)
+            var data = repository.contents(of: source.path, at: source.commit)
+            if data == nil, let old = file.old {
+                source = (file.oldPath, old)
+                data = repository.contents(of: source.path, at: source.commit)
+            }
+            guard let data else { return nil }
+            let package = Comparison.shownPath(source.path)
+            isPackage = package != source.path
+            var files = ["": data]
+            if isPackage {
+                guard let paths = try? repository.files(in: package, at: source.commit) else { return nil }
+                files = [:]
+                for path in paths {
+                    guard let data = repository.contents(of: path, at: source.commit) else { return nil }
+                    files[String(path.dropFirst(package.count + 1))] = data
+                }
+            }
+            self.files = files.mapValues { ($0.count, SHA256.hash(data: $0)) }
+        }
+
+        func isAt(_ url: URL) -> Bool {
+            if isPackage {
+                let there = (FileManager.default.enumerator(atPath: url.path)?.allObjects as? [String] ?? []).filter { path in
+                    var isFolder: ObjCBool = false
+                    return !(path as NSString).lastPathComponent.hasPrefix(".")
+                        && FileManager.default.fileExists(atPath: url.path + "/" + path, isDirectory: &isFolder) && !isFolder.boolValue
+                }
+                guard Set(there) == Set(files.keys.filter { !($0 as NSString).lastPathComponent.hasPrefix(".") }) else { return false }
+            }
+            return files.allSatisfy { path, file in
+                let path = path.isEmpty ? url.path : url.path + "/" + path
+                guard (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int) == file.size,
+                      let data = FileManager.default.contents(atPath: path) else { return false }
+                return SHA256.hash(data: data) == file.digest
+            }
+        }
+    }
+
+    nonisolated private static func isCurrent(_ version: Version?, _ file: Comparison.File, _ repository: GitRepository) -> Bool {
+        version?.isAt(repository.notesRoot.appendingPathComponent(Comparison.shownPath(file.target))) ?? false
+    }
+
+    /// The files may have changed: whether putting them back would do anything.
+    private func checkCurrent() {
+        guard let comparison, !sections.isEmpty else { return }
+        let (generation, repository) = (generation, comparison.repository)
+        let versions = Array(zip(comparison.files, sections.map(\.version)))
+        queue.async { [weak self] in
+            let current = versions.map { Self.isCurrent($1, $0, repository) }
+            DispatchQueue.main.async {
+                guard let self, self.generation == generation, self.sections.count == current.count, self.sections.map(\.isCurrent) != current else { return }
+                for i in current.indices { self.sections[i].isCurrent = current[i] }
+                guard self.shellLoaded, self.pending == nil else { return self.render(top: false) }
+                // Only the buttons, so that what's unfolded stays so.
+                self.lastBody = self.body
+                let buttons = current.indices.map { "document.getElementById('restore\($0)').innerHTML = \(SearchResultsController.json(self.restoreButton($0)));" }
+                self.webView.evaluateJavaScript(buttons.joined() + "null")
+            }
+        }
+    }
+
+    /// Nothing if it would change nothing.
+    private func restoreButton(_ index: Int) -> String {
+        let section = sections[index]
+        // What isn't committed is how it is now.
+        guard comparison?.files[index].new != nil else { return "" }
+        if section.isCurrent { return section.isDeleted ? "" : "<span class=\"current\">Current version</span>" }
+        return "<a class=\"button\" href=\"yomi-diff:restore:\(index)\">\(section.isDeleted ? "Restore File" : "Restore This Version")</a>"
     }
 
     private static let maxFiles = 50
@@ -167,7 +252,12 @@ final class DiffController: NSViewController, NoteContentController, WKNavigatio
         let generation = generation
         let (repository, files) = (comparison.repository, Array(comparison.files.prefix(Self.maxFiles)))
         queue.async { [weak self] in
-            let sections = files.map { Self.section($0, repository) }
+            let sections = files.map { file in
+                var section = Self.section(file, repository)
+                section.version = Version(file, repository)
+                section.isCurrent = Self.isCurrent(section.version, file, repository)
+                return section
+            }
             DispatchQueue.main.async {
                 guard let self, self.generation == generation else { return }
                 self.sections = sections
@@ -216,20 +306,26 @@ final class DiffController: NSViewController, NoteContentController, WKNavigatio
             case .other(let old, let new): "file \(old ?? 0) → \(new ?? 0)"
             case .failed(let message): message
             }
-        }.joined(separator: ", ")
+        }.joined(separator: ", ") + " buttons=\(sections.indices.map { restoreButton($0).replacingOccurrences(of: "<[^>]*>", with: "", options: .regularExpression) })"
     }
 
     // MARK: The page
 
     private func render(top: Bool) {
-        guard let comparison else { return }
-        var body = zip(comparison.files, sections).enumerated().map { html($0, $1.0, $1.1) }.joined()
-        if comparison.files.count > sections.count { body += "<p class=\"more\">Showing the first \(sections.count) of \(comparison.files.count) files.</p>" }
+        guard comparison != nil else { return }
+        let body = body
         guard top || body != lastBody else { finished(); return }
         lastBody = body
         isRendering = true
         pending = (body, top || pending?.top == true)
         renderPending()
+    }
+
+    private var body: String {
+        guard let comparison else { return "" }
+        var body = zip(comparison.files, sections).enumerated().map { html($0, $1.0, $1.1) }.joined()
+        if comparison.files.count > sections.count { body += "<p class=\"more\">Showing the first \(sections.count) of \(comparison.files.count) files.</p>" }
+        return body
     }
 
     private func renderPending() {
@@ -273,8 +369,7 @@ final class DiffController: NSViewController, NoteContentController, WKNavigatio
         let state = section.isAdded ? "Added" : section.isDeleted ? "Deleted" : ""
         var buttons = ""
         if case .other(.some, _) = section.content { buttons += "<a class=\"button\" href=\"yomi-diff:old:\(index)\">Open Old Version</a>" }
-        // What isn't committed is how it is now.
-        if file.new != nil { buttons += "<a class=\"button\" href=\"yomi-diff:restore:\(index)\">\(section.isDeleted ? "Restore File" : "Restore This Version")</a>" }
+        buttons += "<span id=\"restore\(index)\" class=\"restore\">\(restoreButton(index))</span>"
         let body: String
         switch section.content {
         case .text(let diff, let isMarkdown, let isProse):
@@ -380,6 +475,7 @@ final class DiffController: NSViewController, NoteContentController, WKNavigatio
     .title { font-size: 13px; }
     .count { display: flex; gap: 6px; }
     .button { font-size: 11px; line-height: 20px; color: var(--text); background: rgba(255,255,255,.12); border-radius: 5px; padding: 0 8px; }
+    .restore { display: contents; } .current { line-height: 20px; }
     .button:hover { background: rgba(255,255,255,.2); }
     .body { padding-top: 8px; }
     .prose .t { font-size: 15px; line-height: 24px; }
