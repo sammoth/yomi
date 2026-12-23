@@ -683,7 +683,7 @@ struct PaneScript {
                 default: break
                 }
             }
-            perform("press", "ctrl+cmd+n")
+            perform("press", "shift+cmd+n")
         case "link": NSLog("Yomi do: \((controller.content.current as? MarkdownEditorController).map { "\($0.model.link(to: url(pair[0]))) → \($0.model.target(ofLink: pair[1])?.url.path ?? "nothing")" } ?? "no note")")
         case "select":
             // Text, the last place that has it.
