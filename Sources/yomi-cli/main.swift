@@ -59,6 +59,7 @@ do {
     case .run(let command, let asJSON):
         let reply = try ask(.init(command, asJSON: asJSON, directory: FileManager.default.currentDirectoryPath))
         if !reply.output.isEmpty { print(reply.output) }
+        if let remark = reply.remark { FileHandle.standardError.write(Data("yomi: \(remark)\n".utf8)) }
         if let problem = reply.problem { fail(problem) }
     }
 } catch CommandSocket.Failure.refused(let problem) { fail(problem) } catch { fail("\(error)") }

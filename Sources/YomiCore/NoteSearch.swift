@@ -89,6 +89,14 @@ public enum NoteSearch {
                    snippet: snippet ?? fallbackSnippet.map { trimmed($0, around: pattern) }, isTogether: isTogether)
     }
 
+    /// A line as it's written, or the part of a long one that has a match.
+    public static func excerpt(_ line: String, around pattern: SearchPattern, length: Int = 300) -> String {
+        let line = line.trimmingCharacters(in: .whitespaces)
+        if line.count <= length { return line }
+        let part = trimmed(line, around: pattern, lead: length / 3)
+        return part.count > length ? part.prefix(length) + "…" : part
+    }
+
     /// Cuts the start of a long line so the first match is near the front.
     static func trimmed(_ line: String, around pattern: SearchPattern, lead: Int = 30) -> String {
         guard let first = pattern.ranges(in: line, limit: 20).first else { return line }

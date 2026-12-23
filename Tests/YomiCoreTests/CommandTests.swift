@@ -18,15 +18,22 @@ import Testing
         #expect(try parse("layout", "a | b") == .run(.layout(layout), asJSON: false))
         layout.replaces = true
         #expect(try CommandLineCall.parse(["layout", "-", "--replace"]) { "a|b" } == .run(.layout(layout), asJSON: false))
+        var search = Command.Search("two words")
+        #expect(try parse("search", "two", "words") == .run(.search(search), asJSON: false))
+        (search.mode, search.place, search.limit) = (.fuzzy, "Work", 3)
+        #expect(try parse("search", "two words", "--fuzzy", "--in", "Work", "--limit=3") == .run(.search(search), asJSON: false))
+        #expect(try parse("list") == .run(.list(.init()), asJSON: false))
+        #expect(try parse("list", "Work", "--json") == .run(.list(.init("Work")), asJSON: true))
+        #expect(try parse("backlinks", "Plan") == .run(.backlinks("Plan"), asJSON: false))
         #expect(try parse("current") == .run(.current, asJSON: false))
         var sized = Command.Open(note: "a")
         (sized.destination, sized.ratio) = (.down, 30)
         #expect(try parse("open", "a", "--down", "--ratio", "30") == .run(.open(sized), asJSON: false))
         for help in [[], ["help"], ["--help"]] { #expect(try CommandLineCall.parse(help) == .help(nil)) }
         for help in [["open", "-h"], ["help", "open"], ["open", "a", "--help"]] { #expect(try CommandLineCall.parse(help) == .help("open")) }
-        #expect(CommandLineCall.help(for: nil).contains("\n  open      Open"))
+        #expect(CommandLineCall.help(for: nil).contains("\n  open        Open"))
         #expect(CommandLineCall.help(for: "open").contains("--ratio"))
-        for wrong in [["open"], ["open", "a", "b"], ["open", "a", "--sideways"], ["open", "a", "--text"], ["open", "a", "--tab", "--down"], ["fly"], ["current", "x"], ["layout", "--replace"], ["layout", "a |"], ["--json"], ["current", "--text", "x"],
+        for wrong in [["open"], ["open", "a", "b"], ["open", "a", "--sideways"], ["open", "a", "--text"], ["open", "a", "--tab", "--down"], ["fly"], ["current", "x"], ["search"], ["search", " "], ["search", "--regex", "("], ["search", "a", "--limit", "0"], ["list", "a", "b"], ["backlinks"], ["layout", "--replace"], ["layout", "a |"], ["--json"], ["current", "--text", "x"],
                       ["help", "fly"], ["open", "a", "--ratio", "30"], ["open", "a", "--down", "--ratio", "0"], ["open", "a", "--down", "--ratio", "x"]] {
             #expect(throws: CommandProblem.self) { try CommandLineCall.parse(wrong) }
         }
@@ -88,6 +95,25 @@ import Testing
         #expect(throws: NoteAddress.Failure.missing("Other.md")) { try find("Other.md", from: "/x") }
         #expect(throws: NoteAddress.Failure.missing("Work/.hidden.md")) { try find("Work/.hidden.md") }
         #expect(throws: NoteAddress.Failure.missing("Work/")) { try find("Work/") }
+    }
+
+    @Test func folders() throws {
+        func library(_ roots: [(String, [String])]) -> LibrarySnapshot {
+            .init(roots.map { .init(name: $0.0, content: .init(root: URL(fileURLWithPath: "/n/" + $0.0), folders: $0.1)) })
+        }
+        let two = library([("Home", ["In", "Old"]), ("Work", ["In", "In/Deep"])]), one = library([("Work", ["In", "In/Deep"])])
+        func path(_ text: String, from directory: String = "/elsewhere", in library: LibrarySnapshot) throws -> String {
+            try NoteAddress.folder(text, from: directory, in: library).path
+        }
+        #expect(try path("work", in: two) == "/n/Work")
+        #expect(try path("Work/In/", in: two) == "/n/Work/In")
+        #expect(try path("Deep", in: two) == "/n/Work/In/Deep")
+        #expect(try path("/n/Home/Old", in: two) == "/n/Home/Old")
+        #expect(try path(".", from: "/n/Home/Old", in: two) == "/n/Home/Old")
+        #expect(try path("In", from: "/n/Work", in: two) == "/n/Work/In")
+        #expect(try path("In", in: one) == "/n/Work/In")
+        #expect(throws: NoteAddress.Failure.ambiguous("In", ["Home/In", "Work/In"])) { try path("In", in: two) }
+        for wrong in ["", "Nothing", "/x", ".", "../In"] { #expect(throws: NoteAddress.Failure.missing(wrong)) { try path(wrong, in: two) } }
     }
 
     // MARK: The connection

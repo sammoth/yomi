@@ -45,6 +45,28 @@ public struct NoteAddress: Equatable, Sendable {
         throw failure ?? .missing(text)
     }
 
+    /// Finds a folder in the same way. The notes folders are ones too.
+    public static func folder(_ text: String, from directory: String, in library: LibrarySnapshot) throws -> URL {
+        var name = text.trimmingCharacters(in: .whitespaces)
+        while name.count > 1, name.hasSuffix("/") { name.removeLast() }
+        let isFull = name.hasPrefix("/") || name.hasPrefix("~")
+        let path = (name as NSString).expandingTildeInPath
+        let full = URL(fileURLWithPath: isFull ? path : directory + "/" + path).standardizedFileURL.resolvingSymlinksInPath()
+        /// With what it's called in answers.
+        let all = library.folders.flatMap { folder -> [(url: URL, address: String)] in
+            let root = folder.content.root
+            return [(root, folder.name)] + folder.content.folders.map { (root.appendingPathComponent($0), library.folders.count > 1 ? folder.name + "/" + $0 : $0) }
+        }
+        func same(_ a: String, _ b: String) -> Bool { a.lowercased() == b.lowercased() }
+        if !name.isEmpty, let found = all.first(where: { same(FileWatcher.canonical($0.url.path), FileWatcher.canonical(full.path)) }) { return found.url }
+        guard !name.isEmpty, !isFull, !name.hasPrefix("."), !name.hasPrefix("../") else { throw Failure.missing(text) }
+        if let found = all.first(where: { same($0.address, name) }) { return found.url }
+        let named = all.filter { $0.url.path.lowercased().hasSuffix("/" + name.lowercased()) }
+        if named.count > 1 { throw Failure.ambiguous(text, named.map(\.address).sorted()) }
+        guard let found = named.first else { throw Failure.missing(text) }
+        return found.url
+    }
+
     public static func isFile(_ path: String) -> Bool {
         var isFolder: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isFolder) else { return false }

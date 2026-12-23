@@ -25,13 +25,32 @@ final class CommandServer {
 
     private func answer(_ request: CommandRequest) async -> CommandReply {
         do {
-            let library = try await library()
+            var library = try await library()
+            switch request.command {
+            case .search, .list, .backlinks:
+                // A program may have changed a file just before asking.
+                await update()
+                library = workspace.snapshot ?? library
+            case .open, .current, .layout: break
+            }
             switch request.command {
             case .open(let command): return try await reply(open(command, from: request.directory, in: library), to: request) { _ in "" }
             case .layout(let command):
                 let plan = try await layout(command, from: request.directory, in: library)
                 // What's open is only told as JSON.
                 return try reply(plan, to: request, asJSON: request.asJSON || command.plan == nil) { _ in "" }
+            case .search(let command):
+                let found = try await search(command, from: request.directory, in: library)
+                let shown = found.notes.count
+                return try reply(found, to: request, remark: shown == 0 ? "No notes match."
+                    : shown < found.total ? "\(shown) of \(found.total) notes. More with --limit." : nil, text: \.text)
+            case .list(let command):
+                if command.showsFolders { return try reply(folders(command, from: request.directory, in: library), to: request) { $0.map(\.folder).joined(separator: "\n") } }
+                return try reply(list(command, from: request.directory, in: library), to: request) { $0.map(\.note).joined(separator: "\n") }
+            case .backlinks(let note):
+                let links = try await backlinks(note, from: request.directory, in: library)
+                return try reply(links, to: request, remark: links.linked.isEmpty ? "No notes link to it."
+                    + (links.mentioned.isEmpty ? "" : " Some mention it: see --json.") : nil) { $0.linked.map(\.text).joined(separator: "\n") }
             case .current: return try reply(current(in: library), to: request, text: \.text)
             }
         } catch let failure as NoteAddress.Failure {
@@ -41,18 +60,19 @@ final class CommandServer {
         } catch { return .init(problem: error.localizedDescription) }
     }
 
-    private func reply<T: Encodable>(_ answer: T, to request: CommandRequest, asJSON: Bool? = nil, text: (T) -> String) throws -> CommandReply {
-        guard asJSON ?? request.asJSON else { return .init(output: text(answer)) }
+    private func reply<T: Encodable>(_ answer: T, to request: CommandRequest, asJSON: Bool? = nil, remark: String? = nil, text: (T) -> String) throws -> CommandReply {
+        guard asJSON ?? request.asJSON else { return .init(output: text(answer), remark: remark) }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        return .init(output: String(decoding: try encoder.encode(answer), as: UTF8.self))
+        encoder.dateEncodingStrategy = .iso8601
+        return .init(output: String(decoding: try encoder.encode(answer), as: UTF8.self), remark: remark)
     }
 
     private static func message(_ failure: NoteAddress.Failure) -> String {
         switch failure {
         case .missing(let name): "There\u{2019}s no note \u{201C}\(name)\u{201D}."
         case .elsewhere(let name): "\u{201C}\(name)\u{201D} isn\u{2019}t in a notes folder that\u{2019}s open in Yomi."
-        case .ambiguous(let name, let places): "Several notes are called \u{201C}\(name)\u{201D}:\n" + places.map { "  " + $0 }.joined(separator: "\n")
+        case .ambiguous(let name, let places): "Several are called \u{201C}\(name)\u{201D}:\n" + places.map { "  " + $0 }.joined(separator: "\n")
         }
     }
 
@@ -68,14 +88,16 @@ final class CommandServer {
         throw CommandProblem("Yomi is still reading the notes.")
     }
 
+    /// Reads the notes again, with what's been typed.
+    private func update() async {
+        workspace.flushDocuments()
+        for folder in workspace.folders { await folder.update() }
+    }
+
     /// One that isn't there may be so new that the folder is read again first.
     private func find(_ text: String, from directory: String, in library: LibrarySnapshot) async throws -> NoteAddress {
         do { return try NoteAddress.find(text, from: directory, in: library) } catch NoteAddress.Failure.missing {}
-        workspace.rescan()
-        for _ in 0..<15 {
-            try await Task.sleep(for: .milliseconds(100))
-            if let snapshot = workspace.snapshot, let found = try? NoteAddress.find(text, from: directory, in: snapshot) { return found }
-        }
+        await update()
         return try NoteAddress.find(text, from: directory, in: workspace.snapshot ?? library)
     }
 
@@ -247,6 +269,107 @@ final class CommandServer {
         case .block(let id): "The paragraph ^\(id)"
         case .passage(let start, _, _, _): "\u{201C}\(start)\u{201D}"
         }
+    }
+
+    // MARK: Finding
+
+    struct Line: Encodable {
+        let line: Int
+        let text: String
+    }
+
+    struct Found: Encodable {
+        struct Note: Encodable {
+            let note, path, title: String
+            var matches: Int?
+            let lines: [Line]
+
+            var text: String { lines.isEmpty ? note : lines.map { "\(note):\($0.line): \($0.text)" }.joined(separator: "\n") }
+        }
+
+        /// How many match, shown here or not.
+        let total: Int
+        let notes: [Note]
+        var text: String { notes.map(\.text).joined(separator: "\n") }
+    }
+
+    /// What a note or folder has in it.
+    private func entries(in place: String?, from directory: String, in library: LibrarySnapshot, orNote: Bool) throws -> [NoteEntry] {
+        guard let place else { return library.entries }
+        if orNote, let url = try? NoteAddress.find(place, from: directory, in: library).url { return library.entries.filter { $0.url == url } }
+        let url = try folder(place, from: directory, in: library)
+        return library.entries.filter { $0.url.path.hasPrefix(url.path + "/") }
+    }
+
+    private func folder(_ text: String, from directory: String, in library: LibrarySnapshot) throws -> URL {
+        do { return try NoteAddress.folder(text, from: directory, in: library) } catch NoteAddress.Failure.missing {
+            throw CommandProblem("There\u{2019}s no folder \u{201C}\(text)\u{201D} in Yomi.")
+        }
+    }
+
+    private func search(_ command: Command.Search, from directory: String, in library: LibrarySnapshot) async throws -> Found {
+        let entries = try entries(in: command.place, from: directory, in: library, orNote: true).sorted { $0.modified > $1.modified }
+        let pattern = SearchQuery(command.text, mode: command.mode).pattern
+        return await Task.detached(priority: .userInitiated) {
+            let hits = NoteSearch.search(pattern, entries: entries, texts: library.texts)
+            let byID = Dictionary(entries.map { ($0.id, $0) }) { a, _ in a }
+            let most = command.place != nil && entries.count == 1 ? 200 : 10
+            return Found(total: hits.count, notes: hits.prefix(command.limit).compactMap { hit in
+                guard let entry = byID[hit.id] else { return nil }
+                let wanted = Set(hit.lines.prefix(most))
+                var lines: [Line] = [], i = 0
+                (library.texts[hit.id] ?? "").enumerateLines { line, stop in
+                    if wanted.contains(i) { lines.append(.init(line: i + 1, text: NoteSearch.excerpt(line, around: pattern))) }
+                    i += 1
+                    stop = lines.count == wanted.count
+                }
+                return .init(note: library.address(of: entry), path: entry.url.path, title: entry.title, matches: hit.matchCount, lines: lines)
+            })
+        }.value
+    }
+
+    struct Listed: Encodable {
+        let note, path, title: String
+        let modified: Date
+    }
+
+    struct Folder: Encodable {
+        let folder, path: String
+    }
+
+    private func list(_ command: Command.List, from directory: String, in library: LibrarySnapshot) throws -> [Listed] {
+        let notes = try entries(in: command.place, from: directory, in: library, orNote: false).filter(\.kind.isNote)
+            .sorted { $0.modified != $1.modified ? $0.modified > $1.modified : $0.id < $1.id }
+        return notes.prefix(command.limit ?? .max).map { .init(note: library.address(of: $0), path: $0.url.path, title: $0.title, modified: $0.modified) }
+    }
+
+    private func folders(_ command: Command.List, from directory: String, in library: LibrarySnapshot) throws -> [Folder] {
+        let inside = try command.place.map { try folder($0, from: directory, in: library).path + "/" }
+        let all = library.folders.flatMap { folder in
+            [Folder(folder: folder.name, path: folder.content.root.path)] + folder.content.folders.map {
+                Folder(folder: library.folders.count > 1 ? folder.name + "/" + $0 : $0, path: folder.content.root.path + "/" + $0)
+            }
+        }
+        return Array(all.filter { folder in inside.map(folder.path.hasPrefix) ?? true }.prefix(command.limit ?? .max))
+    }
+
+    struct Links: Encodable {
+        let linked, mentioned: [Found.Note]
+    }
+
+    private func backlinks(_ note: String, from directory: String, in library: LibrarySnapshot) async throws -> Links {
+        let url = try await find(note, from: directory, in: library).url
+        guard let entry = library.entries.first(where: { $0.url == url }) else { throw NoteAddress.Failure.missing(note) }
+        return await Task.detached(priority: .userInitiated) {
+            let found = Backlinks.find(to: entry, in: library)
+            func notes(_ sources: [Backlinks.Source]) -> [Found.Note] {
+                sources.map { source in
+                    .init(note: library.address(of: source.entry), path: source.entry.url.path, title: source.entry.title,
+                          lines: source.mentions.map { .init(line: $0.line + 1, text: $0.text) })
+                }
+            }
+            return Links(linked: notes(found.linked), mentioned: notes(found.unlinked))
+        }.value
     }
 
     // MARK: What's open

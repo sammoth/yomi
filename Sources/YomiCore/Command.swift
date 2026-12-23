@@ -8,6 +8,32 @@ public enum Command: Codable, Equatable, Sendable {
     /// Opens panes and tabs, or without them tells which are open.
     case layout(Layout)
 
+    /// Notes with words in them.
+    case search(Search)
+    /// The notes, or folders, there are.
+    case list(List)
+    /// What links to a note.
+    case backlinks(String)
+
+    public struct Search: Codable, Equatable, Sendable {
+        public var text: String
+        public var mode = SearchQuery.Mode.words
+        /// Only in this note or folder.
+        public var place: String?
+        /// How many notes to tell of.
+        public var limit = 50
+
+        public init(_ text: String) { self.text = text }
+    }
+
+    public struct List: Codable, Equatable, Sendable {
+        public var place: String?
+        public var limit: Int?
+        public var showsFolders = false
+
+        public init(_ place: String? = nil) { self.place = place }
+    }
+
     public struct Layout: Codable, Equatable, Sendable {
         public var plan: LayoutPlan?
         /// In the front window, instead of what it has. Otherwise a new one.
@@ -39,7 +65,7 @@ public enum Command: Codable, Equatable, Sendable {
         switch self {
         case .open: true
         case .layout(let layout): layout.plan != nil
-        case .current: false
+        case .current, .search, .list, .backlinks: false
         }
     }
 }
@@ -60,11 +86,14 @@ public struct CommandRequest: Codable, Equatable, Sendable {
 
 public struct CommandReply: Codable, Equatable, Sendable {
     public var output: String
+    /// Something to know besides, which isn't part of the answer.
+    public var remark: String?
     /// What went wrong, if something did.
     public var problem: String?
 
-    public init(output: String = "", problem: String? = nil) {
+    public init(output: String = "", remark: String? = nil, problem: String? = nil) {
         self.output = output
+        self.remark = remark
         self.problem = problem
     }
 }
@@ -150,6 +179,46 @@ public enum CommandLineCall: Equatable, Sendable {
             selected text, if there is any. With --json: note, path, line, selection,
             isInNeovim, search.
             """),
+        Guide(name: "search", summary: "Find notes by what\u{2019}s in them", details: """
+            Usage: yomi search <words> [options]
+
+            Finds the notes that have all the words, in any order, in their text, title or
+            path. Put quotes inside the words for a phrase. The best matches come first,
+            then the newest, as in Yomi. Prints each matching line as path:line: text, or
+            the path alone if only the title or path matches.
+
+              --regex            the words are one regular expression
+              --fuzzy            allow for typos
+              --in <note|folder> only in this note, or this folder and those in it
+              --limit <number>   how many notes to show (50); up to 10 lines of each are,
+                                 or all of them with --in <note>
+              --json             answer with the notes, their titles and their lines
+
+            Examples:
+              yomi search leeks garden
+              yomi search '"next steps"' --in Work
+              yomi search --regex 'TODO|FIXME'
+            """),
+        Guide(name: "list", summary: "List notes, newest first", details: """
+            Usage: yomi list [<folder>] [options]
+
+            Lists the notes in a folder and those in it, or in all of them. Files of other
+            kinds are left out.
+
+              --folders          list the folders
+              --limit <number>   only so many
+              --json             answer with titles, dates and full paths too
+
+            Examples:
+              yomi list --limit 10
+              yomi list Work/Inbox
+            """),
+        Guide(name: "backlinks", summary: "Show which notes link to a note", details: """
+            Usage: yomi backlinks <note> [--json]
+
+            Prints each line with a link to the note as path:line: text. With --json,
+            also the lines that mention its name without a link: linked, mentioned.
+            """),
     ]
 
     public static func help(for command: String?) -> String {
@@ -197,6 +266,12 @@ public enum CommandLineCall: Equatable, Sendable {
             words.removeFirst()
             return word
         }
+        func limit() throws -> Int? {
+            try values.removeValue(forKey: "--limit").map {
+                guard let number = Int($0), number > 0 else { throw CommandProblem("--limit is a number from 1.") }
+                return number
+            }
+        }
         let command: Command
         switch name {
         case "open":
@@ -215,6 +290,24 @@ public enum CommandLineCall: Equatable, Sendable {
             open.focuses = take("--focus")
             command = .open(open)
         case "current": command = .current
+        case "search":
+            var search = Command.Search(words.joined(separator: " "))
+            words = []
+            let modes = [("--regex", SearchQuery.Mode.regex), ("--fuzzy", .fuzzy)].filter { take($0.0) }
+            if modes.count > 1 { throw CommandProblem("Choose one of --regex and --fuzzy.") }
+            search.mode = modes.first?.1 ?? .words
+            search.place = values.removeValue(forKey: "--in")
+            search.limit = try limit() ?? search.limit
+            let pattern = SearchQuery(search.text, mode: search.mode).pattern
+            if let problem = pattern.problem { throw CommandProblem("That can\u{2019}t be searched for: \(problem)") }
+            if pattern.isEmpty { throw CommandProblem("yomi search needs words to look for.") }
+            command = .search(search)
+        case "list":
+            var list = Command.List(words.popFirst())
+            list.showsFolders = take("--folders")
+            list.limit = try limit()
+            command = .list(list)
+        case "backlinks": command = .backlinks(try one("a note"))
         case "layout":
             var layout = Command.Layout(try words.popFirst().map { try LayoutPlan($0 == "-" ? input() : $0) })
             layout.replaces = take("--replace")
@@ -232,5 +325,5 @@ public enum CommandLineCall: Equatable, Sendable {
         CommandProblem("There\u{2019}s no command \u{201C}\(name)\u{201D}. See: yomi help")
     }
 
-    private static let valued: Set<String> = ["--text", "--ratio"]
+    private static let valued: Set<String> = ["--text", "--ratio", "--in", "--limit"]
 }

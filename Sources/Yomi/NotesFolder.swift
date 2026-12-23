@@ -27,6 +27,8 @@ final class NotesFolder {
     /// Something may have changed besides what git has.
     private var isChanged = false
     private var isClosed = false
+    /// Waiting for a scan that has yet to start.
+    private var waiting: [CheckedContinuation<Void, Never>] = []
 
     init(url: URL) {
         self.url = url
@@ -60,6 +62,8 @@ final class NotesFolder {
     func close() {
         isClosed = true
         watcher?.stop()
+        waiting.forEach { $0.resume() }
+        waiting = []
     }
 
     /// Reads the folder in the background. One scan at a time; a change
@@ -73,6 +77,15 @@ final class NotesFolder {
     /// watcher doesn't report those.
     func checkDates() { startScan([]) }
 
+    /// Returns once `snapshot` has what's on disk now.
+    func update() async {
+        if isClosed { return }
+        await withCheckedContinuation {
+            waiting.append($0)
+            startScan([])
+        }
+    }
+
     private func startScan(_ paths: [String]) {
         guard !isClosed else { return }
         pendingPaths += paths
@@ -82,6 +95,8 @@ final class NotesFolder {
         pendingPaths = []
         let isChanged = isChanged
         self.isChanged = false
+        let done = waiting
+        waiting = []
         let (url, scanner, dates) = (url, scanner, dates)
         queue.async { [weak self] in
             let isThere = Self.exists(url)
@@ -94,6 +109,7 @@ final class NotesFolder {
             }
             let result = isThere ? dates.dated(files) : files
             DispatchQueue.main.async {
+                defer { done.forEach { $0.resume() } }
                 guard let self, !self.isClosed else { return }
                 self.isScanning = false
                 let isSame = !isChanged && self.snapshot.map { $0.entries == result.entries && $0.folders == result.folders && $0.texts == result.texts && $0.pins == result.pins } == true
