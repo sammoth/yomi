@@ -58,6 +58,19 @@ final class DiagramController: NSViewController, NoteContentController, TextDocu
     private static let isTest = ProcessInfo.processInfo.environment["YOMI_SNAPSHOT"] != nil
     private static let store = WKWebsiteDataStore.nonPersistent()
 
+    /// WebKit changes what's typed as text views do: it corrects spelling,
+    /// and makes a dash of `--`. Nobody wants that in a diagram. It goes by
+    /// these, or the system's settings; set for this launch only, over any it
+    /// has kept. Before the app's first web view, as it reads them once.
+    static func typeAsIs() {
+        let defaults = UserDefaults.standard
+        var values = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        for name in ["SpellingCorrection", "DashSubstitution", "QuoteSubstitution", "TextReplacement"] {
+            values["WebAutomatic\(name)Enabled"] = false
+        }
+        defaults.setVolatileDomain(values, forName: UserDefaults.argumentDomain)
+    }
+
     override func loadView() {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = Self.store
@@ -136,12 +149,19 @@ final class DiagramController: NSViewController, NoteContentController, TextDocu
         noticeText.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let button = NSButton(title: "Save as a File", target: self, action: #selector(saveAsFile))
         button.controlSize = .small
-        notice.setViews([noticeText, button], in: .leading)
+        let red = NSColor(srgbRed: 0.95, green: 0.35, blue: 0.36, alpha: 1)
+        let sign = NSImageView(image: NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: "Warning") ?? NSImage())
+        sign.symbolConfiguration = .init(pointSize: 15, weight: .semibold)
+        sign.contentTintColor = red
+        noticeText.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
+        notice.setViews([sign, noticeText, button], in: .leading)
         notice.spacing = 12
         notice.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 8, right: 14)
         notice.wantsLayer = true
         notice.layer?.backgroundColor = NSColor(white: 0.17, alpha: 1).cgColor
         notice.layer?.cornerRadius = 8
+        notice.layer?.borderColor = red.cgColor
+        notice.layer?.borderWidth = 1.5
         notice.isHidden = true
         notice.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(notice)

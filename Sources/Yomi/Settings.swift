@@ -97,11 +97,11 @@ enum Settings {
     }
 
     /// Edit ▸ Spelling and Grammar's three toggles, shared by every text
-    /// view and kept across launches. On by default, like the markdown engine.
+    /// view and kept across launches. Correcting is off until it's turned on.
     struct Spelling: Equatable {
         var checkSpelling = true
         var checkGrammar = true
-        var correctSpelling = true
+        var correctSpelling = false
 
         init() {}
 
@@ -124,7 +124,7 @@ enum Settings {
             var spelling = Spelling()
             spelling.checkSpelling = defaults.object(forKey: "spelling.check") as? Bool ?? true
             spelling.checkGrammar = defaults.object(forKey: "spelling.grammar") as? Bool ?? true
-            spelling.correctSpelling = defaults.object(forKey: "spelling.correct") as? Bool ?? true
+            spelling.correctSpelling = defaults.object(forKey: "spelling.correct") as? Bool ?? false
             return spelling
         }
         set {

@@ -34,6 +34,7 @@ import GhosttyUI
 
 MainActor.assumeIsolated {
     let app = NSApplication.shared
+    DiagramController.typeAsIs()
     let arguments = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-") }
     let folders = arguments.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath, isDirectory: true) }
 
@@ -401,7 +402,7 @@ final class OffscreenWindow: NSWindow {
 ///   addfolder <absolute path>, removefolder <name>, movefolder <name>|<index>, mv <from>|<to> (absolute)
 ///   transfer <path>|<folder>, newnote, link <path>|<link text>; `Name:path` is in that notes folder
 ///   write <path>|<text>, rename <path>|<name>, trash or delete <path>, search <query>, results
-///   newdiagram, insertdiagram, doubleclick <x>,<y>, pageawake (so a diagram's page draws), pagejs <JavaScript without semicolons>
+///   newdiagram, insertdiagram, doubleclick <x>,<y>, pageawake (so a diagram's page draws), pagejs <JavaScript without semicolons>, pagetyping
 ///   wait, log
 @MainActor
 struct PaneScript {
@@ -725,6 +726,15 @@ struct PaneScript {
             func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
             views(controller.panes.view).compactMap { $0 as? WKWebView }.forEach { $0.setValue(false, forKey: "windowOcclusionDetectionEnabled") }
             NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        // What WebKit does to what's typed, by its menu items' check marks.
+        case "pagetyping":
+            func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
+            guard let page = controller.content.current.flatMap({ views($0.view).lazy.compactMap { $0 as? WKWebView }.first }) else { return }
+            for name in ["toggleAutomaticSpellingCorrection:", "toggleAutomaticDashSubstitution:", "toggleAutomaticQuoteSubstitution:", "toggleAutomaticTextReplacement:"] {
+                let item = NSMenuItem(title: name, action: NSSelectorFromString(name), keyEquivalent: "")
+                _ = (page as NSUserInterfaceValidations).validateUserInterfaceItem(item)
+                NSLog("%@", "Yomi do: page \(name) \(item.state == .on)")
+            }
         // Runs in the tab's web page, and logs what it returns.
         case "pagejs":
             func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
