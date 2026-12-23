@@ -96,6 +96,13 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         sidebar.actions = self
         sidebar.onSearch = { [weak self] pattern in self?.panes.searchChanged(pattern) }
         sidebar.onShowAllResults = { [weak self] in self?.showSearchResults(nil) }
+        history.onOpen = { [weak self] comparison in
+            guard let self else { return }
+            isOpeningDiff = true
+            panes.openDiff(comparison)
+            isOpeningDiff = false
+        }
+        panes.onRestore = { [weak self] in self?.restore($0, in: $1) }
         sidebar.limitChanged = { [weak self] in self?.windows.layoutChanged() }
         panes.onChange = { [weak self] in self?.activeTabChanged() }
         panes.onLayoutChange = { [weak self] in self?.windows.layoutChanged() }
@@ -140,11 +147,14 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             sidebar.select(url)
         }
         pendingSelection = url.flatMap { workspace.entry(for: $0) == nil ? $0 : nil }
-        history.show(url)
+        // The one a difference is from, or was before it was opened.
+        if content.diff == nil, !isOpeningDiff { history.show(url) }
         updateTitle()
         gitStateChanged()
     }
     private var selectedInSidebar: URL?
+    /// Its tab is empty at first, which isn't for the history to follow.
+    private var isOpeningDiff = false
 
     // MARK: Search
 
@@ -317,6 +327,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         if let search = content.search {
             window.title = search.pattern.isEmpty ? search.searchTitle : "Search: \(search.searchTitle)"
             window.subtitle = rootName
+        } else if let diff = content.diff {
+            window.title = diff.tabTitle
+            window.subtitle = workspace.folder(of: diff.folder)?.name ?? ""
         } else if let url = content.current?.fileURL {
             window.title = url.lastPathComponent
             let folder = workspace.entry(for: url).map(workspace.place(of:)) ?? ""
@@ -459,7 +472,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     }
 
     /// For the notes folder the active tab is in, or else the first.
-    private var committer: AutoCommitter? { content.fileURL.flatMap(git.committer(for:)) ?? git.all.first }
+    private var committer: AutoCommitter? { (content.fileURL ?? content.diff?.folder).flatMap(git.committer(for:)) ?? git.all.first }
 
     /// The one the sidebar tells about: one with a problem before all.
     private var shownCommitter: AutoCommitter? { git.all.first(where: \.hasFailed) ?? committer }
@@ -476,6 +489,33 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         }
     }
 
+    /// Puts back a file as it was in a commit. What it is now is committed
+    /// first, or else the user is asked.
+    private func restore(_ file: Comparison.File, in repository: GitRepository) {
+        guard let commit = file.new, let committer = git.committer(for: repository.notesRoot) else { return }
+        panes.flush()
+        committer.commitBeforeReplacing { [weak self] result in
+            guard let self else { return }
+            @MainActor func write() {
+                self.perform {
+                    self.panes.flush()
+                    try self.workspace.restore(file, at: commit, from: repository)
+                }
+            }
+            self.perform {
+                let changes = try result.get()
+                guard changes.contains(where: { $0.path == file.target }), let window = self.window else { return write() }
+                let name = Comparison.shownPath(file.target)
+                let alert = NSAlert()
+                alert.messageText = "Replace \u{201C}\(name)\u{201D}?"
+                alert.informativeText = "It has changes that aren\u{2019}t committed. They\u{2019}ll be lost."
+                alert.addButton(withTitle: "Replace").hasDestructiveAction = true
+                alert.addButton(withTitle: "Cancel")
+                alert.beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { write() } }
+            }
+        }
+    }
+
     @objc private func gitStateChanged() {
         let committer = shownCommitter
         let text = committer?.statusText.map { workspace.folders.count > 1 ? "\(committer!.folder.name): \($0)" : $0 }
@@ -486,7 +526,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         switch item.action {
         case #selector(toggleNeovim(_:)):
             item.state = content.isShowingNeovim ? .on : .off
-            return !workspace.folders.isEmpty && content.search == nil
+            return !workspace.folders.isEmpty && content.search == nil && content.diff == nil
         case #selector(commitChangesNow(_:)):
             return committer.map { $0.isRepository && $0.isEnabled } ?? false
         case #selector(toggleAutoCommit(_:)):

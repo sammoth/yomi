@@ -300,6 +300,32 @@ final class Workspace {
         rescan()
     }
 
+    /// Writes a file as it was in a commit, or before one that deleted it.
+    func restore(_ file: Comparison.File, at commit: String, from repository: GitRepository) throws {
+        let root = repository.notesRoot
+        let source = repository.contents(of: file.path, at: commit) != nil ? (file.path, commit) : (file.oldPath, file.old ?? commit)
+        func missing() -> Error {
+            CocoaError(.fileReadNoSuchFile, userInfo: [NSLocalizedDescriptionKey: "That version of \u{201C}\(Comparison.shownPath(file.path))\u{201D} couldn\u{2019}t be read from git."])
+        }
+        // A rich text note's package goes back whole, with its pictures.
+        let package = Comparison.shownPath(source.0)
+        let target = root.appendingPathComponent(Comparison.shownPath(file.target))
+        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if package != source.0 {
+            let wrapper = FileWrapper(directoryWithFileWrappers: [:])
+            for path in try repository.files(in: package, at: source.1) {
+                guard let data = repository.contents(of: path, at: source.1) else { throw missing() }
+                wrapper.addRegularFile(withContents: data, preferredFilename: String(path.dropFirst(package.count + 1)))
+            }
+            guard wrapper.fileWrappers?["TXT.rtf"] != nil else { throw missing() }
+            try wrapper.write(to: target, options: .atomic, originalContentsURL: nil)
+        } else {
+            guard let data = repository.contents(of: source.0, at: source.1) else { throw missing() }
+            try data.write(to: target, options: .atomic)
+        }
+        rescan()
+    }
+
     /// Moves (or copies, for files dragged in from elsewhere) into `folder`,
     /// adding " 2", " 3"… when the name is taken.
     func transfer(_ url: URL, into folder: URL, copy: Bool) throws -> URL {

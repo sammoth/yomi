@@ -49,6 +49,9 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
     private let git: GitCommitters
     /// The active tab's note.
     private var note: URL?
+    /// A line was picked.
+    var onOpen: ((Comparison) -> Void)?
+    private var isReloading = false
 
     private let scopeControl = NSSegmentedControl(labels: ["This Note", "Whole Folder"], trackingMode: .selectOne, target: nil, action: nil)
     private let nameLabel = NSTextField(labelWithString: "")
@@ -66,6 +69,7 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
     private var hasMore = false
     /// What the rows are for.
     private var shownSource: Source?
+    private var shownRepository: GitRepository?
 
     private struct Source: Equatable {
         let folder: URL
@@ -110,6 +114,8 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
         outlineView.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         outlineView.dataSource = self
         outlineView.delegate = self
+        outlineView.target = self
+        outlineView.action = #selector(rowClicked)
         let scroll = NSScrollView()
         scroll.documentView = outlineView
         scroll.drawsBackground = false
@@ -203,6 +209,7 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
             path = NotesFolder.exists(note) ? relative + "/TXT.rtf" : relative
         }
         let source = Source(folder: folder.url, path: path)
+        shownRepository = repository
         if source != shownSource { limit = Self.page }
         let (generation, limit) = (generation, limit)
         queue.async { [weak self] in
@@ -235,6 +242,8 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
         let selected = isSame ? (outlineView.item(atRow: outlineView.selectedRow) as? Row)?.id : nil
         let top = outlineView.enclosingScrollView?.contentView.bounds.origin ?? .zero
         rows = new
+        isReloading = true
+        defer { isReloading = false }
         outlineView.reloadData()
         for row in rows where open.contains(row.id) { outlineView.expandItem(row) }
         if let row = (0..<outlineView.numberOfRows).first(where: { (outlineView.item(atRow: $0) as? Row)?.id == selected }) {
@@ -341,7 +350,54 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
         return cell
     }
 
+    // MARK: Opening
+
+    /// The arrow keys open what they get to, and so do clicks, even on the
+    /// line that's selected already.
+    func outlineViewSelectionDidChange(_ notification: Notification) {
+        if !isReloading, let row = outlineView.item(atRow: outlineView.selectedRow) as? Row { open(row) }
+    }
+
+    @objc private func rowClicked() {
+        if let row = outlineView.item(atRow: outlineView.clickedRow) as? Row, !row.isDay { open(row) }
+    }
+
+    private func open(_ row: Row) {
+        guard let repository = shownRepository, let source = shownSource else { return }
+        func files(_ changes: [GitRepository.Change], from old: String?, to new: String?) -> [Comparison.File] {
+            changes.map { change in
+                var oldPath = change.path
+                if case .renamed(let from) = change.kind { oldPath = from }
+                return .init(oldPath: oldPath, path: change.path, old: old, new: new, target: source.path ?? change.path)
+            }
+        }
+        func when(_ commit: GitRepository.Commit) -> String {
+            commit.date.formatted(date: .abbreviated, time: .shortened) + "  ·  " + commit.author
+        }
+        // As of the commit before.
+        func files(_ commit: GitRepository.Commit) -> [Comparison.File] { files(commit.changes, from: commit.id + "^", to: commit.id) }
+        // Not whatever is last later on: once they're committed, the changes
+        // are still there to see.
+        let last = rows.lazy.compactMap { row -> String? in if case .entry(let entry) = row.kind { entry.id } else { nil } }.first
+        let title: String, detail: String, compared: [Comparison.File]
+        switch row.kind {
+        case .day: return
+        case .uncommitted(let changes):
+            (title, detail, compared) = ("Latest changes", "", files(changes, from: last, to: nil))
+        case .entry(let entry):
+            let (newest, oldest) = (entry.commits[0], entry.commits.last!)
+            title = entry.commits.count > 1 ? "\(newest.subject) (\(entry.commits.count) commits)" : newest.subject
+            detail = when(newest)
+            compared = entry.commits.count > 1 ? files(newest.changes, from: oldest.id + "^", to: newest.id) : files(newest)
+        case .commit(let commit): (title, detail, compared) = (commit.subject, when(commit), files(commit))
+        case .file(let change, let commit?): (title, detail, compared) = (commit.subject, when(commit), files([change], from: commit.id + "^", to: commit.id))
+        case .file(let change, nil): (title, detail, compared) = ("Latest changes", "", files([change], from: last, to: nil))
+        }
+        onOpen?(.init(repository: repository, title: title, detail: detail, files: compared))
+    }
+
     /// For tests.
+    func pick(_ index: Int) { outlineView.selectRowIndexes([index], byExtendingSelection: false) }
     func expand(_ index: Int) { if rows.indices.contains(index) { outlineView.expandItem(rows[index]) } }
     var message: String { messageLabel.stringValue }
 }

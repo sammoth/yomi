@@ -488,6 +488,19 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
         focusActiveTab()
     }
 
+    /// Shows a difference from the history, in the tab the last one was in if
+    /// there still is one. The keyboard stays in the history.
+    func openDiff(_ comparison: Comparison) {
+        keepingKeyboardFocus {
+            if let old = all.first(where: { $0.diff != nil }), let tab = tab(of: old) { bonsplit.selectTab(tab) }
+            else if !active.isEmpty { newTab() }
+            if active.diff?.comparison != comparison { active.showDiff(comparison) }
+        }
+    }
+
+    var onRestore: ((Comparison.File, GitRepository) -> Void)?
+    func content(_ content: ContentViewController, restore file: Comparison.File, in repository: GitRepository) { onRestore?(file, repository) }
+
     /// Selects the tab for a note picked in a search tab, or while one is
     /// active: never the search's own, which stays. That's the tab its last
     /// result went to, wherever in the window that's been moved since; else
@@ -575,7 +588,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
         if let search = content.search, search.query.note == nil {
             color = workspace.folders.count > 1 ? workspace.folder(at: search.query.folder)?.color : nil
         } else {
-            color = (content.fileURL ?? content.search?.query.note.map { URL(fileURLWithPath: $0) }).flatMap(workspace.color(of:))
+            color = (content.fileURL ?? content.diff?.folder ?? content.search?.query.note.map { URL(fileURLWithPath: $0) }).flatMap(workspace.color(of:))
         }
         bonsplit.updateTab(tab, title: title, icon: .some(icon), iconColorHex: .some(color?.hex))
     }
@@ -587,6 +600,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
 
     private static func label(for content: ContentViewController) -> (String, String?) {
         if let search = content.search { return (search.searchTitle, "magnifyingglass") }
+        if let diff = content.diff { return (diff.tabTitle, "clock.arrow.circlepath") }
         if let missing = content.missing { return (SearchQuery.name(ofNote: missing.searchNote ?? missing.path), "questionmark.folder") }
         guard let url = content.fileURL else { return (content.isShowingNeovim ? "Neovim" : "No note", content.isShowingNeovim ? "terminal" : nil) }
         let kind = NoteKind(url: url)

@@ -173,6 +173,19 @@ final class AutoCommitter {
         if changedDuringCommit { schedule(after: Self.settleDelay) }
     }
 
+    /// Commits what there is, if that's on, so that a file can be replaced
+    /// without losing anything. Then says which files still have changes that
+    /// aren't committed.
+    func commitBeforeReplacing(then done: @escaping @MainActor (Result<[GitRepository.Change], Error>) -> Void) {
+        guard let repository else { return }
+        let commits = isEnabled
+        queue.async {
+            if commits { _ = try? repository.commitChanges() }
+            let result = Result { try repository.uncommittedChanges() }
+            DispatchQueue.main.async { done(result) }
+        }
+    }
+
     /// Commits what's left. `group` is done when it is.
     func commitLast(in group: DispatchGroup) {
         timer?.invalidate()

@@ -550,6 +550,9 @@ struct PaneScript {
         case "history":
             // Nothing, note or folder.
             if argument.isEmpty { controller.toggleHistory(nil) } else { controller.history.show(argument == "folder" ? .folder : .note) }
+        case "pick": controller.history.pick(Int(argument)!)
+        case "restore": controller.content.diff.map { $0.restore(Int(argument)!) }
+        case "source": controller.content.diff?.showsSource.toggle()
         case "expand": controller.history.expand(Int(argument)!)
         case "goto": controller.goToNote(nil)
         case "mv": try? FileManager.default.moveItem(atPath: pair[0], toPath: pair[1]); controller.workspace.folders.forEach { $0.checkAvailable() }
@@ -594,7 +597,7 @@ struct PaneScript {
             let caret = textView.map { "\(TextCaret.of($0))" } ?? "-"
             let y = textView?.enclosingScrollView?.contentView.bounds.origin.y ?? 0
             let focused = (window.firstResponder as? NSView)?.isDescendant(of: content.view) ?? false
-            NSLog("Yomi do:   \(content === panes.active ? "*" : " ") \(content.fileURL?.lastPathComponent ?? content.search.map { "?\($0.searchTitle) \($0.query.mode) results=\(Set($0.targets.map(\.0)).count)/\($0.targets.count)" } ?? "empty") [\(content.current.map { String(describing: type(of: $0)) } ?? "none")] shown=\(content.view.window != nil && !content.view.isHiddenOrHasHiddenAncestor) focus=\(focused) length=\(textView?.string.utf16.count ?? -1) caret=\(caret) y=\(Int(y)) of \(Int(textView?.enclosingScrollView?.documentView?.frame.height ?? 0)) wrap=\(Int(textView?.textContainer?.size.width ?? 0)) marks=\(textView.map(SearchHighlight.countHighlights) ?? -1) start=\((textView?.string.prefix(24)).map(String.init(describing:))?.debugDescription ?? "")")
+            NSLog("Yomi do:   \(content === panes.active ? "*" : " ") \(content.fileURL?.lastPathComponent ?? content.search.map { "?\($0.searchTitle) \($0.query.mode) results=\(Set($0.targets.map(\.0)).count)/\($0.targets.count)" } ?? controller.panes.all.first { $0 === content }?.diff.map { "±\($0.tabTitle) \($0.summary)" } ?? "empty") [\(content.current.map { String(describing: type(of: $0)) } ?? "none")] shown=\(content.view.window != nil && !content.view.isHiddenOrHasHiddenAncestor) focus=\(focused) length=\(textView?.string.utf16.count ?? -1) caret=\(caret) y=\(Int(y)) of \(Int(textView?.enclosingScrollView?.documentView?.frame.height ?? 0)) wrap=\(Int(textView?.textContainer?.size.width ?? 0)) marks=\(textView.map(SearchHighlight.countHighlights) ?? -1) start=\((textView?.string.prefix(24)).map(String.init(describing:))?.debugDescription ?? "")")
         }
         NSLog("Yomi do:   keyboard=\(window.firstResponder.map { String(describing: type(of: $0)) } ?? "none") border=\(panes.all.filter(\.showsFocus).compactMap { $0.fileURL?.lastPathComponent })")
         if controller.history.isShown {

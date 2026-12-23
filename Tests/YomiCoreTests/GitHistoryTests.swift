@@ -35,11 +35,6 @@ import Testing
         let first = plan[2].id
         #expect(repo.contents(of: "In [box]/Café *.md", at: first) == Data("one\ntwo\nthree\n".utf8))
         #expect(repo.contents(of: "Plan.md", at: first) == nil)
-        let diff = try repo.diff("In [box]/Café *.md", at: first, to: "Plan.md", at: .commit(plan[0].id))
-        #expect(diff.lines.map(\.kind) == [.same, .removed, .added, .same])
-        #expect(try repo.diff("In [box]/Café *.md", at: first, to: "Plan.md", at: .current) == diff)
-        let unchanged = try repo.diff("Plan.md", at: plan[0].id, to: "Plan.md", at: .current)
-        #expect(unchanged.isEmpty && unchanged.lines.count == 3)
     }
 
     @Test func whatIsntCommitted() throws {
@@ -92,7 +87,12 @@ import Testing
         #expect(words("Something else entirely", "Nothing of that is left here") == ([], []))
     }
 
-    @Test func linesOfADiff() {
+    @Test func linesOfADiff() throws {
+        let edited = try TextDiff(from: "one\ntwo\nthree\n", to: "one\n2\nthree\n")
+        #expect(edited.lines.map(\.kind) == [.same, .removed, .added, .same])
+        #expect(edited.lines.map(\.text) == ["one", "two", "2", "three"])
+        #expect(try TextDiff(from: "a\nb", to: "a\nb").isEmpty)
+        #expect(try TextDiff(from: "", to: "a").lines.map(\.kind) == [.added])
         let diff = TextDiff(unified: "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,3 +1,3 @@\n # A\n--- list\n+++ list\n end\n\\ No newline at end of file\n")
         #expect(diff.lines.map(\.text) == ["# A", "-- list", "++ list", "end"])
         #expect(diff.lines.map(\.kind) == [.same, .removed, .added, .same])

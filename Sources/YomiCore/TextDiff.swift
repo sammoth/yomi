@@ -35,6 +35,22 @@ public struct TextDiff: Equatable, Sendable {
         markWords()
     }
 
+    /// Between two texts, as git sees it. Blocking.
+    public init(from old: String, to new: String) throws {
+        if old == new { self.init(new, kind: .same); return }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("yomi-diff-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try old.write(to: folder.appendingPathComponent("old"), atomically: false, encoding: .utf8)
+        try new.write(to: folder.appendingPathComponent("new"), atomically: false, encoding: .utf8)
+        // Whatever the user's settings for diffs in a terminal.
+        let result = GitRepository.run(["diff", "--no-index", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--histogram",
+                                        "-U1000000", "--", "old", "new"], in: folder)
+        // 1 is for a difference.
+        guard result.status == 0 || result.status == 1 else { throw GitRepository.Failure(command: "diff", output: result.output) }
+        self.init(unified: result.output)
+    }
+
     /// A text that's all there in only one of the versions, or in both.
     public init(_ text: String, kind: Line.Kind) {
         var all = Self.split(text).map(String.init)
@@ -107,28 +123,5 @@ public struct TextDiff: Equatable, Sendable {
             start = end
         }
         return words
-    }
-}
-
-extension GitRepository {
-    /// One version of a file: in a commit, or as it is now.
-    public enum Version: Equatable, Sendable {
-        case commit(String)
-        case current
-    }
-
-    /// The difference between a text file in a commit and in a later one, or
-    /// now. The names may be different.
-    public func diff(_ oldPath: String, at commit: String, to path: String, at version: Version) throws -> TextDiff {
-        // Whatever the user's settings for showing diffs in a terminal.
-        var arguments = ["--literal-pathspecs", "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--histogram",
-                         "-U1000000", "\(commit):\(oldPath)"]
-        switch version {
-        case .commit(let id): arguments.append("\(id):\(path)")
-        case .current: arguments += ["--", path]
-        }
-        let output = try check(run(arguments), "diff")
-        if output.isEmpty { return TextDiff(String(decoding: contents(of: oldPath, at: commit) ?? Data(), as: UTF8.self), kind: .same) }
-        return TextDiff(unified: output)
     }
 }

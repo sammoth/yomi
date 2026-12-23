@@ -156,11 +156,13 @@ struct SearchResultsHTML {
     /// Private-use characters mark matches through escaping and markdown.
     private static let markStart = "\u{E000}", markEnd = "\u{E001}"
 
-    private func marked(_ text: String) -> String {
+    private func marked(_ text: String) -> String { Self.marked(text, pattern.ranges(in: text)) }
+
+    private static func marked(_ text: String, _ ranges: [NSRange]) -> String {
         let ns = NSMutableString(string: text)
-        for range in pattern.ranges(in: text).reversed() {
-            ns.insert(Self.markEnd, at: range.upperBound)
-            ns.insert(Self.markStart, at: range.location)
+        for range in ranges.reversed() {
+            ns.insert(markEnd, at: range.upperBound)
+            ns.insert(markStart, at: range.location)
         }
         return ns as String
     }
@@ -172,13 +174,31 @@ struct SearchResultsHTML {
     /// Escaped text with matches highlighted and, for markdown, inline
     /// formatting: code, bold, italics, strikethrough and links.
     private func inline(_ text: String, markdown: Bool, highlight: Bool = true) -> String {
-        var html = Self.escape(highlight ? marked(text) : text)
-        if markdown {
-            for (pattern, template) in Self.inlineRules {
-                html = pattern.stringByReplacingMatches(in: html, range: NSRange(location: 0, length: (html as NSString).length), withTemplate: template)
-            }
+        let html = Self.escape(highlight ? marked(text) : text)
+        return Self.unmark(markdown ? Self.formatted(html) : html)
+    }
+
+    private static func formatted(_ escaped: String) -> String {
+        inlineRules.reduce(escaped) { html, rule in
+            rule.0.stringByReplacingMatches(in: html, range: NSRange(location: 0, length: (html as NSString).length), withTemplate: rule.1)
         }
-        return Self.unmark(html)
+    }
+
+    /// The classes and contents of a line of markdown, drawn as in the note,
+    /// with `marks` marked. As it's written without a `kind`.
+    static func line(_ text: String, kind: SearchExcerpt.Kind?, marks: [NSRange]) -> (classes: String, html: String) {
+        let marked = marked(text, marks)
+        func drawn(_ text: String) -> String { unmark(formatted(escape(text))) }
+        switch kind {
+        case nil: return ("", unmark(escape(marked)))
+        case .heading(let level)?: return ("h h\(min(level, 3))", drawn(stripMarkers(marked, kind: .heading(level: level))))
+        case .code?: return ("box code", unmark(escape(marked)))
+        case .frontMatter?: return ("box fm", unmark(escape(marked)))
+        case .tableRow?: return ("table", unmark(escape(marked)))
+        case .quote?: return ("quote", drawn(stripMarkers(marked, kind: .quote)))
+        case .listItem?: return ("li", drawn(listMarker(marked)))
+        case .text?: return ("", drawn(marked))
+        }
     }
 
     private static let inlineRules: [(NSRegularExpression, String)] = [
@@ -267,9 +287,8 @@ struct SearchResultsHTML {
         return "rgb(\(channel(color.redComponent)),\(channel(color.greenComponent)),\(channel(color.blueComponent)))"
     }()
 
-    /// The page the results are rendered into.
-    static let shell = """
-    <!doctype html><html><head><meta charset="utf-8"><style>
+    /// How notes look in a page, for the history's differences too.
+    static let baseCSS = """
     :root { --text: rgba(255,255,255,.93); --muted: rgba(255,255,255,.62); --faint: rgba(255,255,255,.45);
       --sep: rgba(255,255,255,.12); --mono: ui-monospace, "SF Mono", Menlo, monospace; color-scheme: dark; }
     html, body { margin: 0; background: #000; color: var(--text); font: 13px -apple-system, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
@@ -309,7 +328,12 @@ struct SearchResultsHTML {
     code { font: .86em var(--mono); background: rgba(255,255,255,.08); border-radius: 3px; padding: 1px 4px; }
     .wl { color: #6fa8ff; }
     .sec .t { color: var(--muted); }
+    """
 
+    /// The page the results are rendered into.
+    static let shell = """
+    <!doctype html><html><head><meta charset="utf-8"><style>
+    \(baseCSS)
     /* Ruled sections */
     .ruled .summary { border-bottom: 1px solid var(--sep); }
     .ruled .note { border-bottom: 1px solid var(--sep); }

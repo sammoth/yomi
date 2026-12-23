@@ -19,6 +19,8 @@ protocol ContentHost: AnyObject {
     func content(_ content: ContentViewController, openResult url: URL, line: Int, inNewTab: Bool)
     /// A search tab is for something else now, or closed.
     func contentSearchChanged(_ content: ContentViewController)
+    /// The user wants a file back as it was.
+    func content(_ content: ContentViewController, restore file: Comparison.File, in repository: GitRepository)
     /// The user followed a link.
     func content(_ content: ContentViewController, open url: URL, line: Int?)
 }
@@ -68,6 +70,11 @@ final class ContentViewController: NSViewController {
             self.map { $0.host?.content($0, openResult: url, line: line, inNewTab: inNewTab) }
         }
         controller.onChange = { [weak self] in self.map { $0.host?.contentSearchChanged($0) } }
+        return controller
+    }()
+    private lazy var comparison: DiffController = {
+        let controller = DiffController(workspace: workspace)
+        controller.onRestore = { [weak self] file, repository in self.map { $0.host?.content($0, restore: file, in: repository) } }
         return controller
     }()
     /// The search tab whose result this note was opened as.
@@ -127,6 +134,9 @@ final class ContentViewController: NSViewController {
 
     /// The search, in a search tab.
     var search: SearchResultsController? { current as? SearchResultsController }
+
+    /// The difference between two versions, in a history tab.
+    var diff: DiffController? { current as? DiffController }
 
     var fileURL: URL? { current?.fileURL }
 
@@ -274,6 +284,16 @@ final class ContentViewController: NSViewController {
         missing = nil
         results.search(query)
         show(results)
+        host?.contentChanged(self)
+    }
+
+    /// Makes this a tab with the differences between versions.
+    func showDiff(_ comparison: Comparison) {
+        current?.flush()
+        foundBy = nil
+        missing = nil
+        self.comparison.compare(comparison)
+        show(self.comparison)
         host?.contentChanged(self)
     }
 
@@ -426,7 +446,7 @@ final class ContentViewController: NSViewController {
 
     /// ⌘E: edit the open note in Neovim, or go back to Yomi's own view.
     func toggleNeovim() {
-        if isShowingResults { return }
+        if isShowingResults || diff != nil { return }
         if isShowingNeovim { leaveNeovim() } else { enterNeovim() }
     }
 

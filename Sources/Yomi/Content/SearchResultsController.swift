@@ -291,7 +291,7 @@ final class SearchResultsController: NSViewController, NoteContentController, WK
         }
     }
 
-    private static func json(_ value: Any) -> String {
+    static func json(_ value: Any) -> String {
         guard let data = try? JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed]),
               let string = String(data: data, encoding: .utf8) else { return "null" }
         return string
