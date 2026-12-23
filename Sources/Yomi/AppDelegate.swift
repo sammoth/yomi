@@ -8,8 +8,8 @@ import YomiCore
 final class AppDelegate: GhosttyUI.AppDelegate {
     let workspace = Workspace()
     private(set) lazy var windows = AppWindows(workspace: workspace)
-    /// Folder from the command line, if any.
-    var initialRoot: URL?
+    /// Folders from the command line, if any.
+    var initialFolders: [URL] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // An SwiftPM executable isn't an app bundle; ask to be a regular app.
@@ -21,11 +21,11 @@ final class AppDelegate: GhosttyUI.AppDelegate {
         NSApp.mainMenu = MainMenu.build()
 
         windows.layoutDefaults = .standard
-        let root = initialRoot ?? Workspace.lastRoot
-        if let root { workspace.open(root: root) }
+        let folders = initialFolders.isEmpty ? Workspace.lastFolders : initialFolders
+        if !folders.isEmpty { workspace.open(folders) }
         windows.restoreLayout()
         NSApp.activate()
-        if root == nil { openFolder(nil) }
+        if folders.isEmpty { openFolder(nil) }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -58,24 +58,36 @@ final class AppDelegate: GhosttyUI.AppDelegate {
 
     // MARK: Folder
 
+    /// In place of those that are open.
     @objc func openFolder(_ sender: Any?) {
+        let urls = chooseFolders(prompt: "Open Folder", message: "Choose the folder that holds your notes. It opens instead of any that are open now.")
+        if !urls.isEmpty { windows.open(folders: urls) }
+    }
+
+    @objc func addFolder(_ sender: Any?) {
+        add(chooseFolders(prompt: "Add Folder", message: "Choose another folder of notes to open alongside."))
+    }
+
+    private func chooseFolders(prompt: String, message: String) -> [URL] {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
-        panel.prompt = "Open Folder"
-        panel.message = "Choose the folder that holds your notes."
-        panel.directoryURL = workspace.root
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        windows.open(root: url)
+        panel.allowsMultipleSelection = true
+        panel.prompt = prompt
+        panel.message = message
+        panel.directoryURL = workspace.folders.first?.url
+        return panel.runModal() == .OK ? panel.urls : []
+    }
+
+    private func add(_ urls: [URL]) {
+        do { try urls.forEach(windows.add(folder:)) } catch { NSAlert(error: error).runModal() }
+        if windows.all.isEmpty { windows.restoreLayout() }
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard let url = urls.first else { return }
-        var isDir: ObjCBool = false
-        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
-            windows.open(root: url)
-        }
+        let folders = urls.filter(NotesFolder.exists)
+        if !folders.isEmpty { windows.open(folders: folders) }
     }
 }
 
@@ -109,6 +121,7 @@ enum MainMenu {
         file.addItem(withTitle: "New Rich Text Note", action: #selector(MainWindowController.newRichTextNote(_:)), keyEquivalent: "")
         file.addItem(item("New Folder", #selector(MainWindowController.newFolder(_:)), "n", [.command, .shift]))
         file.addItem(withTitle: "Open Folder…", action: #selector(AppDelegate.openFolder(_:)), keyEquivalent: "o")
+        file.addItem(item("Add Folder…", #selector(AppDelegate.addFolder(_:)), "o", [.command, .shift]))
         file.addItem(withTitle: "Go to Note…", action: #selector(MainWindowController.goToNote(_:)), keyEquivalent: "p")
         file.addItem(.separator())
         file.addItem(withTitle: "Rename…", action: #selector(MainWindowController.renameCurrent(_:)), keyEquivalent: "")

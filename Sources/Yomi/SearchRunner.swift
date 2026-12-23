@@ -9,7 +9,7 @@ final class SearchRunner {
     private var generation = 0
 
     /// Hits come newest note first. With `note`, only that one is searched.
-    func run(_ pattern: SearchPattern, note: String? = nil, in snapshot: FolderSnapshot, then done: @escaping @MainActor ([NoteSearch.Hit]) -> Void) {
+    func run(_ pattern: SearchPattern, note: String? = nil, in snapshot: LibrarySnapshot, then done: @escaping @MainActor ([NoteSearch.Hit]) -> Void) {
         cancel()
         let generation = generation
         // Detached so cancelling it stops the search loop itself.

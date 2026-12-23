@@ -24,7 +24,7 @@ final class SearchResultsController: NSViewController, NoteContentController, WK
     private(set) var targets: [(URL, Int)] = []
     /// The results on the page or on their way, to draw again when settings
     /// change.
-    private var last: (hits: [NoteSearch.Hit], query: SearchQuery, pattern: SearchPattern, snapshot: FolderSnapshot)?
+    private var last: (hits: [NoteSearch.Hit], query: SearchQuery, pattern: SearchPattern, snapshot: LibrarySnapshot)?
     private var shellLoaded = false
     /// Rendered but not yet on the page (the shell is still loading).
     private var pendingBody: String?
@@ -215,7 +215,7 @@ final class SearchResultsController: NSViewController, NoteContentController, WK
 
     // MARK: Showing
 
-    private func show(_ hits: [NoteSearch.Hit], query: SearchQuery, pattern: SearchPattern, snapshot: FolderSnapshot) {
+    private func show(_ hits: [NoteSearch.Hit], query: SearchQuery, pattern: SearchPattern, snapshot: LibrarySnapshot) {
         last = (hits, query, pattern, snapshot)
         var page = SearchResultsHTML(query: query, pattern: pattern)
         let body = page.body(hits: hits, snapshot: snapshot)

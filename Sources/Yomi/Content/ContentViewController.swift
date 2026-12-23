@@ -122,7 +122,7 @@ final class ContentViewController: NSViewController {
 
     var isShowingResults: Bool { current is SearchResultsController }
     var isShowingNeovim: Bool { current is NeovimController }
-    var isEmpty: Bool { current == nil }
+    var isEmpty: Bool { current == nil && missing == nil }
     var imageController: ImageController? { current as? ImageController }
 
     /// The search, in a search tab.
@@ -160,22 +160,46 @@ final class ContentViewController: NSViewController {
     /// its place, or into Neovim. Not before: it may not be shown at all.
     private var restoring: SavedLayout.Tab?
 
+    /// A tab from the last session, in a notes folder that isn't there now.
+    private(set) var missing: SavedLayout.Tab? {
+        didSet {
+            let name = missing.map { SearchQuery.name(ofNote: $0.searchNote ?? $0.path) }
+            emptyLabel.stringValue = name.map { "\u{201C}\($0)\u{201D} is in a folder that isn\u{2019}t available now" } ?? "No note selected"
+        }
+    }
+
     /// This tab, to open again later. Nil without a file or a search.
-    func saved(in root: URL) -> SavedLayout.Tab? {
+    func saved() -> SavedLayout.Tab? {
+        if let missing { return missing }
+        // Which one matters only among several.
+        func root(_ folder: NotesFolder) -> String? { workspace.folders.count > 1 ? folder.url.path : nil }
         if let search {
             if search.pattern.isEmpty { return nil }
             var query = search.query
-            query.note = query.note.map { MarkdownLink.relativePath(of: URL(fileURLWithPath: $0), from: root) }
-            return .init(search: query)
+            let note = query.note.map { URL(fileURLWithPath: $0) }
+            let folder = note.flatMap(workspace.folder(of:))
+            if note != nil, folder == nil { return nil }
+            query.note = note.flatMap { folder?.relativePath(of: $0) }
+            var tab = SavedLayout.Tab(search: query)
+            tab.root = folder.flatMap(root)
+            return tab
         }
-        guard let url = fileURL, workspace.contains(url) else { return nil }
-        let path = MarkdownLink.relativePath(of: url, from: root)
-        if let restoring, restoring.path == path { return restoring }
+        guard let url = fileURL, let folder = workspace.folder(of: url), let path = folder.relativePath(of: url), !path.isEmpty else { return nil }
+        if let restoring, restoring.path == path, restoring.root == root(folder) { return restoring }
         let textView = isShowingNeovim ? nil : current.flatMap { SearchHighlight.findTextView(in: $0.view) }
-        return .init(path: path, isNeovim: isShowingNeovim, place: textView.flatMap(SearchHighlight.place(in:)))
+        var tab = SavedLayout.Tab(path: path, isNeovim: isShowingNeovim, place: textView.flatMap(SearchHighlight.place(in:)))
+        tab.root = root(folder)
+        return tab
     }
 
-    func restore(_ tab: SavedLayout.Tab, in root: URL) {
+    func restore(_ tab: SavedLayout.Tab) {
+        let folder = workspace.folder(of: tab)
+        if tab.search == nil || tab.searchNote != nil, folder?.isMissing ?? true {
+            missing = tab
+            return
+        }
+        missing = nil
+        let root = folder?.url ?? URL(fileURLWithPath: "/")
         if var query = tab.query {
             // As the scanner has it, symlinks resolved.
             query.note = query.note.map { root.appendingPathComponent($0).standardizedFileURL.resolvingSymlinksInPath().path }
@@ -187,9 +211,9 @@ final class ContentViewController: NSViewController {
     }
 
     private func finishRestoring() {
-        guard let tab = restoring, let root = workspace.root else { return }
+        guard let tab = restoring else { return }
         restoring = nil
-        guard let url = fileURL, MarkdownLink.relativePath(of: url, from: root) == tab.path else { return }
+        guard let url = fileURL, workspace.folder(of: tab)?.relativePath(of: url) == tab.path else { return }
         if tab.isNeovim {
             if !isShowingNeovim { enterNeovim(atCaret: false, focus: host?.isActive(self) ?? false) }
         } else if let place = tab.place {
@@ -205,6 +229,7 @@ final class ContentViewController: NSViewController {
     /// first match. `search` is the search tab it was picked in, if any.
     func open(_ url: URL, line: Int? = nil, from search: SearchResultsController? = nil) {
         foundBy = search
+        missing = nil
         prefersSidebarSearch = false
         if isShowingNeovim {
             editInNeovim(url, line: line)
@@ -246,6 +271,7 @@ final class ContentViewController: NSViewController {
     func showSearch(_ query: SearchQuery) {
         current?.flush()
         foundBy = nil
+        missing = nil
         results.search(query)
         show(results)
         host?.contentChanged(self)
@@ -255,6 +281,7 @@ final class ContentViewController: NSViewController {
     func clear() {
         current?.flush()
         search?.close()
+        missing = nil
         foundBy = nil
         show(nil)
         host?.contentChanged(self)
@@ -361,12 +388,22 @@ final class ContentViewController: NSViewController {
 
     @objc private func workspaceDidChange() {
         for case let markdown as MarkdownEditorController in children { markdown.model.workspaceDidChange() }
+        if let missing, let folder = workspace.folder(of: missing), !folder.isMissing {
+            if FileManager.default.fileExists(atPath: folder.url.appendingPathComponent(missing.searchNote ?? missing.path).path) {
+                restore(missing)
+                host?.contentChanged(self)
+                returnedToScreen()
+            } else {
+                host?.contentFileVanished(self)
+            }
+            return
+        }
         // Neovim watches its own buffers.
         if isShowingNeovim { return }
         guard let current, let url = current.fileURL else { return }
         if FileManager.default.fileExists(atPath: url.path) {
             current.fileMayHaveChanged()
-        } else {
+        } else if workspace.folder(of: url)?.isMissing != true {
             host?.contentFileVanished(self)
         }
     }
@@ -374,7 +411,7 @@ final class ContentViewController: NSViewController {
     /// A wiki-link id is a path relative to the root, or else the name in
     /// the brackets.
     private func openLink(_ link: String) {
-        guard let root = workspace.root else { return }
+        guard let root = fileURL.flatMap({ workspace.folder(of: $0)?.url }) else { return }
         let url = root.appendingPathComponent(link)
         if FileManager.default.fileExists(atPath: url.path) {
             host?.content(self, open: url, line: nil)
@@ -394,9 +431,9 @@ final class ContentViewController: NSViewController {
     }
 
     private func enterNeovim(atCaret: Bool = true, focus: Bool = true) {
-        guard let root = workspace.root, let host else { return }
-        current?.flush()
         let url = fileURL
+        guard let root = (url.flatMap(workspace.folder(of:)) ?? workspace.folders.first)?.url, let host else { return }
+        current?.flush()
         // Read before the editor is swapped out: Neovim opens at the same spot.
         let caret = !atCaret ? nil : current?.caret
         let controller = neovim ?? host.neovims.take()
@@ -415,7 +452,7 @@ final class ContentViewController: NSViewController {
     }
 
     private func editInNeovim(_ url: URL, line: Int?, caret: TextCaret? = nil, focus: Bool = false) {
-        guard let root = workspace.root, let controller = neovim, let host else { return }
+        guard let root = (workspace.folder(of: url) ?? workspace.folders.first)?.url, let controller = neovim, let host else { return }
         let previous = controller.fileURL
         controller.fileURL = url
         host.neovims.release(url, for: controller) { [weak self] in

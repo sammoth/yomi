@@ -161,7 +161,7 @@ final class WebController: NSViewController, NoteContentController, WKNavigation
         fileURL = url
         loadedDate = modificationDate(url)
         isLoadingPage = true
-        webView.loadFileURL(url, allowingReadAccessTo: workspace.root ?? url.deletingLastPathComponent())
+        webView.loadFileURL(url, allowingReadAccessTo: workspace.folder(of: url)?.url ?? url.deletingLastPathComponent())
     }
 
     /// Ready when the page has loaded (or failed); after a second at most,

@@ -35,13 +35,13 @@ import GhosttyUI
 MainActor.assumeIsolated {
     let app = NSApplication.shared
     let arguments = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-") }
-    let root = arguments.first.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath, isDirectory: true) }
+    let folders = arguments.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath, isDirectory: true) }
 
     if let output = ProcessInfo.processInfo.environment["YOMI_SNAPSHOT"] {
-        Snapshot.run(root: root, output: URL(fileURLWithPath: output))
+        Snapshot.run(folders: folders, output: URL(fileURLWithPath: output))
     } else {
         let delegate = AppDelegate()
-        delegate.initialRoot = root
+        delegate.initialFolders = folders
         app.delegate = delegate
         app.run()
     }
@@ -49,8 +49,8 @@ MainActor.assumeIsolated {
 
 @MainActor
 enum Snapshot {
-    static func run(root: URL?, output: URL) {
-        guard let root else { fatalError("snapshot mode needs a folder argument") }
+    static func run(folders: [URL], output: URL) {
+        if folders.isEmpty { fatalError("snapshot mode needs a folder argument") }
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
         // Ghostty's terminal code finds its app and config through the delegate.
@@ -78,7 +78,7 @@ enum Snapshot {
             window.setFrame(frame, display: true)
             return window
         }
-        workspace.open(root: root, remember: false)
+        workspace.open(folders, remember: false)
         windows.restoreLayout()
         let controller = windows.all[0]
         let window = controller.window!
@@ -152,13 +152,13 @@ enum Snapshot {
                     tv.toggleGrammarChecking(nil)
                 }
                 let t = 0.8
-                after(0.1) { controller.open(workspace.root!.appendingPathComponent(spellPaths[0])) }
+                after(0.1) { controller.open(workspace.folders[0].url.appendingPathComponent(spellPaths[0])) }
                 after(t) { log("1 first") }
                 after(t + 0.3) { toggleGrammar(); log("2 toggled in first") }
-                after(t + 1.0) { controller.open(workspace.root!.appendingPathComponent(spellPaths[1])) }
+                after(t + 1.0) { controller.open(workspace.folders[0].url.appendingPathComponent(spellPaths[1])) }
                 after(t + 1.6) { log("3 second") }
                 after(t + 1.9) { toggleGrammar(); log("4 toggled back in second") }
-                after(t + 2.4) { controller.open(workspace.root!.appendingPathComponent(spellPaths[0])) }
+                after(t + 2.4) { controller.open(workspace.folders[0].url.appendingPathComponent(spellPaths[0])) }
                 after(t + 3.4) { log("5 first again") }
             }
             if env["YOMI_HIDE_SIDEBAR"] != nil {
@@ -222,7 +222,7 @@ enum Snapshot {
                     after(start + 0.2) { sendWhenReady(0) }
                 }
                 if let other = env["YOMI_NVIM_OPEN"] {
-                    after(start + 3) { controller.open(workspace.root!.appendingPathComponent(other)) }
+                    after(start + 3) { controller.open(workspace.folders[0].url.appendingPathComponent(other)) }
                 }
                 if env["YOMI_NVIM_EXIT"] != nil {
                     after(start + 3.5) { controller.toggleNeovim(nil) }
@@ -255,7 +255,7 @@ enum Snapshot {
             for (i, path) in paths.enumerated() {
                 let parts = path.split(separator: "#", maxSplits: 1).map(String.init)
                 let line = parts.count > 1 ? Int(parts[1]) : nil
-                after(Double(i) * 0.5) { controller.open(workspace.root!.appendingPathComponent(parts[0]), line: line) }
+                after(Double(i) * 0.5) { controller.open(workspace.folders[0].url.appendingPathComponent(parts[0]), line: line) }
                 if env["YOMI_FOCUS"].flatMap({ Int($0) }) == i + 1 {
                     after(Double(i) * 0.5 + 0.3) {
                         if let view = controller.content.current?.view, let textView = SearchHighlight.findTextView(in: view) {
@@ -269,7 +269,7 @@ enum Snapshot {
                     typeAtEnd(extra)
                 }
                 if let rename = env["YOMI_RENAME"]?.split(separator: "|").map(String.init), rename.count == 2 {
-                    controller.rename(workspace.root!.appendingPathComponent(rename[0]), to: rename[1])
+                    controller.rename(workspace.folders[0].url.appendingPathComponent(rename[0]), to: rename[1])
                     if let extra = env["YOMI_APPEND"] {
                         typeAtEnd(" (after rename)" + extra)
                     }
@@ -385,6 +385,8 @@ final class OffscreenWindow: NSWindow {
 ///   press <key>                such as cmd+opt+left, return, cmd+p
 ///   click <x>,<y>              what's at a point (from the top left), and a click there
 ///   finder|side <x>,<y>|<path> a file dropped at a point, from Finder or from the sidebar
+///   addfolder <absolute path>, removefolder <name>, movefolder <name>|<index>, mv <from>|<to> (absolute)
+///   transfer <path>|<folder>, newnote, link <path>|<link text>; `Name:path` is in that notes folder
 ///   write <path>|<text>, rename <path>|<name>, trash or delete <path>, search <query>, results
 ///   wait, log
 @MainActor
@@ -405,7 +407,13 @@ struct PaneScript {
 
     private var textView: NSTextView? { controller.content.current.flatMap { SearchHighlight.findTextView(in: $0.view) } }
 
-    private func url(_ path: String) -> URL { controller.workspace.root!.appendingPathComponent(path) }
+    /// `Folder:path` is in the notes folder of that name; others are in the first.
+    private func url(_ path: String) -> URL {
+        let parts = path.split(separator: ":", maxSplits: 1).map(String.init)
+        let folders = controller.workspace.folders
+        if parts.count == 2, let folder = folders.first(where: { $0.name == parts[0] }) { return folder.url.appendingPathComponent(parts[1]) }
+        return folders[0].url.appendingPathComponent(path)
+    }
 
     private func perform(_ step: String, _ argument: String) {
         let pair = argument.split(separator: "|", maxSplits: 1).map(String.init)
@@ -482,12 +490,13 @@ struct PaneScript {
             let defaults = MemoryDefaults()
             windows.layoutDefaults = defaults
             windows.saveLayout()
-            let root = controller.workspace.root!
-            let saved = (defaults.values["layouts"] as? [String: Data])?[root.path]
+            let folders = controller.workspace.folders.map(\.url)
+            let key = folders.map(\.path).sorted().joined(separator: "\n")
+            let saved = (defaults.values["layouts"] as? [String: Data])?[key]
             NSLog("Yomi do: layout \(saved.flatMap { String(data: $0, encoding: .utf8) } ?? "none")")
-            if !argument.isEmpty { defaults.values["layouts"] = [root.path: Data(argument.utf8)]; defaults.isLocked = true }
+            if !argument.isEmpty { defaults.values["layouts"] = [key: Data(argument.utf8)]; defaults.isLocked = true }
             let start = Date()
-            windows.open(root: root, remember: false)
+            windows.open(folders: folders, remember: false)
             NSLog("Yomi do: restored in \(Int(Date().timeIntervalSince(start) * 1000)) ms")
             windows.layoutDefaults = nil
         case "blank": controller.newTab(nil)
@@ -533,6 +542,14 @@ struct PaneScript {
         case "write": try? pair[1].write(to: url(pair[0]), atomically: true, encoding: .utf8); controller.workspace.rescan()
         case "delete": try? FileManager.default.removeItem(at: url(argument)); controller.workspace.rescan()
         case "rename": controller.rename(url(pair[0]), to: pair[1])
+        case "addfolder": controller.addNotesFolders([URL(fileURLWithPath: argument)])
+        case "removefolder": if let folder = controller.workspace.folders.first(where: { $0.name == argument }) { controller.removeNotesFolder(folder) }
+        case "movefolder": if let folder = controller.workspace.folders.first(where: { $0.name == pair[0] }) { controller.workspace.move(folder, to: Int(pair[1])!) }
+        case "mv": try? FileManager.default.moveItem(atPath: pair[0], toPath: pair[1]); controller.workspace.folders.forEach { $0.checkAvailable() }
+        case "transfer": controller.transfer([url(pair[0])], into: url(pair[1]), copy: false)
+        case "newnote": controller.newNote(nil)
+        case "link": NSLog("Yomi do: \((controller.content.current as? MarkdownEditorController).map { "\($0.model.link(to: url(pair[0]))) → \($0.model.target(ofLink: pair[1])?.path ?? "nothing")" } ?? "no note")")
+        case "follow": (controller.content.current as? MarkdownEditorController)?.model.onOpenLink?(argument)
         case "trash": controller.trash([url(argument)])
         case "search":
             let mode: SearchQuery.Mode = argument.hasPrefix("/") ? .regex : argument.hasPrefix("~") ? .fuzzy : .words
@@ -573,7 +590,7 @@ struct PaneScript {
             NSLog("Yomi do:   \(content === panes.active ? "*" : " ") \(content.fileURL?.lastPathComponent ?? content.search.map { "?\($0.query.title) \($0.query.mode) results=\(Set($0.targets.map(\.0)).count)/\($0.targets.count)" } ?? "empty") [\(content.current.map { String(describing: type(of: $0)) } ?? "none")] shown=\(content.view.window != nil && !content.view.isHiddenOrHasHiddenAncestor) focus=\(focused) length=\(textView?.string.utf16.count ?? -1) caret=\(caret) y=\(Int(y)) of \(Int(textView?.enclosingScrollView?.documentView?.frame.height ?? 0)) wrap=\(Int(textView?.textContainer?.size.width ?? 0)) marks=\(textView.map(SearchHighlight.countHighlights) ?? -1) start=\((textView?.string.prefix(24)).map(String.init(describing:))?.debugDescription ?? "")")
         }
         NSLog("Yomi do:   keyboard=\(window.firstResponder.map { String(describing: type(of: $0)) } ?? "none") border=\(panes.all.filter(\.showsFocus).compactMap { $0.fileURL?.lastPathComponent })")
-        NSLog("Yomi do:   panes=\(panes.paneCount) tabs=\(panes.tabCount) title=\(window.title) sidebar=\(controller.sidebar.list.selectedEntry?.relativePath ?? "none") nvims idle=\(panes.neovims.idle.count)")
+        NSLog("Yomi do:   panes=\(panes.paneCount) tabs=\(panes.tabCount) title=\(window.title) folders=\(controller.workspace.folders.map { $0.name + ($0.isMissing ? "?" : "") }) git=\(controller.sidebar.statusButton.isHidden ? "" : controller.sidebar.statusButton.title) sidebar=\(controller.sidebar.list.selectedEntry.map { controller.workspace.place(of: $0) + "/" + $0.url.lastPathComponent } ?? "none") nvims idle=\(panes.neovims.idle.count)")
     }
 }
 

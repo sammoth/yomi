@@ -20,8 +20,8 @@ final class JumpPanel: NSView, NSTextFieldDelegate, NSTableViewDataSource, NSTab
     private static let rowHeight: CGFloat = 40
 
     /// `entries` in the order to offer them before anything is typed.
-    init(entries: [NoteEntry]) {
-        jump = NoteJump(entries)
+    init(entries: [NoteEntry], place: (NoteEntry) -> String) {
+        jump = NoteJump(entries, place: place)
         super.init(frame: .zero)
 
         box.wantsLayer = true
@@ -198,9 +198,9 @@ final class JumpPanel: NSView, NSTextFieldDelegate, NSTableViewDataSource, NSTab
         if !match.entry.title.isEmpty, match.entry.title != match.entry.stem {
             detail.append(Self.text(match.entry.title, bold: match.title, size: 11, color: Theme.mutedText))
         }
-        if !match.entry.folderPath.isEmpty {
+        if !match.place.isEmpty {
             if detail.length > 0 { detail.append(Self.text("  ·  ", bold: [], size: 11, color: Theme.mutedText)) }
-            detail.append(Self.text(match.entry.folderPath, bold: match.folder, size: 11, color: Theme.mutedText))
+            detail.append(Self.text(match.place, bold: match.folder, size: 11, color: Theme.mutedText))
         }
         let stack = NSStackView(views: [name, NSTextField(labelWithAttributedString: detail)])
         stack.orientation = .vertical

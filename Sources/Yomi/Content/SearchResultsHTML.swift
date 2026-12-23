@@ -12,6 +12,9 @@ struct SearchResultsHTML {
     /// Click targets: `yomi-result:<index>` → (file, zero-based line).
     private(set) var targets: [(URL, Int)] = []
 
+    /// The folder a note is in, as shown.
+    private var place: (NoteEntry) -> String = \.folderPath
+
     static let maxFiles = 200
     static let maxLines = 3000
 
@@ -21,7 +24,7 @@ struct SearchResultsHTML {
     }
 
     /// The page body for `hits`.
-    mutating func body(hits: [NoteSearch.Hit], snapshot: FolderSnapshot?) -> String {
+    mutating func body(hits: [NoteSearch.Hit], snapshot: LibrarySnapshot?) -> String {
         let entries = Dictionary((snapshot?.entries ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         if let problem = pattern.problem { return "<h1 class=\"summary\">\(problem.message)</h1>" }
         // Said once if it goes for every term.
@@ -37,6 +40,7 @@ struct SearchResultsHTML {
             ? "<h1 class=\"summary\">No matches\(place.map { " in \($0)" } ?? "") for \(quoted)</h1>"
             : "<h1 class=\"summary\">\(total) \(total == 1 ? "match" : "matches") in \(place ?? "\(hits.count) \(hits.count == 1 ? "note" : "notes")") for \(quoted)</h1>"
 
+        if let snapshot { self.place = snapshot.place(of:) }
         var linesShown = 0
         for hit in hits.prefix(Self.maxFiles) {
             guard let entry = entries[hit.id], linesShown < Self.maxLines else { break }
@@ -67,12 +71,13 @@ struct SearchResultsHTML {
             }
             if hit.lines.count > 8 { chips += "<span class=\"chip more\">+\(hit.lines.count - 8)</span>" }
         }
-        let folder = (entry.relativePath as NSString).deletingLastPathComponent
+        let folder = place(entry)
+        let path = folder.isEmpty ? entry.url.lastPathComponent : folder + "/" + entry.url.lastPathComponent
         var out = """
         <section class="note\(hit.lines.isEmpty ? " bare" : "")" data-p="\(Self.escape(entry.id))">
         <div class="hdr"><a class="open" href="\(link(entry.url, first))">\(Self.icon(entry.kind))\
         <span class="title">\(highlighted(entry.title))</span>\
-        <span class="path"><span class="full">\(Self.escape(entry.relativePath))</span><span class="folder">\(Self.escape(folder))</span></span>\
+        <span class="path"><span class="full">\(Self.escape(path))</span><span class="folder">\(Self.escape(folder))</span></span>\
         <span class="count">\(count)</span></a>\
         <span class="badge">\(Self.escape(entry.url.pathExtension.uppercased()))</span><span class="chips">\(chips)</span></div>
         <div class="body \(entry.kind == .plainText ? "plain" : "prose")">

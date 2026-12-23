@@ -143,22 +143,26 @@ final class MarkdownEditorModel: ObservableObject, TextDocumentObserver {
         if version != servicesVersion { rebuildConfiguration() }
     }
 
-    private static func servicesVersion(_ snapshot: FolderSnapshot?) -> Int {
+    private static func servicesVersion(_ snapshot: LibrarySnapshot?) -> Int {
         var hasher = Hasher()
-        for entry in snapshot?.entries ?? [] { hasher.combine(entry.relativePath) }
+        for entry in snapshot?.entries ?? [] { hasher.combine(entry.id) }
+        for folder in snapshot?.folders ?? [] { hasher.combine(folder.name) }
         return hasher.finalize()
     }
 
+    /// The notes folder the note is in.
+    private var root: URL? { url.flatMap { workspace.folder(of: $0)?.url } }
+
     private var links: WorkspaceWikiLinkResolver {
-        let root = workspace.root ?? URL(fileURLWithPath: "/")
-        return WorkspaceWikiLinkResolver(snapshot: workspace.snapshot, noteFolder: relativeFolder(of: url?.deletingLastPathComponent() ?? root, in: root),
+        let root = root ?? URL(fileURLWithPath: "/")
+        return WorkspaceWikiLinkResolver(snapshot: workspace.snapshot, root: root, noteFolder: relativeFolder(of: url?.deletingLastPathComponent() ?? root, in: root),
                                          version: servicesVersion)
     }
 
     /// The file a `[[link]]` in this note goes to.
     func target(ofLink link: String) -> URL? {
-        guard let root = workspace.root, let path = links.resolve(displayName: link, range: NSRange())?.id else { return nil }
-        return root.appendingPathComponent(path)
+        let links = links
+        return links.resolve(displayName: link, range: NSRange()).flatMap { links.urls[$0.id] }
     }
 
     // MARK: Dropped files
@@ -190,13 +194,13 @@ final class MarkdownEditorModel: ObservableObject, TextDocumentObserver {
     }
 
     func link(to file: URL) -> String {
-        links.link(toPath: workspace.root.map { MarkdownLink.relativePath(of: file, from: $0) } ?? file.lastPathComponent)
+        links.link(to: file, in: root)
     }
 
     private func rebuildConfiguration() {
         let snapshot = workspace.snapshot
         servicesVersion = Self.servicesVersion(snapshot)
-        let root = workspace.root ?? URL(fileURLWithPath: "/")
+        let root = root ?? URL(fileURLWithPath: "/")
         let folder = url?.deletingLastPathComponent() ?? root
 
         var config = MarkdownEditorConfiguration.default

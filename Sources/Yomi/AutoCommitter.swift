@@ -1,7 +1,7 @@
 import AppKit
 import YomiCore
 
-/// Commits changes in the notes folder to git when it's inside a repository.
+/// Commits changes in one notes folder to git when it's a repository.
 ///
 /// Any change the folder watcher sees (the app's own saves, Neovim, Finder)
 /// schedules a commit. Commits run one at a time on a background queue,
@@ -28,33 +28,31 @@ final class AutoCommitter {
     static let minimumInterval: TimeInterval = 10
     static let retryDelay: TimeInterval = 5
 
-    private let workspace: Workspace
+    let folder: NotesFolder
     private let queue = DispatchQueue(label: "yomi.git", qos: .utility)
     private var timer: Timer?
     private var isCommitting = false
     private var changedDuringCommit = false
     private var lastCommitAt: Date?
     private var lastMessage: String?
-    private var detectGeneration = 0
+    private lazy var wasMissing = folder.isMissing
 
-    init(workspace: Workspace) {
-        self.workspace = workspace
+    init(folder: NotesFolder, workspace: Workspace) {
+        self.folder = folder
         NotificationCenter.default.addObserver(self, selector: #selector(workspaceDidChange(_:)),
                                                name: Workspace.didChange, object: workspace)
-        NotificationCenter.default.addObserver(self, selector: #selector(rootDidChange),
-                                               name: Workspace.didOpenRoot, object: workspace)
+        findRepository()
     }
 
     // MARK: Settings
 
-    private var settingsKey: String? { workspace.root.map { "autoCommit:" + $0.path } }
+    private var settingsKey: String { "autoCommit:" + folder.url.path }
 
     /// On by default for any folder in a repository.
     var isEnabled: Bool {
-        get { settingsKey.map { UserDefaults.standard.object(forKey: $0) as? Bool ?? true } ?? false }
+        get { UserDefaults.standard.object(forKey: settingsKey) as? Bool ?? true }
         set {
-            guard let key = settingsKey else { return }
-            UserDefaults.standard.set(newValue, forKey: key)
+            UserDefaults.standard.set(newValue, forKey: settingsKey)
             refreshState()
             if newValue { schedule(after: 0) }
         }
@@ -62,24 +60,25 @@ final class AutoCommitter {
 
     var isRepository: Bool { repository != nil }
 
+    var hasFailed: Bool {
+        if case .failed = state { true } else { false }
+    }
+
     // MARK: Folder changes
 
-    /// A new root was opened: find its repository in the background.
-    @objc func rootDidChange() {
-        timer?.invalidate()
-        timer = nil
-        repository = nil
-        state = .notRepository
-        detectGeneration += 1
-        let generation = detectGeneration
-        guard let root = workspace.root else { return }
+    private var isLooking = false
+
+    /// Looks for the folder's repository in the background.
+    private func findRepository() {
+        guard !folder.isMissing, !isLooking else { return }
+        isLooking = true
+        let root = folder.url
         queue.async { [weak self] in
             let found = GitRepository.find(for: root)
             DispatchQueue.main.async {
-                guard let self, generation == self.detectGeneration else { return }
+                guard let self else { return }
+                self.isLooking = false
                 self.repository = found
-                self.lastCommitAt = nil
-                self.lastMessage = nil
                 self.refreshState()
             }
         }
@@ -95,7 +94,10 @@ final class AutoCommitter {
     @objc private func workspaceDidChange(_ notification: Notification) {
         // The first scan after opening a folder isn't a change to commit.
         let paths = notification.userInfo?[Workspace.changedPathsKey] as? [String] ?? []
-        guard !paths.isEmpty else { return }
+        // Its disk was connected since.
+        if wasMissing, !folder.isMissing { findRepository() }
+        wasMissing = folder.isMissing
+        guard paths.contains(where: { folder.relativePath(of: URL(fileURLWithPath: $0)) != nil }) else { return }
         schedule(after: Self.settleDelay)
     }
 
@@ -109,7 +111,7 @@ final class AutoCommitter {
     /// Schedules a commit `delay` seconds from now, pushed back so commits
     /// are at least `minimumInterval` apart. An earlier pending commit wins.
     private func schedule(after delay: TimeInterval) {
-        guard repository != nil, isEnabled else { return }
+        guard repository != nil, isEnabled, !folder.isMissing else { return }
         if isCommitting { changedDuringCommit = true; return }
         var wait = delay
         if let last = lastCommitAt, delay > 0 {
@@ -162,17 +164,12 @@ final class AutoCommitter {
         if changedDuringCommit { schedule(after: Self.settleDelay) }
     }
 
-    /// On quit: commit what's left, waiting up to a few seconds.
-    func commitBeforeQuit() {
+    /// Commits what's left. `group` is done when it is.
+    func commitLast(in group: DispatchGroup) {
         timer?.invalidate()
         timer = nil
-        guard let repository, isEnabled else { return }
-        let done = DispatchSemaphore(value: 0)
-        queue.async {
-            _ = try? repository.commitChanges()
-            done.signal()
-        }
-        _ = done.wait(timeout: .now() + 5)
+        guard let repository, isEnabled, !folder.isMissing else { return }
+        queue.async(group: group) { _ = try? repository.commitChanges() }
     }
 
     /// Clears an error so the next change tries again.
@@ -204,5 +201,40 @@ final class AutoCommitter {
         case .idle(_, let message?): "Last commit: " + message
         default: nil
         }
+    }
+}
+
+/// The committers of all the open notes folders.
+@MainActor
+final class GitCommitters {
+    private(set) var all: [AutoCommitter] = []
+    private let workspace: Workspace
+
+    init(workspace: Workspace) {
+        self.workspace = workspace
+        NotificationCenter.default.addObserver(self, selector: #selector(foldersDidChange), name: Workspace.didChangeFolders, object: workspace)
+        foldersDidChange()
+    }
+
+    @objc private func foldersDidChange() {
+        let closed = all.filter { committer in !workspace.folders.contains { $0 === committer.folder } }
+        all = workspace.folders.map { folder in all.first { $0.folder === folder } ?? AutoCommitter(folder: folder, workspace: workspace) }
+        Self.commitLast(closed)
+        NotificationCenter.default.post(name: AutoCommitter.didChange, object: nil)
+    }
+
+    /// The one for the notes folder a file is in.
+    func committer(for url: URL) -> AutoCommitter? {
+        workspace.folder(of: url).flatMap { folder in all.first { $0.folder === folder } }
+    }
+
+    func commitNow() { all.forEach { $0.commitNow() } }
+    func commitBeforeQuit() { Self.commitLast(all) }
+
+    /// Waits up to a few seconds.
+    private static func commitLast(_ committers: [AutoCommitter]) {
+        let group = DispatchGroup()
+        committers.forEach { $0.commitLast(in: group) }
+        _ = group.wait(timeout: .now() + 5)
     }
 }

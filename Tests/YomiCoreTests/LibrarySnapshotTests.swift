@@ -1,0 +1,35 @@
+import Foundation
+import Testing
+@testable import YomiCore
+
+@Suite struct LibrarySnapshotTests {
+    private func folder(_ name: String, _ root: String, _ texts: [String: String]) -> LibrarySnapshot.Folder {
+        let root = URL(fileURLWithPath: root, isDirectory: true)
+        let entries = texts.keys.sorted().map { path in
+            NoteEntry(url: root.appendingPathComponent(path), relativePath: path, kind: .markdown, modified: .now, size: 0, title: path, preview: "")
+        }
+        return .init(name: name, content: .init(root: root, entries: entries, texts: Dictionary(uniqueKeysWithValues: entries.map { ($0.id, texts[$0.relativePath]!) })))
+    }
+
+    @Test func samePathsInTwoFoldersStayApart() {
+        let library = LibrarySnapshot([folder("Home", "/a/Home", ["Inbox/Groceries.md": "eggs", "Top.md": "top"]), folder("Work", "/b/Work", ["Inbox/Groceries.md": "staples"])])
+        #expect(library.entries.count == 3)
+        #expect(Set(library.texts.values) == ["eggs", "staples", "top"])
+        #expect(library.entries.map(library.place(of:)) == ["Home/Inbox", "Home", "Work/Inbox"])
+        #expect(library.entries.map(\.rootPath) == ["/a/Home", "/a/Home", "/b/Work"])
+        let hits = NoteSearch.search(.init("groceries eggs"), entries: library.entries, texts: library.texts)
+        #expect(hits.map(\.id) == ["/a/Home/Inbox/Groceries.md"])
+    }
+
+    @Test func aFolderAloneIsntNamed() {
+        let library = LibrarySnapshot([folder("Home", "/a/Home", ["Inbox/Groceries.md": "eggs"])])
+        #expect(library.place(of: library.entries[0]) == "Inbox")
+    }
+
+    @Test func namesAreUnlike() {
+        func names(_ paths: String...) -> [String] { LibrarySnapshot.names(for: paths.map { URL(fileURLWithPath: $0) }) }
+        #expect(names("/a/Home", "/a/Work") == ["Home", "Work"])
+        #expect(names("/a/Notes", "/b/notes", "/b/Work") == ["Notes (a)", "notes (b)", "Work"])
+        #expect(names("/x/a/Notes", "/y/a/Notes") == ["Notes (a)", "Notes (a) 2"])
+    }
+}

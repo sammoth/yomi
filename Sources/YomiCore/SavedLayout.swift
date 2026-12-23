@@ -35,6 +35,8 @@ public indirect enum SavedLayout: Codable, Equatable, Sendable {
     public struct Tab: Codable, Equatable, Sendable {
         /// From the notes folder. Empty for a search.
         public var path: String
+        /// The notes folder it or `searchNote` is in, when there are several.
+        public var root: String?
         /// What a search tab searches for.
         public var search: String?
         /// How, unless it's for words, and in which note, if only one.

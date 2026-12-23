@@ -1,23 +1,25 @@
 import AppKit
 import YomiCore
 
-/// The open root folder: its files, their text, and every write to them.
+/// The open notes folders: their files, the text, and every write to them.
 ///
 /// Views read `snapshot` and listen for `Workspace.didChange`. Saves go
 /// through `write(_:to:)` so the app has one place that touches disk.
 @MainActor
 final class Workspace {
     static let didChange = Notification.Name("YomiWorkspaceDidChange")
-    /// Posted when a (new) root folder is opened.
-    static let didOpenRoot = Notification.Name("YomiWorkspaceDidOpenRoot")
+    /// Posted when folders are opened, closed or put in another order.
+    static let didChangeFolders = Notification.Name("YomiWorkspaceDidChangeFolders")
     /// Posted when a note was saved as another file; userInfo has the `old`
     /// and `new` URLs.
     static let didReplaceNote = Notification.Name("YomiWorkspaceDidReplaceNote")
     /// userInfo key: `[String]` of absolute paths FSEvents reported.
     static let changedPathsKey = "paths"
 
-    private(set) var root: URL?
-    private(set) var snapshot: FolderSnapshot?
+    /// In the order they're shown.
+    private(set) var folders: [NotesFolder] = []
+    /// What's in them. Nil until one has been read.
+    private(set) var snapshot: LibrarySnapshot?
 
     /// The notes being edited, shared by every tab and pane showing them.
     private(set) lazy var textDocuments = DocumentStore { [unowned self] url in
@@ -38,91 +40,140 @@ final class Workspace {
         storageDocuments.moved(from: old, to: new)
     }
 
-    private var scanner: FolderScanner?
-    private var watcher: FileWatcher?
-    private let scanQueue = DispatchQueue(label: "yomi.scan", qos: .userInitiated)
-    private var scanGeneration = 0
-    private var pendingPaths: [String] = []
-    private var scanInFlight = false
-    private var rescanQueued = false
+    init() {
+        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(checkFolders), name: name, object: nil)
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(checkFolders), name: NSApplication.didBecomeActiveNotification, object: nil)
+    }
 
-    // MARK: Opening
+    // MARK: Folders
 
-    func open(root newRoot: URL, remember: Bool = true) {
-        let resolved = newRoot.standardizedFileURL.resolvingSymlinksInPath()
-        watcher?.stop()
-        root = resolved
+    /// Whether to open the same folders at the next launch.
+    private var remembersFolders = true
+    private var isOpening = false
+    private var openings = 0
+
+    /// Opens these folders in place of those that are open.
+    func open(_ urls: [URL], remember: Bool = true) {
+        folders.forEach { $0.close() }
+        folders = []
         snapshot = nil
-        scanGeneration += 1
-        scanner = FolderScanner(root: resolved)
-        watcher = FileWatcher(root: resolved) { [weak self] paths in
-            self?.filesChanged(paths)
-        }
-        if remember {
-            UserDefaults.standard.set(resolved.path, forKey: "rootPath")
-            NSDocumentController.shared.noteNewRecentDocumentURL(resolved)
-        }
-        NotificationCenter.default.post(name: Self.didOpenRoot, object: self)
-        rescan()
-    }
-
-    static var lastRoot: URL? {
-        guard let path = UserDefaults.standard.string(forKey: "rootPath") else { return nil }
-        var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else { return nil }
-        return URL(fileURLWithPath: path, isDirectory: true)
-    }
-
-    // MARK: Scanning
-
-    /// Scan on a background queue, then publish. Scans never overlap; a
-    /// change during a scan queues exactly one more.
-    func rescan(paths: [String] = []) {
-        pendingPaths += paths
-        guard let scanner else { return }
-        if scanInFlight { rescanQueued = true; return }
-        scanInFlight = true
-        let generation = scanGeneration
-        let paths = pendingPaths
-        pendingPaths = []
-        scanQueue.async { [weak self] in
-            let result = scanner.scan()
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.scanInFlight = false
-                guard generation == self.scanGeneration else { self.rescan(); return }
-                self.snapshot = result
-                NotificationCenter.default.post(name: Self.didChange, object: self,
-                                                userInfo: [Self.changedPathsKey: paths])
-                if self.rescanQueued {
-                    self.rescanQueued = false
-                    self.rescan()
-                }
+        remembersFolders = remember
+        for url in urls where problem(adding: url) == nil && !isOpen(url) { folders.append(folder(at: url)) }
+        // All of them appear together, unless one is slow to read.
+        isOpening = true
+        openings += 1
+        let opening = openings
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.isOpening, self.openings == opening else { return }
+                self.isOpening = false
+                self.contentChanged([])
             }
         }
+        foldersChanged()
     }
 
-    private func filesChanged(_ paths: [String]) {
-        if ProcessInfo.processInfo.environment["YOMI_DEBUG"] != nil { NSLog("Yomi: changed \(paths)") }
-        rescan(paths: paths)
+    /// Opens another folder besides.
+    func add(_ url: URL) throws {
+        if let problem = problem(adding: url) { throw problem }
+        guard !isOpen(url) else { return }
+        folders.append(folder(at: url))
+        foldersChanged()
     }
+
+    func remove(_ folder: NotesFolder) {
+        folder.close()
+        folders.removeAll { $0 === folder }
+        foldersChanged()
+    }
+
+    /// Puts a folder before the one at `index`, or last.
+    func move(_ folder: NotesFolder, to index: Int) {
+        guard let from = folders.firstIndex(where: { $0 === folder }) else { return }
+        folders.remove(at: from)
+        folders.insert(folder, at: min(max(index > from ? index - 1 : index, 0), folders.count))
+        foldersChanged()
+    }
+
+    private func folder(at url: URL) -> NotesFolder {
+        let folder = NotesFolder(url: NotesFolder.resolved(url))
+        folder.onChange = { [weak self] paths in self?.contentChanged(paths) }
+        return folder
+    }
+
+    private func isOpen(_ url: URL) -> Bool { folder(of: url)?.relativePath(of: url) == "" }
+
+    /// Each note is in one notes folder, so they can't be inside each other.
+    private func problem(adding url: URL) -> Error? {
+        let url = NotesFolder.resolved(url)
+        func path(_ url: URL) -> String { FileWatcher.canonical(url.path) + "/" }
+        for folder in folders where path(folder.url) != path(url) {
+            let (inner, outer) = path(url).hasPrefix(path(folder.url)) ? (url, folder.url) : (folder.url, url)
+            guard path(inner).hasPrefix(path(outer)) else { continue }
+            return CocoaError(.fileReadUnknown, userInfo: [
+                NSLocalizedDescriptionKey: "\u{201C}\(url.lastPathComponent)\u{201D} can\u{2019}t be added.",
+                NSLocalizedRecoverySuggestionErrorKey: "\u{201C}\(inner.lastPathComponent)\u{201D} is inside \u{201C}\(outer.lastPathComponent)\u{201D}. One notes folder can\u{2019}t be inside another."])
+        }
+        return nil
+    }
+
+    private static let foldersKey = "rootPaths"
+
+    private func foldersChanged() {
+        NotesFolder.setNames(folders)
+        if remembersFolders {
+            UserDefaults.standard.set(folders.map(\.url.path), forKey: Self.foldersKey)
+            folders.forEach { NSDocumentController.shared.noteNewRecentDocumentURL($0.url) }
+        }
+        NotificationCenter.default.post(name: Self.didChangeFolders, object: self)
+        contentChanged([])
+    }
+
+    /// The folders open at the last launch, wherever they are now.
+    static var lastFolders: [URL] {
+        if let paths = UserDefaults.standard.stringArray(forKey: foldersKey) { return paths.map { URL(fileURLWithPath: $0, isDirectory: true) } }
+        // Before there could be several.
+        guard let path = UserDefaults.standard.string(forKey: "rootPath") else { return [] }
+        let url = URL(fileURLWithPath: path, isDirectory: true)
+        return NotesFolder.exists(url) ? [url] : []
+    }
+
+    @objc private func checkFolders() { folders.forEach { $0.checkAvailable() } }
+
+    private func contentChanged(_ paths: [String]) {
+        if isOpening {
+            if folders.contains(where: { $0.snapshot == nil }) { return }
+            isOpening = false
+        }
+        let read = folders.compactMap { folder in folder.snapshot.map { LibrarySnapshot.Folder(name: folder.name, content: $0) } }
+        snapshot = read.isEmpty ? nil : LibrarySnapshot(read)
+        NotificationCenter.default.post(name: Self.didChange, object: self, userInfo: [Self.changedPathsKey: paths])
+    }
+
+    /// Reads the folders again, after the app changed something in them.
+    func rescan() { folders.forEach { $0.scan() } }
 
     // MARK: Lookup
 
-    func contains(_ url: URL) -> Bool {
-        guard let root else { return false }
-        let rootPath = FileWatcher.canonical(root.standardizedFileURL.resolvingSymlinksInPath().path)
-        let path = FileWatcher.canonical(url.standardizedFileURL.resolvingSymlinksInPath().path)
-        return path.hasPrefix(rootPath + "/")
+    /// The notes folder something is in, or is.
+    func folder(of url: URL) -> NotesFolder? { folders.first { $0.relativePath(of: url) != nil } }
+
+    /// The one a saved tab was in.
+    func folder(of tab: SavedLayout.Tab) -> NotesFolder? {
+        guard let root = tab.root else { return folders.first }
+        return folders.first { $0.url.path == root }
     }
+
+    func contains(_ url: URL) -> Bool { folder(of: url)?.relativePath(of: url).map { !$0.isEmpty } ?? false }
+
+    /// The folder a note is in, as shown.
+    func place(of entry: NoteEntry) -> String { snapshot?.place(of: entry) ?? entry.folderPath }
 
     func entry(for url: URL) -> NoteEntry? {
         let path = url.standardizedFileURL.resolvingSymlinksInPath().path
         return snapshot?.entries.first { $0.url.path == path }
-    }
-
-    func entry(relativePath: String) -> NoteEntry? {
-        snapshot?.entries.first { $0.relativePath == relativePath }
     }
 
     // MARK: Writing
@@ -147,11 +198,10 @@ final class Workspace {
         }
     }
 
-    /// A new empty note in `folder` (the root when nil), named
+    /// A new empty note in `folder`, named
     /// `Untitled.<ext>`, `Untitled 2.<ext>`, …
-    func createNote(in folder: URL?, kind: NewNoteKind = .markdown) throws -> URL {
-        guard let root else { throw CocoaError(.fileNoSuchFile) }
-        let url = Self.uniqueURL(in: folder ?? root, name: "Untitled.\(kind.fileExtension)")
+    func createNote(in folder: URL, kind: NewNoteKind = .markdown) throws -> URL {
+        let url = Self.uniqueURL(in: folder, name: "Untitled.\(kind.fileExtension)")
         switch kind {
         case .markdown, .plainText:
             try "".write(to: url, atomically: true, encoding: .utf8)
@@ -165,9 +215,8 @@ final class Workspace {
         return url
     }
 
-    func createFolder(in folder: URL?, named name: String) throws -> URL {
-        guard let root else { throw CocoaError(.fileNoSuchFile) }
-        let url = Self.uniqueURL(in: folder ?? root, name: Self.cleanName(name, fallback: "New Folder"))
+    func createFolder(in folder: URL, named name: String) throws -> URL {
+        let url = Self.uniqueURL(in: folder, name: Self.cleanName(name, fallback: "New Folder"))
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
         rescan()
         return url

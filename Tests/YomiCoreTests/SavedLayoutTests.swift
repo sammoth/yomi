@@ -25,6 +25,13 @@ import Testing
         #expect(try JSONDecoder().decode(SavedLayout.self, from: old) == pane("a.md", focused: true))
     }
 
+    @Test func tabsRememberWhichFolderTheyreIn() throws {
+        var tab = SavedLayout.Tab(path: "a.md")
+        tab.root = "/b/Work"
+        let layout = SavedLayout.pane(.init(tabs: [tab], selected: 0, isFocused: true))
+        #expect(try JSONDecoder().decode(SavedLayout.self, from: JSONEncoder().encode(layout)) == layout)
+    }
+
     @Test func missingFilesGo() {
         let layout = split(pane("gone.md"), split(pane("a.md"), pane("gone.md", "b.md", "c.md", selected: 1)))
         #expect(layout.filtered { $0.path != "gone.md" } == split(pane("a.md"), pane("b.md", "c.md", selected: 0)))

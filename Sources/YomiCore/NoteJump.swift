@@ -6,8 +6,10 @@ import Foundation
 public struct NoteJump: Sendable {
     public struct Match: Sendable {
         public let entry: NoteEntry
-        /// What matched, as character offsets into `name`, the title and the
-        /// folder path.
+        /// The folder it's in, as shown.
+        public let place: String
+        /// What matched, as character offsets into `name`, the title and
+        /// `place`.
         public var name: [Int] = []
         public var title: [Int] = []
         public var folder: [Int] = []
@@ -16,15 +18,17 @@ public struct NoteJump: Sendable {
 
     private struct Candidate: Sendable {
         let entry: NoteEntry
+        let place: String
         let name, title, folder: Text
     }
 
     private let candidates: [Candidate]
 
     /// `entries` in the order equally good matches should come.
-    public init(_ entries: [NoteEntry]) {
+    public init(_ entries: [NoteEntry], place: (NoteEntry) -> String = \.folderPath) {
         candidates = entries.map {
-            Candidate(entry: $0, name: Text(Self.name(of: $0)), title: Text($0.title), folder: Text($0.folderPath))
+            let place = place($0)
+            return Candidate(entry: $0, place: place, name: Text(Self.name(of: $0)), title: Text($0.title), folder: Text(place))
         }
     }
 
@@ -36,7 +40,7 @@ public struct NoteJump: Sendable {
     /// The best matches first. An empty query matches everything, in order.
     public func matches(_ query: String, limit: Int = 50) -> [Match] {
         let words = query.split { $0.isWhitespace || $0 == "/" }.map { Text(String($0)).folded }
-        guard !words.isEmpty else { return candidates.prefix(limit).map { Match(entry: $0.entry) } }
+        guard !words.isEmpty else { return candidates.prefix(limit).map { Match(entry: $0.entry, place: $0.place) } }
         let found = candidates.compactMap { match(words, $0) }
         return found.enumerated()
             .sorted { ($1.element.score, $0.offset) < ($0.element.score, $1.offset) }
@@ -44,7 +48,7 @@ public struct NoteJump: Sendable {
     }
 
     private func match(_ words: [[Character]], _ candidate: Candidate) -> Match? {
-        var match = Match(entry: candidate.entry)
+        var match = Match(entry: candidate.entry, place: candidate.place)
         for word in words {
             let name = candidate.name.find(word), title = candidate.title.find(word), folder = candidate.folder.find(word)
             let best = max(name.map { $0.score + 6 } ?? .min, title.map { $0.score + 3 } ?? .min, folder?.score ?? .min)

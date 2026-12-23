@@ -2,15 +2,15 @@ import AppKit
 import Bonsplit
 import YomiCore
 
-/// The windows on the notes folder, and what they share: the open notes, the
+/// The windows on the notes folders, and what they share: the open notes, the
 /// git commits and the Neovims. Each has its own sidebar, tabs and panes.
 ///
-/// They're remembered for each notes folder. Closing one forgets it, except
+/// They're remembered for each set of notes folders. Closing one forgets it, except
 /// the last, which is as good as quitting.
 @MainActor
 final class AppWindows {
     let workspace: Workspace
-    let git: AutoCommitter
+    let git: GitCommitters
     let neovims = NeovimPool()
     /// The tab being dragged, which any window can take.
     let tabDrags = TabDragTransferRegistry()
@@ -21,7 +21,8 @@ final class AppWindows {
 
     init(workspace: Workspace) {
         self.workspace = workspace
-        git = AutoCommitter(workspace: workspace)
+        git = GitCommitters(workspace: workspace)
+        NotificationCenter.default.addObserver(self, selector: #selector(foldersDidChange), name: Workspace.didChangeFolders, object: workspace)
     }
 
     /// The one in front, or last used.
@@ -64,10 +65,10 @@ final class AppWindows {
     /// Gives a tab a window of its own, like the one it was in: beside it, or
     /// where the tab was dropped.
     func moveToNewWindow(_ tab: TabID, from panes: PanesController, at point: NSPoint? = nil) {
-        guard let root = workspace.root, let source = all.first(where: { $0.panes === panes }) else { return }
+        guard let source = all.first(where: { $0.panes === panes }) else { return }
         let controller = add()
         controller.recentPaths = source.recentPaths
-        controller.restoreWindow(source.saved(in: root))
+        controller.restoreWindow(source.saved())
         if let point, let window = controller.window { place(window, under: point) } else { controller.placeBeside(source) }
         controller.showWindow(nil)
         controller.panes.take(tab, from: panes)
@@ -104,19 +105,33 @@ final class AppWindows {
         saveLayout()
     }
 
-    /// Opens another notes folder, with the windows it had.
-    func open(root: URL, remember: Bool = true) {
+    /// Opens other notes folders instead, with the windows they had.
+    func open(folders: [URL], remember: Bool = true) {
         workspace.flushDocuments()
         saveLayout()
         let kept = front
         isReplacing = true
         neovims.stopAll()
         for controller in all where controller !== kept { controller.close() }
-        kept?.rootDidChange()
+        kept?.closeAll()
+        workspace.open(folders, remember: remember)
         isReplacing = false
-        workspace.open(root: root, remember: remember)
         restoreLayout()
     }
+
+    /// Opens another notes folder besides; the windows stay as they are.
+    func add(folder: URL) throws {
+        try workspace.add(folder)
+    }
+
+    /// Closes a notes folder and the tabs on what's in it.
+    func remove(_ folder: NotesFolder) {
+        workspace.flushDocuments()
+        for controller in all { controller.panes.closeTabs(in: folder) }
+        workspace.remove(folder)
+    }
+
+    @objc private func foldersDidChange() { layoutChanged() }
 
     /// Quitting: saves everything and stops the Neovims.
     func stop() {
@@ -147,24 +162,28 @@ final class AppWindows {
         }
     }
 
-    /// Each notes folder has its own.
+    /// Each set of notes folders has its own, whatever their order.
+    private var layoutKey: String? {
+        workspace.folders.isEmpty ? nil : workspace.folders.map(\.url.path).sorted().joined(separator: "\n")
+    }
+
     func saveLayout() {
         layoutTimer?.invalidate()
-        guard !isReplacing, !all.isEmpty, let layoutDefaults, let root = workspace.root else { return }
+        guard !isReplacing, !all.isEmpty, let layoutDefaults, let layoutKey else { return }
         // Back to front, so opening them in turn leaves the same one in front.
         let order = NSApp.orderedWindows
         func depth(_ controller: MainWindowController) -> Int { order.firstIndex { $0 === controller.window } ?? .max }
-        let saved = all.sorted { depth($0) > depth($1) }.map { $0.saved(in: root) }
+        let saved = all.sorted { depth($0) > depth($1) }.map { $0.saved() }
         var layouts = layoutDefaults.dictionary(forKey: Self.layoutsKey) ?? [:]
-        layouts[root.path] = try? JSONEncoder().encode(saved)
+        layouts[layoutKey] = try? JSONEncoder().encode(saved)
         layoutDefaults.set(layouts, forKey: Self.layoutsKey)
     }
 
-    /// Opens the windows the folder had, starting with one that's there
+    /// Opens the windows the folders had, starting with one that's there
     /// already. At least one.
     func restoreLayout() {
         var saved: [SavedWindow] = []
-        if let root = workspace.root, let data = layoutDefaults?.dictionary(forKey: Self.layoutsKey)?[root.path] as? Data {
+        if let layoutKey, let data = layoutDefaults?.dictionary(forKey: Self.layoutsKey)?[layoutKey] as? Data {
             saved = SavedWindow.decode(data)
         }
         isReplacing = true
@@ -175,7 +194,7 @@ final class AppWindows {
             let controller = i < all.count ? all[i] : add()
             controller.restoreWindow(window)
             controller.showWindow(nil)
-            if let root = workspace.root, let layout = window.layout { controller.panes.restore(layout, in: root) }
+            if let layout = window.layout { controller.panes.restore(layout) }
         }
         isReplacing = false
     }

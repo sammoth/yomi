@@ -16,6 +16,10 @@ protocol FileActions: AnyObject {
     /// Keyboard focus to the open note.
     func focusNote()
     func transfer(_ urls: [URL], into folder: URL, copy: Bool)
+    /// Dropped from elsewhere on no folder in particular: folders open as
+    /// notes folders and files are copied in.
+    func takeDropped(_ urls: [URL])
+    func removeNotesFolder(_ folder: NotesFolder)
 }
 
 /// The sidebar: a list of notes or a folder tree, switched from its header
@@ -255,7 +259,7 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
     }
 
     /// Where a new note or folder goes: the folder selected in the tree, or
-    /// the selected file's folder; nil means the root.
+    /// the selected file's folder; nil means the active note's notes folder.
     var folderForNewItems: URL? {
         mode == .tree ? tree.selectedFolder : nil
     }

@@ -1,0 +1,99 @@
+import Foundation
+import YomiCore
+
+/// One open notes folder: watches it, and reads it again when it changes.
+@MainActor
+final class NotesFolder {
+    /// With symlinks resolved.
+    let url: URL
+    private(set) var name: String
+    /// Nil until it's been read.
+    private(set) var snapshot: FolderSnapshot?
+    /// It isn't there: its disk isn't connected, say.
+    private(set) var isMissing = false
+    /// It was read again, after changes at these paths.
+    var onChange: (([String]) -> Void)?
+
+    private let scanner: FolderScanner
+    private var watcher: FileWatcher?
+    private let queue = DispatchQueue(label: "yomi.scan", qos: .userInitiated)
+    private var pendingPaths: [String] = []
+    private var isScanning = false
+    private var isStale = false
+    private var isClosed = false
+
+    init(url: URL) {
+        self.url = url
+        name = url.lastPathComponent
+        scanner = FolderScanner(root: url)
+        isMissing = !Self.exists(url)
+        if !isMissing { watch() }
+        scan()
+    }
+
+    nonisolated static func resolved(_ url: URL) -> URL { url.standardizedFileURL.resolvingSymlinksInPath() }
+
+    nonisolated static func exists(_ url: URL) -> Bool {
+        var isFolder: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder) && isFolder.boolValue
+    }
+
+    static func setNames(_ folders: [NotesFolder]) {
+        for (folder, name) in zip(folders, LibrarySnapshot.names(for: folders.map(\.url))) { folder.name = name }
+    }
+
+    private func watch() {
+        watcher?.stop()
+        watcher = FileWatcher(root: url) { [weak self] paths in
+            if ProcessInfo.processInfo.environment["YOMI_DEBUG"] != nil { NSLog("Yomi: changed \(paths)") }
+            self?.scan(paths: paths)
+        }
+    }
+
+    func close() {
+        isClosed = true
+        watcher?.stop()
+    }
+
+    /// Reads the folder in the background. One scan at a time; a change
+    /// during one queues exactly one more.
+    func scan(paths: [String] = []) {
+        guard !isClosed else { return }
+        pendingPaths += paths
+        if isScanning { isStale = true; return }
+        isScanning = true
+        let paths = pendingPaths
+        pendingPaths = []
+        let (url, scanner) = (url, scanner)
+        queue.async { [weak self] in
+            let isThere = Self.exists(url)
+            let result = isThere ? scanner.scan() : FolderSnapshot(root: url)
+            DispatchQueue.main.async {
+                guard let self, !self.isClosed else { return }
+                self.isScanning = false
+                self.snapshot = result
+                if isThere, self.isMissing { self.watch() }
+                self.isMissing = !isThere
+                self.onChange?(paths)
+                if self.isStale {
+                    self.isStale = false
+                    self.scan()
+                }
+            }
+        }
+    }
+
+    /// Looks again whether it's there.
+    func checkAvailable() {
+        if Self.exists(url) == isMissing { scan() }
+    }
+
+    /// The path of something in the folder, from it; "" for the folder
+    /// itself and nil for what's elsewhere.
+    func relativePath(of file: URL) -> String? {
+        let root = FileWatcher.canonical(url.path)
+        let path = FileWatcher.canonical(Self.resolved(file).path)
+        if path == root { return "" }
+        return path.hasPrefix(root + "/") ? String(path.dropFirst(root.count + 1)) : nil
+    }
+}

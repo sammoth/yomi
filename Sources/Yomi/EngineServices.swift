@@ -5,8 +5,9 @@ import YomiCore
 /// `[[Name]]` resolves to a markdown note called `Name` (case-insensitive):
 /// one in the same folder as the open note first, else the shallowest, then
 /// alphabetically first, anywhere under the root. `[[Folder/Name]]` resolves
-/// by path from the root. The id
-/// the engine stores is the note's relative path, so `[[Plan]]` is saved as
+/// by path from the root. Notes in other notes folders come after all of
+/// those, by name or as `[[Work/Folder/Name]]` with the notes folder's name.
+/// The id the engine stores is the note's path like that, so `[[Plan]]` is saved as
 /// `[[Plan|Work/Plan.md]]` and shown as `[[Plan]]`.
 ///
 /// Other files resolve by their name with its extension (`[[Budget.pdf]]`),
@@ -14,34 +15,53 @@ import YomiCore
 struct WorkspaceWikiLinkResolver: WikiLinkResolver {
     /// lowercased stem or relative path without extension → relative path
     let notes: [String: String]
-    /// relative path → stem, for mapping ids back to names
+    /// id → stem, for mapping ids back to names
     let names: [String: String]
+    /// id → where it is
+    let urls: [String: URL]
+    /// Full path → id
+    private let ids: [String: String]
     let version: Int
     /// Folder of the open note, relative to the root (`""` at the root).
     let noteFolder: String
 
-    init(snapshot: FolderSnapshot?, noteFolder: String, version: Int) {
+    /// `root` is the notes folder of the note with the links.
+    init(snapshot: LibrarySnapshot?, root: URL?, noteFolder: String, version: Int) {
         self.noteFolder = noteFolder
         var notes: [String: String] = [:]
         var names: [String: String] = [:]
-        // Shallower paths win when two notes share a name.
-        let entries = (snapshot?.entries ?? [])
-            .sorted { ($0.relativePath.split(separator: "/").count, $0.relativePath) < ($1.relativePath.split(separator: "/").count, $1.relativePath) }
-        for entry in entries where entry.kind != .markdown {
-            let name = entry.url.lastPathComponent
-            notes[name.lowercased()] = notes[name.lowercased()] ?? entry.relativePath
-            notes[entry.relativePath.lowercased()] = entry.relativePath
-            names[entry.relativePath] = name
+        var urls: [String: URL] = [:]
+        var ids: [String: String] = [:]
+        // What's there already stays: the note's own folder goes first.
+        func add(_ entries: [NoteEntry], prefix: String) {
+            // Shallower paths win when two notes share a name.
+            let entries = entries.map { (entry: $0, id: prefix + $0.relativePath, depth: $0.relativePath.split(separator: "/").count) }
+                .sorted { ($0.depth, $0.id) < ($1.depth, $1.id) }
+                .filter { urls[$0.id] == nil }
+            for (entry, id, _) in entries {
+                urls[id] = entry.url
+                ids[entry.id] = id
+                notes[id.lowercased()] = notes[id.lowercased()] ?? id
+            }
+            for (entry, id, _) in entries where entry.kind != .markdown {
+                let name = entry.url.lastPathComponent
+                notes[name.lowercased()] = notes[name.lowercased()] ?? id
+                names[id] = name
+            }
+            for (entry, id, _) in entries where entry.kind == .markdown {
+                let withoutExt = String(id.dropLast(entry.url.pathExtension.count + 1))
+                notes[withoutExt.lowercased()] = notes[withoutExt.lowercased()] ?? id
+                notes[entry.stem.lowercased()] = notes[entry.stem.lowercased()] ?? id
+                names[id] = entry.stem
+            }
         }
-        for entry in entries where entry.kind == .markdown {
-            let withoutExt = String(entry.relativePath.dropLast(entry.url.pathExtension.count + 1))
-            notes[withoutExt.lowercased()] = notes[withoutExt.lowercased()] ?? entry.relativePath
-            notes[entry.relativePath.lowercased()] = entry.relativePath
-            notes[entry.stem.lowercased()] = notes[entry.stem.lowercased()] ?? entry.relativePath
-            names[entry.relativePath] = entry.stem
-        }
+        let folders = snapshot?.folders ?? []
+        for folder in folders where folder.content.root == root { add(folder.content.entries, prefix: "") }
+        for folder in folders where folder.content.root != root { add(folder.content.entries, prefix: folder.name + "/") }
         self.notes = notes
         self.names = names
+        self.urls = urls
+        self.ids = ids
         self.version = version
     }
 
@@ -57,13 +77,16 @@ struct WorkspaceWikiLinkResolver: WikiLinkResolver {
     }
 
     /// `[[…]]` for a file, by its name if that finds it, else by its path.
-    func link(toPath path: String) -> String {
+    /// One in another notes folder always has that folder's name.
+    func link(to file: URL, in root: URL?) -> String {
+        // A file just copied in isn't in the snapshot yet.
+        let path = ids[NotesFolder.resolved(file).path] ?? root.map { MarkdownLink.relativePath(of: file, from: $0) } ?? file.lastPathComponent
+        let isElsewhere = root.map { MarkdownLink.relativePath(of: file, from: $0).hasPrefix("../") } ?? false
         let isMarkdown = NoteKind(url: URL(fileURLWithPath: path)) == .markdown
         let full = isMarkdown ? (path as NSString).deletingPathExtension : path
         let name = (full as NSString).lastPathComponent
         let found = resolve(displayName: name, range: NSRange())?.id
-        // A file just copied in isn't in the snapshot yet.
-        return found == path || found == nil ? "[[\(name)]]" : "[[\(full)]]"
+        return !isElsewhere && (found == path || found == nil) ? "[[\(name)]]" : "[[\(full)]]"
     }
 
     /// Only ids this resolver issued map back to a name; anything else after
@@ -82,11 +105,13 @@ struct WorkspaceImageProvider: EmbeddedImageProvider {
     let byName: [String: String]
     let version: Int
 
-    init(noteFolder: URL, root: URL, snapshot: FolderSnapshot?, version: Int) {
+    init(noteFolder: URL, root: URL, snapshot: LibrarySnapshot?, version: Int) {
         self.noteFolder = noteFolder
         self.root = root
         var byName: [String: String] = [:]
-        for entry in snapshot?.entries ?? [] where entry.kind == .image {
+        let entries = snapshot?.entries ?? []
+        // The note's own notes folder first.
+        for entry in entries.filter({ $0.rootPath == root.path }) + entries.filter({ $0.rootPath != root.path }) where entry.kind == .image {
             let key = entry.url.lastPathComponent.lowercased()
             byName[key] = byName[key] ?? entry.url.path
         }

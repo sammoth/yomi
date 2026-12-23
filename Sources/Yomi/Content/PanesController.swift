@@ -281,7 +281,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
     func isActive(_ content: ContentViewController) -> Bool { content === active }
 
     /// The panes and tabs, to open again later. Nil with no files open.
-    func layout(in root: URL) -> SavedLayout? {
+    func layout() -> SavedLayout? {
         func saved(_ node: ExternalTreeNode) -> SavedLayout? {
             switch node {
             case .split(let split):
@@ -294,7 +294,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
                 var selected = 0
                 for id in bonsplit.tabIds(inPane: pane) {
                     if id == selectedTab(in: pane) { selected = tabs.count }
-                    if let tab = content(for: id).saved(in: root) { tabs.append(tab) }
+                    if let tab = content(for: id).saved() { tabs.append(tab) }
                 }
                 guard !tabs.isEmpty else { return nil }
                 return .pane(.init(tabs: tabs, selected: min(selected, tabs.count - 1), isFocused: pane == bonsplit.focusedPaneId))
@@ -304,10 +304,12 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
     }
 
     /// Opens the panes and tabs of `layout` in place of a single empty tab.
-    func restore(_ layout: SavedLayout, in root: URL) {
+    func restore(_ layout: SavedLayout) {
         let existing = { (tab: SavedLayout.Tab) in
             guard let path = tab.search == nil ? tab.path : tab.searchNote else { return true }
-            return FileManager.default.fileExists(atPath: root.appendingPathComponent(path).path)
+            guard let folder = self.workspace.folder(of: tab) else { return false }
+            // One that's missing may be back later.
+            return folder.isMissing || FileManager.default.fileExists(atPath: folder.url.appendingPathComponent(path).path)
         }
         guard tabCount == 1, active.isEmpty, let layout = layout.filtered(existing) else { return }
         isRestoring = true
@@ -323,7 +325,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
                 let empty = bonsplit.tabIds(inPane: pane)
                 let tabs = saved.tabs.compactMap { tab -> TabID? in
                     guard let id = bonsplit.createTab(title: "", inPane: pane) else { return nil }
-                    content(for: id).restore(tab, in: root)
+                    content(for: id).restore(tab)
                     return id
                 }
                 for tab in empty {
@@ -358,6 +360,14 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
             guard let path = content.fileURL?.standardizedFileURL.path,
                   paths.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) else { continue }
             contentFileVanished(content)
+        }
+    }
+
+    /// Closes the tabs on what's in a notes folder.
+    func closeTabs(in folder: NotesFolder) {
+        for content in all {
+            let url = content.fileURL ?? content.search?.query.note.map { URL(fileURLWithPath: $0) }
+            if url.flatMap(folder.relativePath(of:)) != nil || content.missing.flatMap(workspace.folder(of:)) === folder { contentFileVanished(content) }
         }
     }
 
@@ -561,6 +571,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
 
     private static func label(for content: ContentViewController) -> (String, String?) {
         if let search = content.search { return (search.query.title, "magnifyingglass") }
+        if let missing = content.missing { return (SearchQuery.name(ofNote: missing.searchNote ?? missing.path), "questionmark.folder") }
         guard let url = content.fileURL else { return (content.isShowingNeovim ? "Neovim" : "No note", content.isShowingNeovim ? "terminal" : nil) }
         let kind = NoteKind(url: url)
         let title = kind == .markdown ? url.deletingPathExtension().lastPathComponent : url.lastPathComponent
@@ -734,7 +745,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
         // The search field's text is edited by a shared text view.
         let responder = view.window?.firstResponder
         let before = (responder as? NSTextView)?.isFieldEditor == true ? (responder as? NSTextView)?.delegate as? NSView : responder as? NSView
-        let panel = JumpPanel(entries: entries)
+        let panel = JumpPanel(entries: entries, place: workspace.place(of:))
         panel.onPick = { [weak self] url, destination in
             self?.open(url, in: destination)
             self?.focusActiveTab()

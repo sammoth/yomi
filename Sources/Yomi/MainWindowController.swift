@@ -15,7 +15,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     /// A note to select once the next scan includes it (e.g. a new note).
     private var pendingSelection: URL?
 
-    let git: AutoCommitter
+    let git: GitCommitters
     private var statusTimer: Timer?
 
     init(windows: AppWindows, window: NSWindow? = nil) {
@@ -85,7 +85,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         NotificationCenter.default.addObserver(self, selector: #selector(noteReplaced),
                                                name: Workspace.didReplaceNote, object: workspace)
         NotificationCenter.default.addObserver(self, selector: #selector(gitStateChanged),
-                                               name: AutoCommitter.didChange, object: git)
+                                               name: AutoCommitter.didChange, object: nil)
         sidebar.statusButton.target = self
         sidebar.statusButton.action = #selector(statusClicked)
         // Keeps "Committed 2 min. ago" current.
@@ -121,6 +121,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         }
         pendingSelection = url.flatMap { workspace.entry(for: $0) == nil ? $0 : nil }
         updateTitle()
+        gitStateChanged()
     }
     private var selectedInSidebar: URL?
 
@@ -176,9 +177,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     // MARK: Layout
 
     /// This window, to open again later.
-    func saved(in root: URL) -> SavedWindow {
+    func saved() -> SavedWindow {
         let isHidden = split.splitViewItems[0].isCollapsed
-        return .init(layout: panes.layout(in: root), frame: normalFrame, sidebarWidth: isHidden ? nil : sidebar.view.frame.width,
+        return .init(layout: panes.layout(), frame: normalFrame, sidebarWidth: isHidden ? nil : sidebar.view.frame.width,
                      isSidebarHidden: isHidden, showsFolders: sidebar.mode == .tree)
     }
 
@@ -217,7 +218,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         panes.tearDown()
     }
 
-    func rootDidChange() {
+    /// Other notes folders are about to be opened instead.
+    func closeAll() {
         panes.closeAll()
         sidebar.select(nil)
         updateTitle()
@@ -282,13 +284,15 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     private func updateTitle() {
         updateNeovimToolbarItem()
         guard let window else { return }
-        let rootName = workspace.root?.lastPathComponent ?? "Yomi"
+        let url = content.fileURL
+        let folders = workspace.folders
+        let rootName = url.flatMap { workspace.folder(of: $0)?.name } ?? (folders.count == 1 ? folders[0].name : folders.isEmpty ? "Yomi" : "\(folders.count) folders")
         if let search = content.search {
             window.title = search.pattern.isEmpty ? search.query.title : "Search: \(search.query.title)"
             window.subtitle = rootName
         } else if let url = content.current?.fileURL {
             window.title = url.lastPathComponent
-            let folder = workspace.entry(for: url)?.folderPath ?? ""
+            let folder = workspace.entry(for: url).map(workspace.place(of:)) ?? ""
             window.subtitle = folder.isEmpty ? rootName : folder
         } else {
             window.title = rootName
@@ -375,7 +379,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     }
 
     @objc func revealInFinder(_ sender: Any?) {
-        if let url = content.current?.fileURL ?? workspace.root { reveal(url) }
+        if let url = content.current?.fileURL ?? workspace.folders.first?.url { reveal(url) }
     }
 
     /// Hides or shows the sidebar pane (it isn't a system sidebar, so
@@ -412,43 +416,51 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     @objc func commitChangesNow(_ sender: Any?) {
         panes.flush()
-        git.dismissFailure()
-        git.commitNow()
+        committer?.dismissFailure()
+        committer?.commitNow()
     }
 
     @objc func toggleAutoCommit(_ sender: Any?) {
         panes.flush()
-        git.isEnabled.toggle()
+        committer?.isEnabled.toggle()
     }
 
+    /// For the notes folder the active tab is in, or else the first.
+    private var committer: AutoCommitter? { content.fileURL.flatMap(git.committer(for:)) ?? git.all.first }
+
+    /// The one the sidebar tells about: one with a problem before all.
+    private var shownCommitter: AutoCommitter? { git.all.first(where: \.hasFailed) ?? committer }
+
     @objc private func statusClicked() {
-        guard case .failed(let message) = git.state, let window else { return }
+        guard let committer = shownCommitter, case .failed(let message) = committer.state, let window else { return }
         let alert = NSAlert()
-        alert.messageText = "Git commit failed"
+        alert.messageText = workspace.folders.count > 1 ? "Git commit failed in \u{201C}\(committer.folder.name)\u{201D}" : "Git commit failed"
         alert.informativeText = message
         alert.addButton(withTitle: "Try Again")
         alert.addButton(withTitle: "Close")
-        alert.beginSheetModal(for: window) { [weak self] response in
-            if response == .alertFirstButtonReturn { self?.git.dismissFailure() }
+        alert.beginSheetModal(for: window) { response in
+            if response == .alertFirstButtonReturn { committer.dismissFailure() }
         }
     }
 
     @objc private func gitStateChanged() {
-        var isError = false
-        if case .failed = git.state { isError = true }
-        sidebar.setStatus(git.statusText, detail: git.statusDetail, isError: isError)
+        let committer = shownCommitter
+        let text = committer?.statusText.map { workspace.folders.count > 1 ? "\(committer!.folder.name): \($0)" : $0 }
+        sidebar.setStatus(text, detail: committer?.statusDetail, isError: committer?.hasFailed ?? false)
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
         case #selector(toggleNeovim(_:)):
             item.state = content.isShowingNeovim ? .on : .off
-            return workspace.root != nil && content.search == nil
+            return !workspace.folders.isEmpty && content.search == nil
         case #selector(commitChangesNow(_:)):
-            return git.isRepository && git.isEnabled
+            return committer.map { $0.isRepository && $0.isEnabled } ?? false
         case #selector(toggleAutoCommit(_:)):
-            item.state = git.isRepository && git.isEnabled ? .on : .off
-            return git.isRepository
+            let committer = committer
+            item.title = workspace.folders.count > 1 ? "Auto-Commit Changes in \u{201C}\(committer?.folder.name ?? "")\u{201D}" : "Auto-Commit Changes"
+            item.state = committer.map { $0.isRepository && $0.isEnabled } ?? false ? .on : .off
+            return committer?.isRepository ?? false
         case #selector(showAsList(_:)):
             item.state = sidebar.mode == .list ? .on : .off
         case #selector(showAsFolders(_:)):
@@ -473,13 +485,14 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         default:
             break
         }
-        return workspace.root != nil
+        return !workspace.folders.isEmpty
     }
 
     // MARK: File actions
 
     /// Creates the note, opens it, and puts the caret in it.
     func newNote(in folder: URL?, kind: Workspace.NewNoteKind) {
+        guard let folder = folder ?? folderForNewItems else { return }
         perform {
             let url = try workspace.createNote(in: folder, kind: kind)
             open(url)
@@ -487,7 +500,26 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         }
     }
 
+    /// At the top of the notes folder the active tab's note is in.
+    private var folderForNewItems: URL? {
+        (content.fileURL.flatMap(workspace.folder(of:)) ?? workspace.folders.first { !$0.isMissing } ?? workspace.folders.first)?.url
+    }
+
+    func takeDropped(_ urls: [URL]) {
+        let folders = urls.filter(\.hasDirectoryPath).filter { NotesFolder.exists($0) && (try? $0.resourceValues(forKeys: [.isPackageKey]))?.isPackage != true }
+        if !folders.isEmpty { addNotesFolders(folders) }
+        let files = urls.filter { !folders.contains($0) }
+        if !files.isEmpty, let folder = folderForNewItems { transfer(files, into: folder, copy: true) }
+    }
+
+    func addNotesFolders(_ urls: [URL]) {
+        perform { try urls.forEach(windows.add(folder:)) }
+    }
+
+    func removeNotesFolder(_ folder: NotesFolder) { windows.remove(folder) }
+
     func newFolder(in folder: URL?) {
+        guard let folder = folder ?? folderForNewItems else { return }
         askForName(title: "New Folder", message: "Name for the new folder:", initial: "New Folder") { [weak self] name in
             guard let self else { return }
             self.perform {

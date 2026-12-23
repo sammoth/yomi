@@ -143,7 +143,7 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let cell = tableView.makeView(withIdentifier: NoteCellView.identifier, owner: nil) as? NoteCellView ?? NoteCellView()
         let entry = notes[row]
-        cell.configure(with: entry, snippet: searchHits?[entry.id]?.snippet, pattern: pattern)
+        cell.configure(with: entry, place: workspace.place(of: entry), snippet: searchHits?[entry.id]?.snippet, pattern: pattern)
         return cell
     }
 
@@ -180,8 +180,7 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
     }
 
     func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int, dropOperation: NSTableView.DropOperation) -> Bool {
-        guard let root = workspace.root else { return false }
-        actions?.transfer(droppedURLs(info), into: root, copy: true)
+        actions?.takeDropped(droppedURLs(info))
         return true
     }
 
@@ -206,7 +205,7 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
         menu.addItem(withTitle: "Open in New Window", action: #selector(openInNewWindowClicked), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Open to the Right", action: #selector(openToTheRightClicked), keyEquivalent: "").target = self
         menu.addItem(.separator())
-        addNewNoteItems(to: menu, suffix: " in \u{201C}\(entry.folderPath.isEmpty ? workspace.root?.lastPathComponent ?? "Notes" : entry.folderPath)\u{201D}")
+        addNewNoteItems(to: menu, suffix: " in \u{201C}\(workspace.place(of: entry).isEmpty ? workspace.folder(of: entry.url)?.name ?? "Notes" : workspace.place(of: entry))\u{201D}")
         menu.addItem(.separator())
         menu.addItem(withTitle: "Rename…", action: #selector(renameClicked), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Show in Finder", action: #selector(revealClicked), keyEquivalent: "").target = self
@@ -354,13 +353,13 @@ final class NoteCellView: NSTableCellView {
     required init?(coder: NSCoder) { fatalError() }
 
     /// While searching, `snippet` replaces the preview and matches are highlighted.
-    func configure(with entry: NoteEntry, snippet: String? = nil, pattern: SearchPattern = .none) {
+    func configure(with entry: NoteEntry, place: String, snippet: String? = nil, pattern: SearchPattern = .none) {
         shown = (entry, snippet, pattern)
         applyText()
-        let folder = entry.folderPath
+        let folder = place
         let date = Self.format(entry.modified)
         meta.stringValue = folder.isEmpty ? date : "\(date)  ·  \(folder)"
-        toolTip = entry.relativePath
+        toolTip = place.isEmpty ? entry.relativePath : place + "/" + entry.url.lastPathComponent
     }
 
     private var shown: (entry: NoteEntry, snippet: String?, pattern: SearchPattern)?

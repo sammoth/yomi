@@ -54,6 +54,9 @@ public struct NoteEntry: Identifiable, Hashable, Sendable {
         self.preview = preview
     }
 
+    /// The notes folder it's in.
+    public var rootPath: String { String(url.path.dropLast(relativePath.count + 1)) }
+
     /// File name without extension.
     public var stem: String { url.deletingPathExtension().lastPathComponent }
 
