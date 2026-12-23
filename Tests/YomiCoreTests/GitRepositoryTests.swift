@@ -149,6 +149,17 @@ import Testing
         try box.write("mine again", "a.md")
         #expect(try repo.commitChanges() == .committed(message: "Edit a.md"))
     }
+
+    /// A commit's timer mustn't fire while the main thread waits for git.
+    @Test @MainActor func nothingElseRunsMeanwhile() throws {
+        let box = try Sandbox()
+        var fired = false
+        let timer = Timer(timeInterval: 0.01, repeats: false) { _ in fired = true }
+        RunLoop.main.add(timer, forMode: .common)
+        for _ in 0..<5 { _ = GitRepository.run(["-c", "alias.wait=!sleep 0.05", "wait"], in: box.repo) }
+        #expect(!fired)
+        timer.invalidate()
+    }
 }
 
 @Suite struct FileWatcherTests {

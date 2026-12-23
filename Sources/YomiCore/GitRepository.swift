@@ -13,12 +13,19 @@ public struct GitRepository: Sendable {
     /// The repository's top level.
     public let topLevel: URL
 
-    public struct Failure: Error, CustomStringConvertible, Sendable {
+    public struct Failure: LocalizedError, CustomStringConvertible, Sendable {
         public let command: String
         public let output: String
         /// Another git process holds the index lock; worth retrying later.
         public var isLocked: Bool { output.contains("index.lock") }
+
+        public init(command: String, output: String) {
+            self.command = command
+            self.output = output
+        }
+
         public var description: String { "git \(command) failed: \(output)" }
+        public var errorDescription: String? { description }
     }
 
     public enum Outcome: Equatable, Sendable {
@@ -195,8 +202,22 @@ public struct GitRepository: Sendable {
         return "/usr/bin/git"
     }()
 
-    /// It's stopped after `timeout` seconds, if there is one.
+    /// It's stopped after `timeout` seconds, if there is one. Nothing else
+    /// happens on this thread meanwhile: `Process` runs timers and events while
+    /// it waits, so on the main thread a commit could start, or something be
+    /// typed, in the middle of a merge. It gets a thread of its own for that.
     static func run(_ arguments: [String], in folder: URL, timeout: TimeInterval? = nil) -> Result {
+        var result: Result?
+        let done = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            result = start(arguments, in: folder, timeout: timeout)
+            done.signal()
+        }
+        done.wait()
+        return result!
+    }
+
+    private static func start(_ arguments: [String], in folder: URL, timeout: TimeInterval?) -> Result {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = ["-C", folder.path] + arguments
@@ -205,6 +226,9 @@ public struct GitRepository: Sendable {
         // Nobody would see a question. Keys and passwords that are stored are
         // still used; this only answers when there'd be something to type.
         environment["GIT_TERMINAL_PROMPT"] = "0"
+        // Only looking (status) doesn't lock the repository, which would make
+        // a commit at that moment fail.
+        environment["GIT_OPTIONAL_LOCKS"] = "0"
         environment["GIT_ASKPASS"] = "/usr/bin/false"
         environment["SSH_ASKPASS"] = "/usr/bin/false"
         environment["SSH_ASKPASS_REQUIRE"] = "force"
@@ -228,7 +252,9 @@ public struct GitRepository: Sendable {
         // Read stderr alongside stdout so neither pipe can fill up and stall git.
         var errData = Data()
         let errDone = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async {
+        // A thread of its own: when all of the shared ones wait here, there'd be
+        // none left to read.
+        Thread.detachNewThread {
             errData = err.fileHandleForReading.readDataToEndOfFile()
             errDone.signal()
         }
