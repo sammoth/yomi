@@ -314,8 +314,7 @@ final class SearchResultsController: NSViewController, NoteContentController, WK
             return
         }
         decisionHandler(.cancel)
-        // 4 is WebKit's number for the middle button.
-        open(url, in: .init(navigationAction.modifierFlags, isMiddle: navigationAction.buttonNumber == 4) ?? .currentTab)
+        open(url, in: self.webView.destination(of: navigationAction))
     }
 
     private func open(_ link: URL, in destination: PanesController.Destination) {

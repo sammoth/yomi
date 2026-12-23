@@ -128,10 +128,11 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
     enum Destination { case currentTab, newTab, rightPane, newWindow }
 
     /// Opens a file and returns the tab it's in. In the current tab, unless
-    /// the focused pane already has a tab on it.
+    /// the focused pane already has a tab on it. `isFromPane` if what was
+    /// clicked is in that pane, not beside the panes.
     @discardableResult
     func open(_ url: URL, line: Int? = nil, at place: NotePlace? = nil, in destination: Destination = .currentTab,
-              from search: SearchResultsController? = nil, link: LinkOrigin? = nil, returningTo spot: SearchHighlight.Spot? = nil) -> ContentViewController {
+              from search: SearchResultsController? = nil, link: LinkOrigin? = nil, isFromPane: Bool = false, returningTo spot: SearchHighlight.Spot? = nil) -> ContentViewController {
         if destination == .newWindow {
             return windows.open(url, line: line, at: place, link: link, from: windows.all.first { $0.panes === self }).panes.active
         }
@@ -163,12 +164,25 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
             case .newTab:
                 if !active.isEmpty { newTab() }
             case .rightPane:
-                split(.horizontal, showing: nil)
+                if let pane = paneToTheRight(isFromPane: isFromPane) {
+                    bonsplit.focusPane(pane)
+                    if let tab = bonsplit.tabIds(inPane: pane).first(where: { content(for: $0).isShowing(url) }) {
+                        bonsplit.selectTab(tab)
+                    } else if !active.isEmpty { newTab() }
+                } else { split(.horizontal, showing: nil) }
             case .newWindow: break
             }
             active.open(url, line: line, at: place, returningTo: spot, from: search)
         }
         return active
+    }
+
+    /// The pane that's there already for what opens to the right. Nil to split.
+    private func paneToTheRight(isFromPane: Bool) -> PaneID? {
+        guard let pane = bonsplit.focusedPaneId else { return nil }
+        if let right = bonsplit.adjacentPane(to: pane, direction: .right) { return right }
+        // For the sidebar and the panel, the last one opened may itself be it.
+        return !isFromPane && bonsplit.adjacentPane(to: pane, direction: .left) != nil ? pane : nil
     }
 
     // MARK: Back and forward
@@ -663,7 +677,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
     func content(_ content: ContentViewController, openResult url: URL, line: Int, in destination: Destination) {
         guard let tab = tab(of: content) else { return }
         bonsplit.selectTab(tab)
-        open(url, line: line, in: destination, from: content.search)
+        open(url, line: line, in: destination, from: content.search, isFromPane: true)
         if destination != .newWindow { focusActiveTab() }
     }
 
@@ -675,7 +689,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
 
     func content(_ content: ContentViewController, open url: URL, at place: NotePlace?, from line: Int?, in destination: Destination) {
         if let tab = tab(of: content), content !== active { bonsplit.selectTab(tab) }
-        open(url, at: place, in: destination, link: content.fileURL.map { LinkOrigin(note: $0, line: line) })
+        open(url, at: place, in: destination, link: content.fileURL.map { LinkOrigin(note: $0, line: line) }, isFromPane: true)
         // Where the link was is out of sight, or in another pane.
         if destination == .newTab || destination == .rightPane { focusActiveTab() }
     }

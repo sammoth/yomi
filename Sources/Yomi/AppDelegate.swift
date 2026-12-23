@@ -170,8 +170,8 @@ enum MainMenu {
         spelling.addItem(withTitle: "Correct Spelling Automatically", action: #selector(NSTextView.toggleAutomaticSpellingCorrection(_:)), keyEquivalent: "")
 
         let view = submenu(in: main, title: "View")
-        view.addItem(withTitle: "Notes as List", action: #selector(MainWindowController.showAsList(_:)), keyEquivalent: "1")
-        view.addItem(withTitle: "Notes as Folders", action: #selector(MainWindowController.showAsFolders(_:)), keyEquivalent: "2")
+        view.addItem(item("Notes as List", #selector(MainWindowController.showAsList(_:)), "1", [.command, .control]))
+        view.addItem(item("Notes as Folders", #selector(MainWindowController.showAsFolders(_:)), "2", [.command, .control]))
         view.addItem(.separator())
         view.addItem(withTitle: "Edit in Neovim", action: #selector(MainWindowController.toggleNeovim(_:)), keyEquivalent: "e")
         view.addItem(item("Show Markdown Source", #selector(MainWindowController.toggleRawSource(_:)), "m", [.command, .shift]))
@@ -218,9 +218,9 @@ enum MainMenu {
         window.addItem(item("Show Next Tab", #selector(MainWindowController.selectNextTab(_:)), "]", [.command, .shift]))
         let tabs = NSMenu(title: "Go to Tab")
         window.addItem(withTitle: "Go to Tab", action: nil, keyEquivalent: "").submenu = tabs
-        // What the tab bar shows while ⌃ is held.
+        // What the tab bar shows while ⌘ is held.
         for number in 1...9 {
-            let tab = item(number == 9 ? "Last Tab" : "Tab \(number)", #selector(MainWindowController.selectNumberedTab(_:)), "\(number)", .control)
+            let tab = item(number == 9 ? "Last Tab" : "Tab \(number)", #selector(MainWindowController.selectNumberedTab(_:)), "\(number)", .command)
             tab.tag = number
             tabs.addItem(tab)
         }

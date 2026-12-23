@@ -22,6 +22,36 @@ final class LinkWebView: WKWebView, WKUIDelegate {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    // MARK: Clicks
+
+    /// Where the click that's going on opens, if it was changed on its way.
+    private var clicked: PanesController.Destination?
+
+    /// ⌃ would bring up the menu, so WebKit gets a ⌘-click.
+    override func mouseDown(with event: NSEvent) {
+        let destination = PanesController.Destination(event.modifierFlags)
+        clicked = event.modifierFlags.contains(.control) ? destination : nil
+        super.mouseDown(with: clicked == nil ? event : Self.withoutControl(event))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        super.mouseUp(with: clicked == nil ? event : Self.withoutControl(event))
+    }
+
+    private static func withoutControl(_ event: NSEvent) -> NSEvent {
+        NSEvent.mouseEvent(with: event.type, location: event.locationInWindow, modifierFlags: event.modifierFlags.subtracting(.control), timestamp: event.timestamp,
+                           windowNumber: event.windowNumber, context: nil, eventNumber: event.eventNumber, clickCount: event.clickCount, pressure: event.pressure) ?? event
+    }
+
+    /// Where a link that was clicked opens.
+    func destination(of action: WKNavigationAction) -> PanesController.Destination {
+        defer { clicked = nil }
+        // 4 is WebKit's number for the middle button.
+        return clicked ?? .init(action.modifierFlags, isMiddle: action.buttonNumber == 4) ?? .currentTab
+    }
+
+    // MARK: Menu
+
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
         func index(_ name: String) -> Int? { menu.items.firstIndex { $0.identifier?.rawValue == "WKMenuItemIdentifier" + name } }
@@ -33,12 +63,6 @@ final class LinkWebView: WKWebView, WKUIDelegate {
             let open: @MainActor (PanesController.Destination) -> Void = { [weak self] in
                 self?.wanted = $0
                 if let action = own.action { NSApp.sendAction(action, to: own.target, from: own) }
-            }
-            // A ⌃-click comes here, whatever else is held.
-            if let destination = PanesController.Destination(event.modifierFlags) {
-                menu.removeAllItems()
-                open(destination)
-                return
             }
             if menu.items.first.map({ !$0.isSeparatorItem }) == true { menu.insertItem(.separator(), at: 0) }
             menu.addOpenItems(at: 0, open)

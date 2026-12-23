@@ -3407,10 +3407,10 @@ private enum TabControlShortcutSettings {
     static let surfaceByNumberKey = "shortcut.selectSurfaceByNumber"
     static let defaultShortcut = TabControlShortcutStoredShortcut(
         key: "1",
-        command: false,
+        command: true,
         shift: false,
         option: false,
-        control: true
+        control: false
     )
 
     static func surfaceByNumberShortcut(defaults: UserDefaults = .standard) -> TabControlShortcutStoredShortcut {
@@ -3431,8 +3431,8 @@ enum TabControlShortcutHintPolicy {
     static let intentionalHoldDelay: TimeInterval = 0.30
     static let showHintsOnCommandHoldKey = "shortcutHintShowOnCommandHold"
     static let showHintsOnControlHoldKey = "shortcutHintShowOnControlHold"
-    static let defaultShowHintsOnCommandHold = false
-    static let defaultShowHintsOnControlHold = true
+    static let defaultShowHintsOnCommandHold = true
+    static let defaultShowHintsOnControlHold = false
 
     static func showHintsOnCommandHoldEnabled(defaults: UserDefaults = .standard) -> Bool {
         guard defaults.object(forKey: showHintsOnCommandHoldKey) != nil else {

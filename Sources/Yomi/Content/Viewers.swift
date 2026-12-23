@@ -243,8 +243,7 @@ final class WebController: NSViewController, NoteContentController, WKNavigation
             }
         }
         decisionHandler(.cancel)
-        // 4 is WebKit's number for the middle button.
-        open(target, in: .init(action.modifierFlags, isMiddle: action.buttonNumber == 4) ?? .currentTab)
+        open(target, in: self.webView.destination(of: action))
     }
 
     private func open(_ target: URL, in destination: PanesController.Destination) {
