@@ -73,6 +73,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         panes.onLeftNote = { [weak self] in self?.git.commitNow() }
         NotificationCenter.default.addObserver(self, selector: #selector(workspaceDidChange),
                                                name: Workspace.didChange, object: workspace)
+        NotificationCenter.default.addObserver(self, selector: #selector(noteReplaced),
+                                               name: Workspace.didReplaceNote, object: workspace)
         NotificationCenter.default.addObserver(self, selector: #selector(gitStateChanged),
                                                name: AutoCommitter.didChange, object: git)
         sidebar.statusButton.target = self
@@ -402,6 +404,11 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             let renamed = try workspace.rename(url, to: name)
             panes.followMove(from: url, to: renamed)
         }
+    }
+
+    @objc private func noteReplaced(_ notification: Notification) {
+        guard let old = notification.userInfo?["old"] as? URL, let new = notification.userInfo?["new"] as? URL else { return }
+        panes.followMove(from: old, to: new)
     }
 
     func trash(_ urls: [URL]) {

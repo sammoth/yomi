@@ -66,6 +66,44 @@ final class StorageDocument: OpenDocument {
         // The others' typing no longer continues where it left off, so it
         // mustn't join up with an earlier undo step.
         for other in textViews where other !== view { other.breakUndoCoalescing() }
+        // Not now: the text view is in the middle of the edit. Held strongly,
+        // so closing the note meanwhile doesn't lose the image.
+        if needsRTFD { DispatchQueue.main.async { self.convertToRTFD() } }
+    }
+
+    // MARK: Images
+
+    private var conversionFailed = false
+
+    /// An RTF file can't hold images; an RTFD package can.
+    private var needsRTFD: Bool {
+        isRich && !conversionFailed && url.pathExtension.lowercased() == "rtf"
+            && storage.containsAttachments(in: NSRange(location: 0, length: storage.length))
+    }
+
+    /// Saves as RTFD in place of the RTF file. Views, their carets and the
+    /// undo history carry on.
+    private func convertToRTFD() {
+        guard needsRTFD else { return }
+        do {
+            try workspace.replace(url, withPackage: rtfdWrapper())
+            isDirty = false
+            autosaver.cancel()
+            loadedDate = modificationDate(url)
+        } catch {
+            conversionFailed = true
+            NSLog("Yomi: converting \(url.path) to RTFD failed: \(error)")
+            guard let window = textViews.lazy.compactMap(\.window).first else { return }
+            let alert = NSAlert(error: error)
+            alert.messageText = "This note couldn\u{2019}t be converted to RTFD, so its images won\u{2019}t be saved."
+            alert.informativeText = error.localizedDescription
+            alert.beginSheetModal(for: window)
+        }
+    }
+
+    private func rtfdWrapper() throws -> FileWrapper {
+        try storage.fileWrapper(from: NSRange(location: 0, length: storage.length),
+                                documentAttributes: [.documentType: NSAttributedString.DocumentType.rtfd])
     }
 
     // MARK: Disk
@@ -111,8 +149,7 @@ final class StorageDocument: OpenDocument {
             if !isRich {
                 try workspace.write(storage.string, to: url)
             } else if url.pathExtension.lowercased() == "rtfd" {
-                let wrapper = try storage.fileWrapper(from: range, documentAttributes: [.documentType: NSAttributedString.DocumentType.rtfd])
-                try wrapper.write(to: url, options: .atomic, originalContentsURL: url)
+                try rtfdWrapper().write(to: url, options: .atomic, originalContentsURL: url)
             } else {
                 let data = try storage.data(from: range, documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf])
                 try data.write(to: url, options: .atomic)

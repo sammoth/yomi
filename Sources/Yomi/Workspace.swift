@@ -10,6 +10,9 @@ final class Workspace {
     static let didChange = Notification.Name("YomiWorkspaceDidChange")
     /// Posted when a (new) root folder is opened.
     static let didOpenRoot = Notification.Name("YomiWorkspaceDidOpenRoot")
+    /// Posted when a note was saved as another file; userInfo has the `old`
+    /// and `new` URLs.
+    static let didReplaceNote = Notification.Name("YomiWorkspaceDidReplaceNote")
     /// userInfo key: `[String]` of absolute paths FSEvents reported.
     static let changedPathsKey = "paths"
 
@@ -194,6 +197,21 @@ final class Workspace {
         documentsMoved(from: url, to: target)
         rescan()
         return target
+    }
+
+    /// Writes an RTFD package in place of an RTF file, with the same name
+    /// unless that's taken. Open documents and tabs move to it.
+    func replace(_ url: URL, withPackage package: FileWrapper) throws {
+        let name = url.deletingPathExtension().lastPathComponent + ".rtfd"
+        let target = Self.uniqueURL(in: url.deletingLastPathComponent(), name: name)
+        try package.write(to: target, options: .atomic, originalContentsURL: nil)
+        do { try FileManager.default.removeItem(at: url) } catch {
+            try? FileManager.default.removeItem(at: target)
+            throw error
+        }
+        documentsMoved(from: url, to: target)
+        NotificationCenter.default.post(name: Self.didReplaceNote, object: self, userInfo: ["old": url, "new": target])
+        rescan()
     }
 
     /// Moves (or copies, for files dragged in from elsewhere) into `folder`,

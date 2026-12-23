@@ -49,7 +49,10 @@ struct WorkspaceWikiLinkResolver: WikiLinkResolver {
         let key = displayName.trimmingCharacters(in: .whitespaces).lowercased()
         let folder = noteFolder.isEmpty ? "" : noteFolder.lowercased() + "/"
         let nearby = key.contains("/") ? nil : notes[folder + key] ?? notes[folder + Workspace.attachmentsFolder + "/" + key]
-        guard let path = nearby ?? notes[key] else { return nil }
+        // An RTF note becomes RTFD when it gets an image.
+        guard let path = nearby ?? notes[key] else {
+            return key.hasSuffix(".rtf") ? resolve(displayName: key + "d", range: range) : nil
+        }
         return WikiLinkResolution(id: path, exists: true)
     }
 
