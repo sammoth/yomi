@@ -170,7 +170,9 @@ public struct GitRepository: Sendable {
 
     struct Result {
         let status: Int32
-        let output: String
+        /// What it printed, or on failure what it said about that.
+        let data: Data
+        var output: String { String(decoding: data, as: UTF8.self) }
     }
 
     func run(_ arguments: [String]) -> Result {
@@ -178,7 +180,7 @@ public struct GitRepository: Sendable {
     }
 
     @discardableResult
-    private func check(_ result: Result, _ command: String) throws -> String {
+    func check(_ result: Result, _ command: String) throws -> String {
         guard result.status == 0 else { throw Failure(command: command, output: result.output.trimmingCharacters(in: .whitespacesAndNewlines)) }
         return result.output
     }
@@ -209,7 +211,7 @@ public struct GitRepository: Sendable {
         do {
             try process.run()
         } catch {
-            return Result(status: -1, output: "couldn't run \(executable): \(error.localizedDescription)")
+            return Result(status: -1, data: Data("couldn't run \(executable): \(error.localizedDescription)".utf8))
         }
         // Read stderr alongside stdout so neither pipe can fill up and stall git.
         var errData = Data()
@@ -223,7 +225,6 @@ public struct GitRepository: Sendable {
         process.waitUntilExit()
         let status = process.terminationStatus
         // On failure the useful text is usually on stderr.
-        let text = status == 0 ? outData : (errData.isEmpty ? outData : errData)
-        return Result(status: status, output: String(decoding: text, as: UTF8.self))
+        return Result(status: status, data: status == 0 || errData.isEmpty ? outData : errData)
     }
 }

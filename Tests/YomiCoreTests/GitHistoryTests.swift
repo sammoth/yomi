@@ -1,0 +1,104 @@
+import Foundation
+import Testing
+@testable import YomiCore
+
+@Suite struct GitHistoryTests {
+    typealias Sandbox = GitRepositoryTests.Sandbox
+
+    @Test func aFilesHistoryFollowsItsRenames() throws {
+        let box = try Sandbox()
+        let repo = try #require(GitRepository.find(for: box.notes))
+        #expect(try repo.history() == [])
+        try box.write("one\ntwo\nthree\n", "In [box]/Café *.md")
+        _ = try repo.commitChanges()
+        try box.write("other", "In [box]/Café x.md")
+        _ = try repo.commitChanges()
+        box.git("mv", "In [box]/Café *.md", "Plan.md")
+        _ = try repo.commitChanges()
+        try box.write("one\n2\nthree\n", "Plan.md")
+        _ = try repo.commitChanges()
+
+        let all = try repo.history()
+        #expect(all.count == 4)
+        #expect(all[0].subject == "Edit Plan.md")
+        #expect(all[0].author == "Yomi Tests")
+        #expect(abs(all[0].date.timeIntervalSinceNow) < 60)
+        #expect(try repo.history(skip: 1, limit: 2) == Array(all[1...2]))
+
+        let plan = try repo.history(of: "Plan.md")
+        #expect(plan.map(\.changes) == [[.init(kind: .modified, path: "Plan.md")],
+                                        [.init(kind: .renamed(from: "In [box]/Café *.md"), path: "Plan.md")],
+                                        [.init(kind: .added, path: "In [box]/Café *.md")]])
+        // Not `x`, though the name as a pattern would match it.
+        #expect(try repo.history(of: "In [box]/Café *.md").count == 2)
+
+        let first = plan[2].id
+        #expect(repo.contents(of: "In [box]/Café *.md", at: first) == Data("one\ntwo\nthree\n".utf8))
+        #expect(repo.contents(of: "Plan.md", at: first) == nil)
+        let diff = try repo.diff("In [box]/Café *.md", at: first, to: "Plan.md", at: .commit(plan[0].id))
+        #expect(diff.lines.map(\.kind) == [.same, .removed, .added, .same])
+        #expect(try repo.diff("In [box]/Café *.md", at: first, to: "Plan.md", at: .current) == diff)
+        let unchanged = try repo.diff("Plan.md", at: plan[0].id, to: "Plan.md", at: .current)
+        #expect(unchanged.isEmpty && unchanged.lines.count == 3)
+    }
+
+    @Test func whatIsntCommitted() throws {
+        let box = try Sandbox()
+        let repo = try #require(GitRepository.find(for: box.notes))
+        for name in ["edit.md", "delete.md", "rename.md"] { try box.write("text of \(name)\n", name) }
+        try box.write("rtf", "Rich.rtfd/TXT.rtf")
+        _ = try repo.commitChanges()
+        #expect(try repo.uncommittedChanges() == [])
+        #expect(try repo.files(in: "Rich.rtfd", at: "HEAD") == ["Rich.rtfd/TXT.rtf"])
+        try box.write("changed", "edit.md")
+        try box.write("new", "New folder/né.md")
+        try FileManager.default.removeItem(at: box.repo.appendingPathComponent("delete.md"))
+        box.git("mv", "rename.md", "renamed.md")
+        let changes = try repo.uncommittedChanges()
+        #expect(changes.count == 4)
+        for change in [GitRepository.Change(kind: .modified, path: "edit.md"), .init(kind: .added, path: "New folder/né.md"),
+                       .init(kind: .deleted, path: "delete.md"), .init(kind: .renamed(from: "rename.md"), path: "renamed.md")] {
+            #expect(changes.contains(change))
+        }
+    }
+
+    @Test func editsCloseTogetherAreOneEntry() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        let noon = Date(timeIntervalSince1970: 1_800_000_000 - 1_800_000_000.truncatingRemainder(dividingBy: 86400) + 43200)
+        func commit(_ id: String, _ minutes: Double, _ path: String = "a.md", _ kind: GitRepository.Change.Kind = .modified, by author: String = "me") -> GitRepository.Commit {
+            .init(id: id, date: noon.addingTimeInterval(minutes * 60), author: author, subject: "", changes: [.init(kind: kind, path: path)])
+        }
+        func groups(_ commits: GitRepository.Commit...) -> [String] {
+            HistoryEntry.grouped(commits, calendar: calendar).map { $0.commits.map(\.id).joined() }
+        }
+        // Each within half an hour of the next, however long in all.
+        #expect(groups(commit("1", 0), commit("2", -20), commit("3", -45), commit("4", -90)) == ["123", "4"])
+        #expect(groups(commit("1", 0), commit("2", -1, "b.md"), commit("3", -2)) == ["1", "2", "3"])
+        #expect(groups(commit("1", 0), commit("2", -1, by: "you"), commit("3", -2, by: "you")) == ["1", "23"])
+        #expect(groups(commit("1", 0), commit("2", -1, "a.md", .added)) == ["1", "2"])
+        // Either side of midnight.
+        #expect(groups(commit("1", 725), commit("2", 715)) == ["1", "2"])
+    }
+
+    @Test func changedWordsAreMarked() {
+        func words(_ old: String, _ new: String) -> ([String], [String]) {
+            let ranges = TextDiff.changedWords(old, new)
+            return (ranges.old.map { (old as NSString).substring(with: $0) }, ranges.new.map { (new as NSString).substring(with: $0) })
+        }
+        #expect(words("Plant the garlic 🧄 today", "Plant the leeks 🧄 today") == (["garlic"], ["leeks"]))
+        #expect(words("Buy eggs", "Buy eggs and milk") == ([], [" and milk"]))
+        // Hardly the same line.
+        #expect(words("Something else entirely", "Nothing of that is left here") == ([], []))
+    }
+
+    @Test func linesOfADiff() {
+        let diff = TextDiff(unified: "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,3 +1,3 @@\n # A\n--- list\n+++ list\n end\n\\ No newline at end of file\n")
+        #expect(diff.lines.map(\.text) == ["# A", "-- list", "++ list", "end"])
+        #expect(diff.lines.map(\.kind) == [.same, .removed, .added, .same])
+        #expect(diff.lines.map(\.number) == [0, 1, 1, 2])
+        #expect(TextDiff("a\nb\n", kind: .added).lines.count == 2)
+        #expect(TextDiff("a\r\nb\r\n", kind: .added).lines.map(\.text) == ["a", "b"])
+        #expect(TextDiff(unified: "@@ -1,2 +1,2 @@\n a\r\n-b\r\n+c\r\n").lines.map(\.text) == ["a", "b", "c"])
+    }
+}
