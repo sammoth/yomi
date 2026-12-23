@@ -387,7 +387,8 @@ final class OffscreenWindow: NSWindow {
 ///   open|newtab|right <path>   open a file here, in a new tab, in a pane to the right
 ///   split right|down, tab next|previous, pane left|right|above|below
 ///   dragout right|down (the tab, to its pane's edge), close, blank (new empty tab), focus (the editor), nvim (⌘E)
-///   caret <line>:<column>, type <text>, undo, redo, keys <text> (into Neovim)
+///   caret <line>:<column>, scrollby <points>, type <text>, undo, redo, keys <text> (into Neovim)
+///   savelayout                 what's done a second after each change of the tabs
 ///   relaunch [layout]          save the layout, close everything, restore it (or the JSON given)
 ///   newwindow [path], window <n> (to the front), closewindow
 ///   detach [x,y]               the tab to a new window, or let go at a point on screen
@@ -517,6 +518,15 @@ struct PaneScript {
         case "blank": controller.newTab(nil)
         case "focus": controller.content.focusCurrentEditor()
         case "nvim": controller.toggleNeovim(nil)
+        case "savelayout": _ = controller.saved()
+        case "scrollby":
+            // The note, as a trackpad does, in steps of 100 points.
+            guard let clip = textView?.enclosingScrollView?.contentView else { break }
+            for _ in 0..<(abs(Int(argument)!) / 100) {
+                clip.scroll(to: NSPoint(x: clip.bounds.minX, y: clip.bounds.minY + (argument.hasPrefix("-") ? -100 : 100)))
+                clip.enclosingScrollView?.reflectScrolledClipView(clip)
+                clip.window?.displayIfNeeded()
+            }
         case "caret":
             guard let textView else { break }
             let numbers = argument.split(separator: ":").compactMap { Int($0) }
@@ -823,6 +833,7 @@ struct PaneScript {
             let caret = textView.map { "\(TextCaret.of($0))" } ?? "-"
             let y = textView?.enclosingScrollView?.contentView.bounds.origin.y ?? 0
             let focused = (window.firstResponder as? NSView)?.isDescendant(of: content.view) ?? false
+            if let note = content.current as? MarkdownEditorController, !note.view.isHiddenOrHasHiddenAncestor { NSLog("%@", "Yomi do:   at the top: \(note.topText)") }
             if let diagram = content.noteDiagram { NSLog("Yomi do:   diagram \(diagram.index), in its note: \(diagram.block != nil)") }
             NSLog("Yomi do:   \(content === panes.active ? "*" : " ") \(content.fileURL?.lastPathComponent ?? content.search.map { "?\($0.searchTitle) \($0.query.mode) results=\(Set($0.targets.map(\.0)).count)/\($0.targets.count)" } ?? controller.panes.all.first { $0 === content }?.diff.map { "±\($0.tabTitle) \($0.summary)" } ?? "empty") [\(content.current.map { String(describing: type(of: $0)) } ?? "none")] shown=\(content.view.window != nil && !content.view.isHiddenOrHasHiddenAncestor) focus=\(focused) length=\(textView?.string.utf16.count ?? -1) caret=\(caret) y=\(Int(y)) of \(Int(textView?.enclosingScrollView?.documentView?.frame.height ?? 0)) wrap=\(Int(textView?.textContainer?.size.width ?? 0)) marks=\(textView.map(SearchHighlight.countHighlights) ?? -1) start=\((textView?.string.prefix(24)).map(String.init(describing:))?.debugDescription ?? "")")
         }

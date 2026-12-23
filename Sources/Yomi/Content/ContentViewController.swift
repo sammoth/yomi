@@ -224,7 +224,7 @@ final class ContentViewController: NSViewController {
         guard let url = fileURL, let folder = workspace.folder(of: url), let path = folder.relativePath(of: url), !path.isEmpty else { return nil }
         if let restoring, restoring.path == path, restoring.root == root(folder) { return restoring }
         let textView = isShowingNeovim ? nil : current.flatMap { SearchHighlight.findTextView(in: $0.view) }
-        var tab = SavedLayout.Tab(path: path, isNeovim: isShowingNeovim, place: textView.flatMap(SearchHighlight.place(in:)))
+        var tab = SavedLayout.Tab(path: path, isNeovim: isShowingNeovim, place: (current as? MarkdownEditorController)?.placeLeft ?? textView.flatMap(SearchHighlight.place(in:)))
         tab.root = root(folder)
         if let noteDiagram { tab.diagram = .init(fingerprint: noteDiagram.fingerprint, index: noteDiagram.index) }
         return tab
@@ -515,6 +515,7 @@ final class ContentViewController: NSViewController {
                responder.isDescendant(of: outgoing.view) {
                 window.makeFirstResponder(nil)
             }
+            outgoing.leavesScreen()
             outgoing.view.isHidden = true
             outgoing.visibilityChanged(false)
             if let neovim, outgoing === neovim {
@@ -533,6 +534,9 @@ final class ContentViewController: NSViewController {
         }
         emptyLabel.isHidden = controller != nil
     }
+
+    /// Another tab is selected in its pane, or it's moved.
+    func leavesScreen() { displayed?.leavesScreen() }
 
     /// Its tab was selected, or moved to another pane.
     func returnedToScreen() {

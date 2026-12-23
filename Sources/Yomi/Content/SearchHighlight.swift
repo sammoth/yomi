@@ -107,8 +107,9 @@ enum SearchHighlight {
         if document === textView, rect.maxY + scrollView.contentView.bounds.height > textView.frame.height {
             textView.sizeToFit()
         }
-        let inDocument = textView.convert(rect, to: document)
         let clip = scrollView.contentView
+        measure(textView, toShow: textView.convert(rect, to: document).midY - clip.bounds.height * fraction)
+        let inDocument = textView.convert(rect, to: document)
         let y = max(0, min(inDocument.midY - clip.bounds.height * fraction, document.frame.height - clip.bounds.height))
         clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: y))
         scrollView.reflectScrolledClipView(clip)
@@ -147,11 +148,26 @@ enum SearchHighlight {
               clip.bounds.minY > 1 else { return nil }
         let top = textView.convert(NSPoint(x: clip.bounds.midX, y: clip.bounds.minY + 4), from: clip)
         let text = textView.string as NSString
-        let index = min(textView.characterIndexForInsertion(at: top), text.length)
+        let index = min(character(at: top, in: textView), text.length)
         var line = 0
         text.enumerateSubstrings(in: NSRange(location: 0, length: text.lineRange(for: NSRange(location: index, length: 0)).location),
                                  options: [.byLines, .substringNotRequired]) { _, _, _, _ in line += 1 }
         return .init(line: line, column: 0, fraction: 0.02)
+    }
+
+    /// The character at a point in the text view, also while that's hidden:
+    /// then AppKit says it's the last one, wherever the point is.
+    static func character(at point: NSPoint, in textView: NSTextView) -> Int {
+        guard textView.isHiddenOrHasHiddenAncestor, let layout = textView.textLayoutManager, let content = layout.textContentManager else {
+            return textView.characterIndexForInsertion(at: point)
+        }
+        let origin = textView.textContainerOrigin
+        let inText = CGPoint(x: point.x - origin.x, y: point.y - origin.y)
+        guard let fragment = layout.textLayoutFragment(for: inText) else { return inText.y <= 0 ? 0 : (textView.string as NSString).length }
+        let start = content.offset(from: content.documentRange.location, to: fragment.rangeInElement.location)
+        let y = inText.y - fragment.layoutFragmentFrame.minY
+        let line = fragment.textLineFragments.last { $0.typographicBounds.minY <= y }
+        return start + (line?.characterRange.location ?? 0)
     }
 
     /// Exactly how a note was left: what's selected, the character at the top
@@ -165,7 +181,7 @@ enum SearchHighlight {
     static func spot(in textView: NSTextView) -> Spot? {
         guard let clip = textView.enclosingScrollView?.contentView, let document = clip.documentView, clip.bounds.height > 0 else { return nil }
         let y = textView.convert(clip.bounds.origin, from: document).y
-        let top = textView.characterIndexForInsertion(at: NSPoint(x: textView.textContainerOrigin.x + 1, y: y + 1))
+        let top = character(at: NSPoint(x: textView.textContainerOrigin.x + 1, y: y + 1), in: textView)
         let line = lineRect(NSRange(location: top, length: 0), in: textView).map { textView.convert($0, to: document).minY } ?? clip.bounds.minY
         return Spot(selection: textView.selectedRange(), top: top, offset: line - clip.bounds.minY)
     }
@@ -181,9 +197,20 @@ enum SearchHighlight {
         let clip = scrollView.contentView
         if document === textView, rect.maxY + clip.bounds.height > textView.frame.height { textView.sizeToFit() }
         let insets = scrollView.contentInsets
+        measure(textView, toShow: textView.convert(rect, to: document).minY - spot.offset)
         let y = textView.convert(rect, to: document).minY - spot.offset
         clip.scroll(to: NSPoint(x: clip.bounds.minX, y: max(-insets.top, min(y, document.frame.height - clip.bounds.height))))
         scrollView.reflectScrolledClipView(clip)
+    }
+
+    /// The Markdown editor's document is as tall as TextKit guessed when it was
+    /// last measured, which after the note is styled out of sight can be far
+    /// too low. Measures it again if it's to be scrolled further than it goes.
+    static func measure(_ textView: NSTextView, toShow y: CGFloat) {
+        guard let clip = textView.enclosingScrollView?.contentView, let document = clip.documentView, document !== textView,
+              y > document.frame.height - clip.bounds.height + 0.5 else { return }
+        // The engine does when its viewport changes.
+        NotificationCenter.default.post(name: NSView.frameDidChangeNotification, object: clip)
     }
 
     /// Where a range's first line is in the text view, once everything up to

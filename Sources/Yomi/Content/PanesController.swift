@@ -1193,6 +1193,7 @@ private final class TabHostView: NSView {
         guard let view = content?.viewIfLoaded, view.superview === self else { return }
         // Typing mustn't go to a note that's out of sight.
         if let window, let focus = window.firstResponder as? NSView, focus.isDescendant(of: view) { window.makeFirstResponder(nil) }
+        content?.leavesScreen()
         Yomi.park(view, in: parking)
     }
 

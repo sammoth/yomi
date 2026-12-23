@@ -24,6 +24,8 @@ protocol NoteContentController: NSViewController {
     func whenReady(_ ready: @escaping @MainActor () -> Void)
     /// The pane put this controller's view on screen, or hid it.
     func visibilityChanged(_ visible: Bool)
+    /// About to be hidden, or its tab is.
+    func leavesScreen()
     /// Puts the caret at `caret` with its line at `fraction` of the visible
     /// height (coming back from Neovim to the same spot).
     func placeCaret(_ caret: TextCaret, atFraction fraction: Double)
@@ -40,6 +42,7 @@ extension NoteContentController {
     /// Views that load synchronously are ready straight away.
     func whenReady(_ ready: @escaping @MainActor () -> Void) { ready() }
     func visibilityChanged(_ visible: Bool) {}
+    func leavesScreen() {}
     func placeCaret(_ caret: TextCaret, atFraction fraction: Double) {}
     func close() { flush() }
     func focusEditor() {}

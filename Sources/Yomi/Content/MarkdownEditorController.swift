@@ -112,6 +112,8 @@ final class MarkdownEditorModel: ObservableObject, TextDocumentObserver {
         if next !== document {
             document?.removeObserver(self)
             document = next
+            diagrams.awaited.codes = []
+            diagrams.awaited.files = [:]
             next.addObserver(self)
         }
         rebuildConfiguration()
@@ -162,7 +164,7 @@ final class MarkdownEditorModel: ObservableObject, TextDocumentObserver {
     func workspaceDidChange() {
         let version = Self.servicesVersion(workspace.snapshot)
         if version != servicesVersion { rebuildConfiguration() }
-        if diagrams.isOutOfDate { onDiagramFilesChange?() }
+        if diagrams.noticeChangedFiles() { onDiagramFilesChange?() }
     }
     /// They're to be drawn again.
     var onDiagramFilesChange: (() -> Void)?
@@ -583,8 +585,19 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
               let rect = SearchHighlight.lineRect(NSRange(location: position.top, length: 0), in: textView, roughly: roughly) else { return }
         let y = textView.convert(rect, to: document).minY - position.topOffset
         guard abs(y - clip.bounds.minY) > 0.5 else { return }
+        if !roughly { SearchHighlight.measure(textView, toShow: y) }
         clip.scroll(to: NSPoint(x: clip.bounds.minX, y: max(-scroll.contentInsets.top, min(y, max(document.frame.height - clip.bounds.height, 0)))))
         scroll.reflectScrolledClipView(clip)
+    }
+
+    /// For tests: what's drawn at the top of the view, without laying out more.
+    var topText: String {
+        guard let textView = SearchHighlight.findTextView(in: view), let clip = textView.enclosingScrollView?.contentView, let layout = textView.textLayoutManager,
+              let content = layout.textContentManager else { return "" }
+        let y = textView.convert(clip.bounds.origin, from: clip.documentView).y - textView.textContainerOrigin.y + 1
+        guard let fragment = layout.textLayoutFragment(for: CGPoint(x: 1, y: y)) else { return "" }
+        let at = content.offset(from: content.documentRange.location, to: fragment.rangeInElement.location)
+        return "\(at) \(Int(fragment.layoutFragmentFrame.minY - y)) " + (textView.string as NSString).substring(with: NSRange(location: at, length: min(30, (textView.string as NSString).length - at))).debugDescription
     }
 
     // MARK: Diagrams
@@ -681,8 +694,9 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
     private func position() -> Position? {
         guard isViewLoaded, let textView = SearchHighlight.findTextView(in: view), let clip = textView.enclosingScrollView?.contentView,
               let document = clip.documentView else { return nil }
+        if let leftAt, view.isHiddenOrHasHiddenAncestor, leftAt.text == textView.string { return leftAt }
         let top = clip.bounds.origin
-        let index = textView.characterIndexForInsertion(at: NSPoint(x: textView.textContainerOrigin.x + 1, y: textView.convert(top, from: document).y + 1))
+        let index = SearchHighlight.character(at: NSPoint(x: textView.textContainerOrigin.x + 1, y: textView.convert(top, from: document).y + 1), in: textView)
         let y = SearchHighlight.lineRect(NSRange(location: index, length: 0), in: textView)
             .map { textView.convert($0, to: document).minY } ?? top.y
         return Position(text: textView.string, selection: textView.selectedRange(), top: index, topOffset: y - top.y)
@@ -701,6 +715,7 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
                   let rect = SearchHighlight.lineRect(top, in: textView) else { return }
             let clip = scroll.contentView
             let y = textView.convert(rect, to: document).minY - position.topOffset
+            SearchHighlight.measure(textView, toShow: y)
             clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: max(-scroll.contentInsets.top, min(y, document.frame.height - clip.bounds.height))))
             scroll.reflectScrolledClipView(clip)
             if ProcessInfo.processInfo.environment["YOMI_DEBUG"] != nil {
@@ -722,6 +737,7 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
     var fileURL: URL? { model.url }
     func load(_ url: URL) {
         positionToRestore = nil
+        leftAt = nil
         model.load(url)
     }
     func close() { model.close() }
@@ -733,6 +749,7 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
     /// most). Wiki-links show shorter than they're stored (`[[Name]]` for
     /// `[[Name|path]]`), so the part after `|` is ignored when comparing.
     func whenReady(_ ready: @escaping @MainActor () -> Void) {
+        leftAt = nil  // it's to go somewhere
         attemptReady(ready, tries: 0)
     }
 
@@ -757,11 +774,37 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
         return shown == stored || normalized(shown) == normalized(stored)
     }
 
+    /// What was at the top when the note went out of sight. If it's styled
+    /// again before it's back, TextKit guesses at its height, and when that's
+    /// too low the view is pushed up to where it thinks the note ends.
+    private var leftAt: Position? { didSet { if leftAt == nil { placeLeft = nil } } }
+    /// The same, to be remembered for the next launch.
+    private(set) var placeLeft: SavedLayout.Place?
+
+    func leavesScreen() {
+        guard resizing == nil, isViewLoaded, !view.isHiddenOrHasHiddenAncestor else { return }
+        leftAt = position()
+        placeLeft = SearchHighlight.findTextView(in: view).flatMap(SearchHighlight.place(in:))
+    }
+
+    private func returnToWhereItWasLeft() {
+        guard leftAt != nil else { return }
+        // Once it's laid out, and unless it's sent elsewhere first.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let position = self.leftAt, !self.view.isHiddenOrHasHiddenAncestor else { return }
+            self.leftAt = nil
+            guard self.resizing == nil, self.positionToRestore == nil, let textView = SearchHighlight.findTextView(in: self.view) else { return }
+            self.view.layoutSubtreeIfNeeded()
+            self.scroll(textView, to: position)
+        }
+    }
+
     /// Shown again: redraw, so highlights and spelling marks applied while
     /// hidden appear straight away.
     func visibilityChanged(_ visible: Bool) {
         guard visible, let textView = SearchHighlight.findTextView(in: view) else { return }
         SearchHighlight.redraw(textView)
+        if unplacedCaret == nil { returnToWhereItWasLeft() }
         if let waiting = unplacedCaret {
             unplacedCaret = nil
             // Once it's laid out.
@@ -817,7 +860,10 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
     /// A highlight-only refresh (the search updating) keeps a pending scroll.
     func reveal(line: Int?, pattern: SearchPattern, scroll: Bool) {
         highlighted = pattern
-        if scroll { pendingScroll = (line, true) }
+        if scroll {
+            pendingScroll = (line, true)
+            leftAt = nil
+        }
         revealGeneration += 1
         attemptReveal(pattern, generation: revealGeneration, tries: 0)
     }

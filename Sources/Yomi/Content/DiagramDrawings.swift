@@ -221,11 +221,17 @@ struct NoteDiagrams: CodeBlockRenderer {
         }
     }
 
-    /// Whether an embedded file isn't what was drawn any more.
+    /// Whether an embedded file isn't what was drawn any more. Says so once.
     @MainActor
-    var isOutOfDate: Bool {
-        awaited.files.contains { path, code in
+    func noticeChangedFiles() -> Bool {
+        let changed = awaited.files.filter { path, code in
             (try? String(contentsOfFile: path, encoding: .utf8)).map { $0 != code } ?? false
         }
+        // Asked for again when the note is styled, if it still embeds them.
+        for (path, code) in changed {
+            awaited.files[path] = nil
+            if let now = try? String(contentsOfFile: path, encoding: .utf8) { DiagramDrawings.shared.changed(code, to: now) }
+        }
+        return !changed.isEmpty
     }
 }
