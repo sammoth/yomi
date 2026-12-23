@@ -22,6 +22,8 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
     /// The active tab changed, or what it shows did.
     var onChange: (() -> Void)?
     var onLeftNote: (() -> Void)?
+    /// Something `layout` saves changed: tabs, panes or their sizes.
+    var onLayoutChange: (() -> Void)?
 
     private var reportedActive: ContentViewController?
     /// Set while the change comes from the app, so keyboard focus stays put.
@@ -249,6 +251,73 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
         if let tab = tab(of: active) { bonsplit.splitPane(orientation: orientation, movingTab: tab, insertFirst: false) }
     }
 
+    // MARK: Saving the layout
+
+    /// Set while the panes are being rebuilt, half done.
+    private var isRestoring = false
+
+    func isActive(_ content: ContentViewController) -> Bool { content === active }
+
+    /// The panes and tabs, to open again later. Nil with no files open.
+    func layout(in root: URL) -> SavedLayout? {
+        func saved(_ node: ExternalTreeNode) -> SavedLayout? {
+            switch node {
+            case .split(let split):
+                guard let first = saved(split.first) else { return saved(split.second) }
+                guard let second = saved(split.second) else { return first }
+                return .split(.init(isStacked: split.orientation == "vertical", position: split.dividerPosition, first: first, second: second))
+            case .pane(let node):
+                guard let pane = bonsplit.allPaneIds.first(where: { $0.id.uuidString == node.id }) else { return nil }
+                var tabs: [SavedLayout.Tab] = []
+                var selected = 0
+                for id in bonsplit.tabIds(inPane: pane) {
+                    if id == selectedTab(in: pane) { selected = tabs.count }
+                    if let tab = content(for: id).saved(in: root) { tabs.append(tab) }
+                }
+                guard !tabs.isEmpty else { return nil }
+                return .pane(.init(tabs: tabs, selected: min(selected, tabs.count - 1), isFocused: pane == bonsplit.focusedPaneId))
+            }
+        }
+        return saved(bonsplit.treeSnapshot())
+    }
+
+    /// Opens the panes and tabs of `layout` in place of a single empty tab.
+    func restore(_ layout: SavedLayout, in root: URL) {
+        let existing = { (tab: SavedLayout.Tab) in FileManager.default.fileExists(atPath: root.appendingPathComponent(tab.path).path) }
+        guard tabCount == 1, active.isEmpty, let layout = layout.filtered(existing) else { return }
+        isRestoring = true
+        var focused: PaneID?
+        func build(_ node: SavedLayout, in pane: PaneID) {
+            switch node {
+            case .split(let split):
+                guard let second = bonsplit.splitPane(pane, orientation: split.isStacked ? .vertical : .horizontal,
+                                                      initialDividerPosition: split.position) else { return build(split.first, in: pane) }
+                build(split.first, in: pane)
+                build(split.second, in: second)
+            case .pane(let saved):
+                let empty = bonsplit.tabIds(inPane: pane)
+                let tabs = saved.tabs.compactMap { tab -> TabID? in
+                    guard let id = bonsplit.createTab(title: "", inPane: pane) else { return nil }
+                    content(for: id).restore(tab, in: root)
+                    return id
+                }
+                for tab in empty {
+                    bonsplit.closeTab(tab)
+                    contents.removeValue(forKey: tab)?.viewIfLoaded?.removeFromSuperview()
+                }
+                if tabs.indices.contains(saved.selected) { bonsplit.selectTab(tabs[saved.selected]) }
+                if saved.isFocused { focused = pane }
+            }
+        }
+        build(layout, in: bonsplit.allPaneIds[0])
+        if let focused { bonsplit.focusPane(focused) }
+        isRestoring = false
+        sync()
+        focusActiveTab()
+    }
+
+    func splitTabBar(_ controller: BonsplitController, didChangeGeometry snapshot: LayoutSnapshot) { onLayoutChange?() }
+
     // MARK: Files
 
     func flush() { workspace.flushDocuments() }
@@ -385,6 +454,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
     /// Brings everything else in line with Bonsplit's tabs and panes: drops
     /// closed tabs' contents, titles tabs, and reports the active tab.
     private func sync() {
+        if isRestoring { return }
         let tabs = Set(bonsplit.allTabIds)
         guard !tabs.isEmpty else {
             // The last tab was closed from its own close button.
@@ -413,6 +483,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
             if !keepsKeyboardFocus || focus.map { $0.isDescendant(of: view) } == true { focusActiveTab() }
         }
         updateFocusBorder()
+        onLayoutChange?()
         onChange?()
     }
 
@@ -444,6 +515,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
     func splitTabBar(_ controller: BonsplitController, didFocusPane pane: PaneID) { sync() }
 
     func splitTabBar(_ controller: BonsplitController, didSplitPane originalPane: PaneID, newPane: PaneID, orientation: SplitOrientation) {
+        if isRestoring { return }
         // A new pane starts on the note it was split from. So does the old
         // one when its only tab was dragged out to make the new pane.
         func fill(_ pane: PaneID, from other: PaneID) {

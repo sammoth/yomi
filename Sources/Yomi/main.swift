@@ -1,5 +1,6 @@
 import AppKit
 import WebKit
+import YomiCore
 import GhosttyUI
 
 // Normal launch: `Yomi [folder]`.
@@ -352,6 +353,7 @@ final class OffscreenWindow: NSWindow {
 ///   split right|down, tab next|previous, pane left|right|above|below
 ///   dragout right|down (the tab, to its pane's edge), close, blank (new empty tab), focus (the editor), nvim (⌘E)
 ///   caret <line>:<column>, type <text>, undo, redo, keys <text> (into Neovim)
+///   relaunch [layout]          save the layout, close everything, restore it (or the JSON given)
 ///   press <key>                such as cmd+opt+left, return, cmd+p
 ///   click <x>,<y>              what's at a point (from the top left), and a click there
 ///   finder|side <x>,<y>|<path> a file dropped at a point, from Finder or from the sidebar
@@ -414,6 +416,22 @@ struct PaneScript {
                     controller.perform(action, with: item)
                 } else if !window.performKeyEquivalent(with: event) { NSLog("Yomi do: \(argument) not taken") }
             }
+        case "relaunch":
+            // Closes everything and puts it back, as quitting and opening does.
+            let defaults = MemoryDefaults()
+            controller.layoutDefaults = defaults
+            controller.saveLayout()
+            let root = controller.workspace.root!
+            if !argument.isEmpty { defaults.values["layouts"] = [root.path: Data(argument.utf8)] }
+            let saved = (defaults.values["layouts"] as? [String: Data])?[root.path]
+            NSLog("Yomi do: layout \(saved.flatMap { String(data: $0, encoding: .utf8) } ?? "none")")
+            controller.layoutDefaults = nil
+            controller.rootDidChange()
+            controller.layoutDefaults = defaults
+            let start = Date()
+            controller.restoreLayout()
+            NSLog("Yomi do: restored in \(Int(Date().timeIntervalSince(start) * 1000)) ms")
+            controller.layoutDefaults = nil
         case "blank": controller.newTab(nil)
         case "focus": controller.content.focusCurrentEditor()
         case "nvim": controller.toggleNeovim(nil)
@@ -478,6 +496,13 @@ struct PaneScript {
         NSLog("Yomi do:   keyboard=\(window.firstResponder.map { String(describing: type(of: $0)) } ?? "none") border=\(panes.all.filter(\.showsFocus).compactMap { $0.fileURL?.lastPathComponent })")
         NSLog("Yomi do:   panes=\(panes.paneCount) tabs=\(panes.tabCount) title=\(window.title) sidebar=\(controller.sidebar.list.selectedEntry?.relativePath ?? "none") nvims idle=\(panes.neovims.idle.count)")
     }
+}
+
+/// Settings kept in memory, so tests leave the real ones alone.
+private final class MemoryDefaults: UserDefaults {
+    var values: [String: Any] = [:]
+    override func dictionary(forKey key: String) -> [String: Any]? { values[key] as? [String: Any] }
+    override func set(_ value: Any?, forKey key: String) { values[key] = value }
 }
 
 /// A file being dragged, for PaneScript.

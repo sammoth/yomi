@@ -7,6 +7,8 @@ protocol ContentHost: AnyObject {
     /// The sidebar's search, highlighted in every note.
     var searchTerms: [String] { get }
     var neovims: NeovimPool { get }
+    /// It's the tab that has keyboard focus, or would.
+    func isActive(_ content: ContentViewController) -> Bool
     /// The tab shows something else: another file, Neovim, results, nothing.
     func contentChanged(_ content: ContentViewController)
     /// A note was closed or replaced: a good moment to commit its edits.
@@ -111,8 +113,6 @@ final class ContentViewController: NSViewController {
         !isShowingResults && current?.fileURL?.standardizedFileURL.path == url.standardizedFileURL.path
     }
 
-    /// Focuses the current editor now if it's on screen, else when it is
-    /// (a hidden view can't take focus). Opening anything else cancels it.
     /// Draws the border that says typing goes to this pane.
     var showsFocus = false {
         didSet {
@@ -123,11 +123,45 @@ final class ContentViewController: NSViewController {
     }
     private lazy var focusBorder = FocusBorderView()
 
+    /// Focuses the current editor now if it's on screen, else when it is
+    /// (a hidden view can't take focus). Opening anything else cancels it.
     func focusCurrentEditor() {
         if let current, current === displayed {
             current.focusEditor()
         } else {
             focusWhenDisplayed = true
+        }
+    }
+
+    // MARK: Saving the layout
+
+    /// What to do once a tab from the last session is first shown: go to
+    /// its place, or into Neovim. Not before: it may not be shown at all.
+    private var restoring: SavedLayout.Tab?
+
+    /// This tab, to open again later. Nil without a file.
+    func saved(in root: URL) -> SavedLayout.Tab? {
+        guard let url = fileURL, workspace.contains(url) else { return nil }
+        let path = MarkdownLink.relativePath(of: url, from: root)
+        if let restoring, restoring.path == path { return restoring }
+        let textView = isShowingResults || isShowingNeovim ? nil : current.flatMap { SearchHighlight.findTextView(in: $0.view) }
+        return .init(path: path, isNeovim: isShowingNeovim, place: textView.flatMap(SearchHighlight.place(in:)))
+    }
+
+    func restore(_ tab: SavedLayout.Tab, in root: URL) {
+        open(root.appendingPathComponent(tab.path))
+        restoring = tab
+    }
+
+    private func finishRestoring() {
+        guard let tab = restoring, let root = workspace.root else { return }
+        restoring = nil
+        guard let url = fileURL, MarkdownLink.relativePath(of: url, from: root) == tab.path else { return }
+        if tab.isNeovim {
+            if !isShowingNeovim { enterNeovim(atCaret: false, focus: host?.isActive(self) ?? false) }
+        } else if let place = tab.place {
+            view.layoutSubtreeIfNeeded()
+            current?.placeCaret(TextCaret(line: place.line, byteColumn: place.column), atFraction: place.fraction)
         }
     }
 
@@ -289,7 +323,11 @@ final class ContentViewController: NSViewController {
     }
 
     /// Its tab was selected, or moved to another pane.
-    func returnedToScreen() { displayed?.visibilityChanged(true) }
+    func returnedToScreen() {
+        displayed?.visibilityChanged(true)
+        // Once it has its size.
+        if restoring != nil { DispatchQueue.main.async { MainActor.assumeIsolated { self.finishRestoring() } } }
+    }
 
     @objc private func workspaceDidChange() {
         for case let markdown as MarkdownEditorController in children { markdown.model.workspaceDidChange() }
@@ -324,12 +362,12 @@ final class ContentViewController: NSViewController {
         if isShowingNeovim { leaveNeovim() } else { enterNeovim() }
     }
 
-    private func enterNeovim() {
+    private func enterNeovim(atCaret: Bool = true, focus: Bool = true) {
         guard let root = workspace.root, let host else { return }
         current?.flush()
         let url = fileURL
         // Read before the editor is swapped out: Neovim opens at the same spot.
-        let caret = isShowingResults ? nil : current?.caret
+        let caret = isShowingResults || !atCaret ? nil : current?.caret
         let controller = neovim ?? host.neovims.take()
         neovim = controller
         onNeovimGone = []
@@ -337,7 +375,7 @@ final class ContentViewController: NSViewController {
         controller.fileURL = nil
         show(controller)
         if let url {
-            editInNeovim(url, line: nil, caret: caret, focus: true)
+            editInNeovim(url, line: nil, caret: caret, focus: focus)
         } else {
             if !controller.session.isRunning { controller.session.start(in: root, file: nil) }
             controller.focus()

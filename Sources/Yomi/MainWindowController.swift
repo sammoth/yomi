@@ -70,6 +70,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         sidebar.onSearch = { [weak self] terms, hits in self?.searchChanged(terms, hits) }
         sidebar.onShowAllResults = { [weak self] in self?.showSearchResults(nil) }
         panes.onChange = { [weak self] in self?.activeTabChanged() }
+        panes.onLayoutChange = { [weak self] in self?.layoutChanged() }
         panes.onLeftNote = { [weak self] in self?.git.commitNow() }
         NotificationCenter.default.addObserver(self, selector: #selector(workspaceDidChange),
                                                name: Workspace.didChange, object: workspace)
@@ -145,6 +146,38 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     var neovim: NeovimController? { content.neovim ?? panes.neovims.idle.last }
 
     @objc func toggleNeovim(_ sender: Any?) { panes.toggleNeovim() }
+
+    // MARK: Layout
+
+    /// Where to keep the panes and tabs for the next launch; nil doesn't.
+    var layoutDefaults: UserDefaults?
+    private var layoutTimer: Timer?
+    private static let layoutsKey = "layouts"
+
+    /// Saves soon, once for many changes together.
+    private func layoutChanged() {
+        guard layoutDefaults != nil else { return }
+        layoutTimer?.invalidate()
+        layoutTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.saveLayout() }
+        }
+    }
+
+    /// Each notes folder has its own.
+    func saveLayout() {
+        layoutTimer?.invalidate()
+        guard let layoutDefaults, let root = workspace.root else { return }
+        var layouts = layoutDefaults.dictionary(forKey: Self.layoutsKey) ?? [:]
+        layouts[root.path] = panes.layout(in: root).flatMap { try? JSONEncoder().encode($0) }
+        layoutDefaults.set(layouts, forKey: Self.layoutsKey)
+    }
+
+    func restoreLayout() {
+        guard let root = workspace.root,
+              let data = layoutDefaults?.dictionary(forKey: Self.layoutsKey)?[root.path] as? Data,
+              let layout = try? JSONDecoder().decode(SavedLayout.self, from: data) else { return }
+        panes.restore(layout, in: root)
+    }
 
     func rootDidChange() {
         panes.closeAll()

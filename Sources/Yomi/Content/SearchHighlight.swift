@@ -84,9 +84,39 @@ enum SearchHighlight {
     /// 1 bottom); nil if it's scrolled out of sight.
     static func visibleCaretFraction(in textView: NSTextView) -> Double? {
         guard let clip = textView.enclosingScrollView?.contentView, let document = clip.documentView,
-              let rect = lineRect(NSRange(location: textView.selectedRange().location, length: 0), in: textView) else { return nil }
+              let rect = caretLineRect(in: textView) else { return nil }
         let y = textView.convert(rect, to: document).midY - clip.bounds.minY
         return y >= 0 && y <= clip.bounds.height ? y / clip.bounds.height : nil
+    }
+
+    private static func caretLineRect(in textView: NSTextView) -> NSRect? {
+        let location = textView.selectedRange().location
+        let text = textView.string as NSString
+        if let rect = lineRect(NSRange(location: location, length: 0), in: textView) { return rect }
+        // Nothing is laid out after the last character: the caret is on its
+        // line, or below it after a line break.
+        guard location == text.length, location > 0,
+              let last = lineRect(NSRange(location: location - 1, length: 0), in: textView) else { return nil }
+        return text.character(at: location - 1) == 0x0A ? last.offsetBy(dx: 0, dy: last.height) : last
+    }
+
+    /// The caret and its height in the view, or if it's out of sight the
+    /// line at the top: where to go to see the same part of the note again.
+    /// Nil at the start of the note, where it opens anyway.
+    static func place(in textView: NSTextView) -> SavedLayout.Place? {
+        if let fraction = visibleCaretFraction(in: textView) {
+            let caret = TextCaret.of(textView)
+            return .init(line: caret.line, column: caret.byteColumn, fraction: fraction)
+        }
+        guard textView.window != nil, let clip = textView.enclosingScrollView?.contentView, clip.bounds.height > 0,
+              clip.bounds.minY > 1 else { return nil }
+        let top = textView.convert(NSPoint(x: clip.bounds.midX, y: clip.bounds.minY + 4), from: clip)
+        let text = textView.string as NSString
+        let index = min(textView.characterIndexForInsertion(at: top), text.length)
+        var line = 0
+        text.enumerateSubstrings(in: NSRange(location: 0, length: text.lineRange(for: NSRange(location: index, length: 0)).location),
+                                 options: [.byLines, .substringNotRequired]) { _, _, _, _ in line += 1 }
+        return .init(line: line, column: 0, fraction: 0.02)
     }
 
     /// Where a range's first line is in the text view, once everything up to

@@ -1,0 +1,32 @@
+import Foundation
+import Testing
+@testable import YomiCore
+
+@Suite struct SavedLayoutTests {
+    private func pane(_ paths: String..., selected: Int = 0, focused: Bool = false) -> SavedLayout {
+        .pane(.init(tabs: paths.map { .init(path: $0) }, selected: selected, isFocused: focused))
+    }
+    private func split(_ first: SavedLayout, _ second: SavedLayout) -> SavedLayout {
+        .split(.init(isStacked: false, position: 0.3, first: first, second: second))
+    }
+
+    @Test func survivesSaving() throws {
+        var layout = split(pane("a.md", "Work/b.md", selected: 1), split(pane("c.pdf"), pane("d.txt", focused: true)))
+        #expect(try JSONDecoder().decode(SavedLayout.self, from: JSONEncoder().encode(layout)) == layout)
+        layout = .pane(.init(tabs: [.init(path: "a.md", isNeovim: true, place: .init(line: 3, column: 4, fraction: 0.5))], selected: 0, isFocused: true))
+        #expect(try JSONDecoder().decode(SavedLayout.self, from: JSONEncoder().encode(layout)) == layout)
+    }
+
+    @Test func missingFilesGo() {
+        let layout = split(pane("gone.md"), split(pane("a.md"), pane("gone.md", "b.md", "c.md", selected: 1)))
+        #expect(layout.filtered { $0.path != "gone.md" } == split(pane("a.md"), pane("b.md", "c.md", selected: 0)))
+        #expect(layout.filtered { _ in false } == nil)
+    }
+
+    @Test func theNextTabTakesAMissingOnesPlace() {
+        let keep = { (tab: SavedLayout.Tab) in tab.path != "gone" }
+        #expect(pane("a", "gone", "b", selected: 1).filtered(keep) == pane("a", "b", selected: 1))
+        #expect(pane("a", "b", "gone", selected: 2).filtered(keep) == pane("a", "b", selected: 1))
+        #expect(pane("a", "b", "gone", selected: 0).filtered(keep) == pane("a", "b", selected: 0))
+    }
+}

@@ -20,11 +20,13 @@ final class AppDelegate: GhosttyUI.AppDelegate {
 
         let controller = MainWindowController(workspace: workspace)
         windowController = controller
+        controller.layoutDefaults = .standard
         controller.showWindow(nil)
         NSApp.activate()
 
         if let root = initialRoot ?? Workspace.lastRoot {
             workspace.open(root: root)
+            controller.restoreLayout()
         } else {
             openFolder(nil)
         }
@@ -33,10 +35,14 @@ final class AppDelegate: GhosttyUI.AppDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationWillResignActive(_ notification: Notification) {
+        windowController?.saveLayout()
         workspace.flushDocuments()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        // Before Neovim quits, which changes its tabs.
+        windowController?.saveLayout()
+        windowController?.layoutDefaults = nil
         workspace.flushDocuments()
         // Neovim saves its buffers first, so the final commit includes them.
         windowController?.panes.neovims.stopAll()
@@ -66,8 +72,10 @@ final class AppDelegate: GhosttyUI.AppDelegate {
 
     func open(root: URL) {
         workspace.flushDocuments()
+        windowController?.saveLayout()
         windowController?.rootDidChange()
         workspace.open(root: root)
+        windowController?.restoreLayout()
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
