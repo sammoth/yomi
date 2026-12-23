@@ -97,6 +97,9 @@ final class AutoCommitter {
                 self.isLooking = false
                 self.repository = found
                 self.refreshState()
+                // What was changed while it wasn't open, before it mixes with
+                // the first edit.
+                self.commitNow()
             }
         }
     }
