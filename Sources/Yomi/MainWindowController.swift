@@ -336,8 +336,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             window.title = search.pattern.isEmpty ? search.searchTitle : "Search: \(search.searchTitle)"
             window.subtitle = rootName
         } else if let diff = content.diff {
-            window.title = diff.tabTitle
-            window.subtitle = workspace.folder(of: diff.folder)?.name ?? ""
+            window.title = diff.name
+            window.subtitle = [workspace.folder(of: diff.folder)?.name, diff.version].compactMap { $0 }.joined(separator: "  ·  ")
         } else if let url = content.current?.fileURL {
             window.title = url.lastPathComponent
             let entry = workspace.entry(for: url)

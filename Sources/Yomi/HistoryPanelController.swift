@@ -485,6 +485,7 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
         // are still there to see.
         let last = rows.lazy.compactMap { row -> String? in if case .entry(let entry) = row.kind { entry.id } else { nil } }.first
         let title: String, detail: String, compared: [Comparison.File]
+        var date: Date?
         switch row.kind {
         case .day: return
         case .uncommitted(let changes):
@@ -493,12 +494,13 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
             let (newest, oldest) = (entry.commits[0], entry.commits.last!)
             title = entry.commits.count > 1 ? "\(newest.subject) (\(entry.commits.count) commits)" : newest.subject
             detail = when(newest)
+            date = newest.date
             compared = entry.commits.count > 1 ? files(newest.changes, from: oldest.id + "^", to: newest.id) : files(newest)
-        case .commit(let commit): (title, detail, compared) = (commit.subject, when(commit), files(commit))
-        case .file(let change, let commit?): (title, detail, compared) = (commit.subject, when(commit), files([change], from: commit.id + "^", to: commit.id))
+        case .commit(let commit): (title, detail, date, compared) = (commit.subject, when(commit), commit.date, files(commit))
+        case .file(let change, let commit?): (title, detail, date, compared) = (commit.subject, when(commit), commit.date, files([change], from: commit.id + "^", to: commit.id))
         case .file(let change, nil): (title, detail, compared) = ("Latest changes", "", files([change], from: last, to: nil))
         }
-        onOpen?(.init(repository: repository, title: title, detail: detail, files: compared), inNewTab)
+        onOpen?(.init(repository: repository, title: title, detail: detail, date: date, files: compared), inNewTab)
     }
 
     /// For tests.

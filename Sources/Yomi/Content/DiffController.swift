@@ -18,6 +18,8 @@ struct Comparison: Equatable {
     let repository: GitRepository
     let title: String
     let detail: String
+    /// Of the later version; nil if it isn't committed.
+    let date: Date?
     let files: [File]
 
     static func == (a: Comparison, b: Comparison) -> Bool {
@@ -43,10 +45,27 @@ final class DiffController: NSViewController, NoteContentController, WKNavigatio
     private(set) var comparison: Comparison?
     /// The notes folder.
     var folder: URL { comparison?.repository.notesRoot ?? URL(fileURLWithPath: "/") }
-    var tabTitle: String {
+    /// The file, or what was done to several.
+    var name: String {
         guard let comparison else { return "History" }
         guard comparison.files.count == 1 else { return comparison.title }
         return (Comparison.shownPath(comparison.files[0].path) as NSString).lastPathComponent
+    }
+    /// Which of its versions: "22 Dec 14:40", or that it isn't committed.
+    var version: String? {
+        guard let comparison else { return nil }
+        guard let date = comparison.date else { return comparison.files.count == 1 ? comparison.title : nil }
+        var day = Date.FormatStyle.dateTime.day().month(.abbreviated)
+        if !Calendar.current.isDate(date, equalTo: .now, toGranularity: .year) { day = day.year() }
+        return date.formatted(day) + " " + date.formatted(date: .omitted, time: .shortened)
+    }
+    /// Others of the same file can be open too, so it's the name that's cut
+    /// short if they don't both fit.
+    var tabTitle: String {
+        guard let version else { return name }
+        let room = max(8, 30 - version.count)
+        let short = name.count <= room ? name : name.prefix(room - room / 3 - 1) + "\u{2026}" + name.suffix(room / 3)
+        return "\(short) · \(version)"
     }
 
     private let workspace: Workspace
