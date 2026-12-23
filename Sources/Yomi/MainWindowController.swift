@@ -509,6 +509,18 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         MarkdownDisplay.shared.fontSize = EdmundTypography.fontSize
     }
 
+    // MARK: Links to passages
+
+    @objc func copyLinkToSelection(_ sender: Any?) { copyPassage { $0.link(path: $1) } }
+    @objc func copyAsQuote(_ sender: Any?) { copyPassage { $0.quote(path: $1) } }
+
+    private func copyPassage(_ markdown: (Passage, String) -> String) {
+        guard let passage = content.passage else { return }
+        let path = workspace.snapshot.flatMap { NoteLinks.path(to: passage.url, in: $0) } ?? passage.url.lastPathComponent
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(markdown(passage, path), forType: .string)
+    }
+
     // MARK: Git
 
     @objc func commitChangesNow(_ sender: Any?) {
@@ -605,6 +617,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         case #selector(toggleNeovim(_:)):
             item.state = content.isShowingNeovim ? .on : .off
             return !workspace.folders.isEmpty && content.search == nil && content.diff == nil
+        case #selector(copyLinkToSelection(_:)), #selector(copyAsQuote(_:)):
+            return content.hasPassage
         case #selector(commitChangesNow(_:)):
             return committer?.isRepository ?? false
         case #selector(pullChanges(_:)), #selector(pushChanges(_:)), #selector(syncChanges(_:)):

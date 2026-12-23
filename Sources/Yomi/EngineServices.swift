@@ -10,20 +10,26 @@ struct WorkspaceWikiLinkResolver: WikiLinkResolver {
     private let version: Int
     /// Folder of the open note, relative to the root (`""` at the root).
     private let noteFolder: String
+    /// Its id.
+    private let note: String?
 
     /// `root` is the notes folder of the note with the links.
-    init(snapshot: LibrarySnapshot?, root: URL?, noteFolder: String, version: Int) {
+    init(snapshot: LibrarySnapshot?, root: URL?, noteFolder: String, note: URL?, version: Int) {
         links = NoteLinks(snapshot: snapshot, root: root)
         self.noteFolder = noteFolder
+        self.note = note.flatMap { [links] in links.id(forPath: NotesFolder.resolved($0).path) }
         self.version = version
     }
 
     func resolve(displayName: String, range: NSRange) -> WikiLinkResolution? {
-        links.id(for: displayName, from: noteFolder).map { WikiLinkResolution(id: $0, exists: true) }
+        links.target(of: displayName, from: noteFolder, note: note).map { WikiLinkResolution(id: $0.id + ($0.fragment.map { "#" + $0 } ?? ""), exists: true) }
     }
 
-    /// The file a link goes to.
-    func target(of link: String) -> URL? { links.id(for: link, from: noteFolder).flatMap(links.url(forID:)) }
+    /// The file a link goes to, and where in it.
+    func target(of link: String) -> (url: URL, place: NotePlace?)? {
+        guard let target = links.target(of: link, from: noteFolder, note: note), let url = links.url(forID: target.id) else { return nil }
+        return (url, target.fragment.flatMap { NotePlace(fragment: $0, isEscaped: false) })
+    }
 
     /// The file the path in `[text](path)` goes to.
     func target(ofDestination destination: String) -> URL? { links.url(forDestination: destination, from: noteFolder) }

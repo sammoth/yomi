@@ -24,11 +24,14 @@ public struct NoteLinks: Sendable {
     /// Full path → id
     private var ids: [String: String] = [:]
     private let rootPath: String?
+    /// Name and path of each notes folder, the notes' own first.
+    private var folders: [(name: String, path: String)] = []
 
     /// `root` is the notes folder of the notes with the links.
     public init(snapshot: LibrarySnapshot?, root: URL?) {
         rootPath = root?.path
         let folders = snapshot?.folders ?? []
+        self.folders = (folders.filter { $0.content.root == root } + folders.filter { $0.content.root != root }).map { ($0.name, $0.content.root.path) }
         for folder in folders where folder.content.root == root { add(folder.content.entries, prefix: "") }
         for folder in folders where folder.content.root != root { add(folder.content.entries, prefix: folder.name + "/") }
     }
@@ -66,18 +69,47 @@ public struct NoteLinks: Sendable {
         return nearby ?? notes[key] ?? (key.hasSuffix(".rtf") ? id(for: key + "d", from: folder.isEmpty ? "" : String(folder.dropLast())) : nil)
     }
 
+    /// The id of the file that `[[name]]` or `[[name#place]]` goes to, and
+    /// what's after the `#`. `[[#place]]` is in the note itself, whose id is `note`.
+    public func target(of name: String, from folder: String, note: String? = nil) -> (id: String, fragment: String?)? {
+        if let id = id(for: name, from: folder) { return (id, nil) }
+        // Names can have a `#` too.
+        var rest = name[...]
+        while let hash = rest.lastIndex(of: "#") {
+            rest = name[..<hash]
+            let fragment = String(name[name.index(after: hash)...])
+            if rest.allSatisfy(\.isWhitespace) { return note.map { ($0, fragment) } }
+            if let id = id(for: String(rest), from: folder) { return (id, fragment) }
+        }
+        return nil
+    }
+
     /// The file that the path of `[text](path)` or `![text](path)` goes to,
     /// from a note in `folder`. Looked for beside the note, then from the
-    /// notes folder.
+    /// notes folder, then from all of them, with or without their name.
     public func url(forDestination destination: String, isImage: Bool = false, from folder: String) -> URL? {
         guard let rootPath, !destination.hasPrefix("#"), !destination.hasPrefix("//"), !MarkdownLink.hasScheme(destination) else { return nil }
         let path = String(destination.prefix { $0 != "#" && $0 != "?" })
         let decoded = path.removingPercentEncoding ?? path
         guard !decoded.isEmpty else { return nil }
-        let places = decoded.hasPrefix("/") ? [decoded, rootPath + decoded] : [rootPath + "/" + folder + "/" + decoded, rootPath + "/" + decoded]
+        var places = decoded.hasPrefix("/") ? [decoded, rootPath + decoded] : [rootPath + "/" + folder + "/" + decoded, rootPath + "/" + decoded]
+        for folder in folders where decoded.hasPrefix(folder.name + "/") { places.append(folder.path + decoded.dropFirst(folder.name.count)) }
+        for folder in folders { places.append(folder.path + "/" + decoded) }
         for place in places { if let id = ids[Self.normalized(place)] { return urls[id] } }
         // Images are found by name, wherever they are.
         return isImage ? id(for: (decoded as NSString).lastPathComponent, from: folder).flatMap { urls[$0] } : nil
+    }
+
+    /// The path to write in `[text](path)` when it isn't known which note it's
+    /// for: from the notes folder, with its name if that could be another file.
+    public static func path(to file: URL, in snapshot: LibrarySnapshot) -> String? {
+        for folder in snapshot.folders {
+            guard let entry = folder.content.entries.first(where: { $0.url == file || $0.id == file.path }) else { continue }
+            let path = entry.relativePath
+            let isShared = snapshot.entries.contains { $0.id != entry.id && ($0.relativePath == path || $0.relativePath.hasSuffix("/" + path)) }
+            return isShared ? folder.name + "/" + path : path
+        }
+        return nil
     }
 
     /// Without `.` and `..`. Foundation's own also changes `/private`.

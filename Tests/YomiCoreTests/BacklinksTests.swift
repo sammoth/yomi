@@ -75,6 +75,25 @@ import Testing
         #expect(["https://Plan.md", "mailto:a@example.com", "#Goals", "Gone.md", "example.com"].allSatisfy { path($0, "") == nil })
     }
 
+    @Test func placesInNotes() {
+        let library = LibrarySnapshot([folder(["Plan.md": "", "C# tips.md": "", "Sub/Plan.md": "", "Sub/A.md": ""]), folder("Work", ["Plan.md": "", "W.md": ""])])
+        let links = NoteLinks(snapshot: library, root: URL(fileURLWithPath: "/n/Home", isDirectory: true))
+        func target(_ name: String) -> String? { links.target(of: name, from: "Sub", note: "Sub/A.md").map { $0.id + " " + ($0.fragment ?? "-") } }
+        #expect(target("Plan#Goals") == "Sub/Plan.md Goals")
+        #expect(target("Plan.md#One#Two") == "Sub/Plan.md One#Two")
+        #expect(target("C# tips") == "C# tips.md -")
+        #expect(target("C# tips#C# 9") == "C# tips.md C# 9")
+        #expect(target("#Goals") == "Sub/A.md Goals")
+        #expect(target("Gone#Goals") == nil)
+        func path(_ file: String) -> String? { NoteLinks.path(to: URL(fileURLWithPath: file), in: library) }
+        #expect(path("/n/Home/Sub/A.md") == "Sub/A.md")
+        #expect(path("/n/Home/Plan.md") == "Home/Plan.md")
+        #expect(path("/n/Work/W.md") == "W.md")
+        for file in ["/n/Home/Plan.md", "/n/Home/Sub/Plan.md", "/n/Work/Plan.md", "/n/Work/W.md"] {
+            #expect(links.url(forDestination: path(file)!, from: "Sub")?.path == file)
+        }
+    }
+
     @Test func otherFilesAndFolders() {
         let home = folder("Home", ["attachments/photo.png": "", "A.md": "![[photo.png|200]]", "B.md": "![A photo](images/photo.png)", "C.md": "[[Work/Plan]] [[Budget]]"])
         let work = folder("Work", ["Plan.md": "", "Budget.md": "", "D.md": "[[Plan]]"])

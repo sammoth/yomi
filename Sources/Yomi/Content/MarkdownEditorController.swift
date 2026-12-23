@@ -164,11 +164,11 @@ final class MarkdownEditorModel: ObservableObject, TextDocumentObserver {
     private var links: WorkspaceWikiLinkResolver {
         let root = root ?? URL(fileURLWithPath: "/")
         return WorkspaceWikiLinkResolver(snapshot: workspace.snapshot, root: root, noteFolder: relativeFolder(of: url?.deletingLastPathComponent() ?? root, in: root),
-                                         version: servicesVersion)
+                                         note: url, version: servicesVersion)
     }
 
-    /// The file a `[[link]]` in this note goes to.
-    func target(ofLink link: String) -> URL? { links.target(of: link) }
+    /// The file a `[[link]]` in this note goes to, and where in it.
+    func target(ofLink link: String) -> (url: URL, place: NotePlace?)? { links.target(of: link) }
     /// The file `[text](path)` in this note goes to.
     func target(ofDestination destination: String) -> URL? { links.target(ofDestination: destination) }
 
@@ -306,6 +306,10 @@ struct MarkdownEditorView: View {
             parkingKey: "\(model.editorKey)-\(model.viewIdentity)",
             fileDrop: model.fileDrop,
             onLinkClick: { link in model.onOpenLink?(link) },
+            onBuildContextMenu: { menu, _ in
+                Passage.addItems(to: menu)
+                return menu
+            },
             onSpellCheckingPolicyChanged: { policy in model.spellingChangedInEditor(policy) }
         )
         .id(model.viewIdentity)
@@ -397,6 +401,7 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
         if isNew {
             endResizing()
             fitted = textView
+            PassageDrop.start(for: textView)
             imageWidth = Settings.columnWidth
         }
         guard abs(container.size.width - width) > 0.5 else { return }

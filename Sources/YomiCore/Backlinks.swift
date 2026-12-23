@@ -100,10 +100,7 @@ public struct Backlinks: Sendable, Equatable {
         case .wiki(let name, let end):
             // Yomi puts the path after the `|`; others put what to show.
             for link in [end, name].compactMap({ $0 }) {
-                let withoutPlace = link.firstIndex(of: "#").map { String(link[..<$0]) }
-                for link in [link, withoutPlace].compactMap({ $0 }) where !link.isEmpty {
-                    if let id = links.id(for: link, from: entry.folderPath) { return links.url(forID: id)?.path == target.id }
-                }
+                if let id = links.target(of: link, from: entry.folderPath)?.id { return links.url(forID: id)?.path == target.id }
             }
             return false
         case .path(let path, let isImage):

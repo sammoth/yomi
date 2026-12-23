@@ -54,6 +54,31 @@ enum SearchHighlight {
         return ranges.count
     }
 
+    /// Marks a range for a moment. `done` puts back what was highlighted before.
+    static func flash(_ range: NSRange, in textView: NSTextView, then done: @escaping @MainActor () -> Void) {
+        let length = (textView.string as NSString).length
+        func mark(_ alpha: CGFloat) {
+            // Its text changed.
+            guard (textView.string as NSString).length == length else { return }
+            let color = color.withAlphaComponent(color.alphaComponent * alpha)
+            if let layout = textView.textLayoutManager, let content = layout.textContentManager {
+                if let range = textRange(range, in: content) { layout.addRenderingAttribute(.backgroundColor, value: color, for: range) }
+            } else {
+                textView.layoutManager?.addTemporaryAttribute(.backgroundColor, value: color, forCharacterRange: range)
+            }
+            redraw(textView)
+        }
+        mark(1)
+        let hold = 1.5, steps = 6
+        for step in 1...steps {
+            DispatchQueue.main.asyncAfter(deadline: .now() + hold + Double(step) * 0.05) { [weak textView] in
+                MainActor.assumeIsolated {
+                    if textView == nil || step == steps { done() } else { mark(1 - CGFloat(step) / CGFloat(steps)) }
+                }
+            }
+        }
+    }
+
     /// Scrolls so the range's line sits mid-window. TextKit 2 lays text out
     /// lazily, so lay out up to the range first to get its real position.
     private static func center(_ range: NSRange, in textView: NSTextView) -> Bool {

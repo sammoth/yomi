@@ -22,7 +22,7 @@ protocol ContentHost: AnyObject {
     /// The user wants a file back as it was.
     func content(_ content: ContentViewController, restore file: Comparison.File, in repository: GitRepository)
     /// The user followed a link.
-    func content(_ content: ContentViewController, open url: URL, line: Int?)
+    func content(_ content: ContentViewController, open url: URL, at place: NotePlace?)
 }
 
 /// One tab: shows its file with the controller for that kind of file, or
@@ -58,7 +58,7 @@ final class ContentViewController: NSViewController {
     private lazy var richText = RichTextController(workspace: workspace)
     private lazy var web: WebController = {
         let controller = WebController(workspace: workspace)
-        controller.onOpenFile = { [weak self] url in self.map { $0.host?.content($0, open: url, line: nil) } }
+        controller.onOpenFile = { [weak self] url in self.map { $0.host?.content($0, open: url, at: nil) } }
         return controller
     }()
     private lazy var image = ImageController()
@@ -236,21 +236,65 @@ final class ContentViewController: NSViewController {
 
     /// Shows a file, in Neovim if that's what the tab is showing. While
     /// searching, terms are highlighted and it scrolls to `line` or the
-    /// first match. `search` is the search tab it was picked in, if any.
-    func open(_ url: URL, line: Int? = nil, from search: SearchResultsController? = nil) {
+    /// first match. `search` is the search tab it was picked in, if any, and
+    /// `place` is where a link goes.
+    func open(_ url: URL, line: Int? = nil, at place: NotePlace? = nil, from search: SearchResultsController? = nil) {
         foundBy = search
         missing = nil
         prefersSidebarSearch = false
         if isShowingNeovim {
-            editInNeovim(url, line: line)
+            let text = place == nil || ![.markdown, .plainText].contains(NoteKind(url: url)) ? nil : try? String(contentsOf: url, encoding: .utf8)
+            editInNeovim(url, line: line ?? text.flatMap { place?.line(in: $0, isMarkdown: NoteKind(url: url) == .markdown) })
             return
         }
         let previous = current?.fileURL
         load(url)
         if previous != nil, previous != current?.fileURL { host?.contentLeftNote(self) }
         let pattern = pattern
-        if !pattern.isEmpty || line != nil { current?.reveal(line: line, pattern: pattern, scroll: true) }
+        if !pattern.isEmpty || line != nil { current?.reveal(line: line, pattern: pattern, scroll: place == nil) }
         host?.contentChanged(self)
+        shownPlace += 1
+        if let place { show(place, in: url) }
+    }
+
+    /// Counts the places shown, to stop at a newer one.
+    private var shownPlace = 0
+
+    /// Scrolls to where a link goes and marks it for a moment. If it isn't
+    /// there any more, the note is just open.
+    private func show(_ place: NotePlace, in url: URL) {
+        let number = shownPlace
+        guard let current else { return }
+        current.whenReady { [weak self, weak current] in
+            // Once it's on screen.
+            DispatchQueue.main.async {
+                guard let self, let current, self.shownPlace == number, self.current === current, self.isShowing(url),
+                      let textView = SearchHighlight.findTextView(in: current.view),
+                      let range = place.range(in: textView.string, isMarkdown: NoteKind(url: url) == .markdown) else { return }
+                current.view.layoutSubtreeIfNeeded()
+                SearchHighlight.scroll(range, in: textView, toFraction: 0.25)
+                SearchHighlight.flash(range, in: textView) { [weak self] in
+                    if self?.shownPlace == number { self?.updateHighlights() }
+                }
+            }
+        }
+    }
+
+    /// The tab a view is in.
+    static func holding(_ view: NSView) -> ContentViewController? {
+        sequence(first: view as NSResponder, next: \.nextResponder).lazy.compactMap { $0 as? ContentViewController }.first
+    }
+
+    /// Whether something is selected that can be linked to.
+    var hasPassage: Bool {
+        guard !isShowingNeovim, let url = fileURL, NoteKind(url: url).isNote else { return false }
+        return (current.flatMap { SearchHighlight.findTextView(in: $0.view) }?.selectedRange().length ?? 0) > 0
+    }
+
+    /// What's selected, for a link to it or a quote.
+    var passage: Passage? {
+        guard !isShowingNeovim, let url = fileURL, let textView = current.flatMap({ SearchHighlight.findTextView(in: $0.view) }) else { return nil }
+        return Passage(selectedIn: textView, showing: url)
     }
 
     /// Shows a file in Yomi's own view for its kind.
@@ -435,9 +479,9 @@ final class ContentViewController: NSViewController {
         guard let root = fileURL.flatMap({ workspace.folder(of: $0)?.url }) else { return }
         let url = root.appendingPathComponent(link)
         if FileManager.default.fileExists(atPath: url.path) {
-            host?.content(self, open: url, line: nil)
-        } else if let url = markdown.model.target(ofLink: link) {
-            host?.content(self, open: url, line: nil)
+            host?.content(self, open: url, at: nil)
+        } else if let target = markdown.model.target(ofLink: link) {
+            host?.content(self, open: target.url, at: target.place)
         } else if let target = URL(string: link), target.scheme != nil {
             NSWorkspace.shared.open(target)
         }
@@ -445,8 +489,10 @@ final class ContentViewController: NSViewController {
 
     /// The `path` of `[text](path)`, or an address without `https://`.
     private func openDestination(_ destination: String) {
-        if let url = markdown.model.target(ofDestination: destination) {
-            host?.content(self, open: url, line: nil)
+        let isHere = destination.hasPrefix("#")
+        if let url = isHere ? fileURL : markdown.model.target(ofDestination: destination) {
+            let fragment = destination.firstIndex(of: "#").map { String(destination[destination.index(after: $0)...]) }
+            host?.content(self, open: url, at: fragment.flatMap { NotePlace(fragment: $0, isEscaped: true) })
         } else if MarkdownLink.hasScheme(destination) {
             URL(string: destination).map { _ = NSWorkspace.shared.open($0) }
         } else if "./#".contains(destination.first!) || NoteKind(url: URL(fileURLWithPath: String(destination.prefix { $0 != "#" }))) != .other {

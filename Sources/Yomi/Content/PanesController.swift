@@ -130,7 +130,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
     /// Opens a file and returns the tab it's in. In the current tab, unless
     /// the focused pane already has a tab on it.
     @discardableResult
-    func open(_ url: URL, line: Int? = nil, in destination: Destination = .currentTab,
+    func open(_ url: URL, line: Int? = nil, at place: NotePlace? = nil, in destination: Destination = .currentTab,
               from search: SearchResultsController? = nil) -> ContentViewController {
         keepingKeyboardFocus {
             switch destination {
@@ -147,7 +147,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
                     bonsplit.selectTab(tab)
                 } else if active.isShowingNeovim, !active.isShowing(url) {
                     let content = active
-                    takeNeovim(to: content, for: url) { content.open(url, line: line, from: search) }
+                    takeNeovim(to: content, for: url) { content.open(url, line: line, at: place, from: search) }
                     return
                 }
             case .newTab:
@@ -155,7 +155,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
             case .rightPane:
                 split(.horizontal, showing: nil)
             }
-            active.open(url, line: line, from: search)
+            active.open(url, line: line, at: place, from: search)
         }
         return active
     }
@@ -541,9 +541,9 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
         if tab(of: content) != nil { sync() }
     }
 
-    func content(_ content: ContentViewController, open url: URL, line: Int?) {
+    func content(_ content: ContentViewController, open url: URL, at place: NotePlace?) {
         if let tab = tab(of: content), content !== active { bonsplit.selectTab(tab) }
-        open(url, line: line)
+        open(url, at: place)
     }
 
     // MARK: Keeping up with Bonsplit

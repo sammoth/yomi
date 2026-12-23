@@ -178,6 +178,12 @@ final class SpellingTextView: NSTextView {
 
     @objc private func settingsChanged() { Settings.spelling.apply(to: self) }
 
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = super.menu(for: event)
+        menu.map(Passage.addItems)
+        return menu
+    }
+
     override func toggleContinuousSpellChecking(_ sender: Any?) {
         super.toggleContinuousSpellChecking(sender)
         Settings.spelling = Settings.Spelling(of: self)

@@ -627,7 +627,36 @@ struct PaneScript {
         case "mv": try? FileManager.default.moveItem(atPath: pair[0], toPath: pair[1]); controller.workspace.folders.forEach { $0.checkAvailable() }
         case "transfer": controller.transfer([url(pair[0])], into: url(pair[1]), copy: false)
         case "newnote": controller.newNote(nil)
-        case "link": NSLog("Yomi do: \((controller.content.current as? MarkdownEditorController).map { "\($0.model.link(to: url(pair[0]))) → \($0.model.target(ofLink: pair[1])?.path ?? "nothing")" } ?? "no note")")
+        case "link": NSLog("Yomi do: \((controller.content.current as? MarkdownEditorController).map { "\($0.model.link(to: url(pair[0]))) → \($0.model.target(ofLink: pair[1])?.url.path ?? "nothing")" } ?? "no note")")
+        case "select":
+            // Text, the last place that has it.
+            if let textView { textView.setSelectedRange((textView.string as NSString).range(of: argument, options: .backwards)) }
+        case "copylink", "copyquote":
+            guard let passage = controller.content.passage, let snapshot = controller.workspace.snapshot else { NSLog("Yomi do: nothing selected"); break }
+            let path = NoteLinks.path(to: passage.url, in: snapshot) ?? "?"
+            NSLog("%@", "Yomi do: \(step == "copylink" ? passage.link(path: path) : passage.quote(path: path))")
+        case "dragtext":
+            // <x>,<y>|<link, quote, text or nothing>: what's selected in the active tab, dropped there.
+            let numbers = pair[0].split(separator: ",").compactMap { Double($0) }
+            guard let textView else { break }
+            PassageDrop.choose = { choices, _, _, done in
+                NSLog("Yomi do: choices \(choices.map(\.title))")
+                if let kind = pair.count > 1 ? PassageDrop.Kind(rawValue: pair[1]) : nil { done(kind) }
+            }
+            let text = (textView.string as NSString).substring(with: textView.selectedRange())
+            let drag = FakeDrag(text as NSString, at: NSPoint(x: numbers[0], y: window.contentView!.bounds.height - numbers[1]), in: window, source: textView)
+            drag.mask = [.copy, .link, .generic, .move]
+            let view = drag.destination
+            drag.lastOperation = view?.draggingEntered(drag) ?? []
+            let operation = view?.draggingUpdated(drag) ?? []
+            drag.lastOperation = operation
+            let done = operation != [] && view!.prepareForDragOperation(drag) && view!.performDragOperation(drag)
+            if done { view?.concludeDragOperation(drag) } else { view?.draggingExited(drag) }
+            if view?.responds(to: #selector(NSDraggingDestination.draggingEnded(_:))) == true { view?.draggingEnded(drag) }
+            NSLog("Yomi do: over \(view.map { String(describing: type(of: $0)) } ?? "nothing") operation=\(operation.rawValue) done=\(done)")
+        case "undo": NSLog("Yomi do: undo \(textView?.undoManager?.canUndo ?? false) \(textView?.undoManager?.undoActionName ?? "")"); textView?.undoManager?.undo()
+        case "flash": NSLog("Yomi do: marked=\(textView.map { SearchHighlight.countHighlights(in: $0) } ?? -1) y=\(textView?.enclosingScrollView?.contentView.bounds.minY ?? -1)")
+        case "text": NSLog("%@", "Yomi do: text \(textView?.string.debugDescription ?? "none")")
         case "follow": (controller.content.current as? MarkdownEditorController)?.model.onOpenLink?(argument)
         case "trash": controller.trash([url(argument)])
         case "search":
@@ -740,7 +769,8 @@ private final class FakeDrag: NSObject, NSDraggingInfo {
 
     var draggingDestinationWindow: NSWindow? { window }
     /// The sidebar's folder tree only offers a move.
-    var draggingSourceOperationMask: NSDragOperation { draggingSource == nil ? [.copy, .link, .generic, .move] : .move }
+    var draggingSourceOperationMask: NSDragOperation { mask ?? (draggingSource == nil ? [.copy, .link, .generic, .move] : .move) }
+    var mask: NSDragOperation?
     var draggedImageLocation: NSPoint { draggingLocation }
     var draggedImage: NSImage? { nil }
     var draggingSequenceNumber: Int { 1 }
