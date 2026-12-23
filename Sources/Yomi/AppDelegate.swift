@@ -187,6 +187,7 @@ enum MainMenu {
         view.addItem(withTitle: "Zoom In", action: #selector(MainWindowController.makeTextLarger(_:)), keyEquivalent: "+")
         view.addItem(withTitle: "Zoom Out", action: #selector(MainWindowController.makeTextSmaller(_:)), keyEquivalent: "-")
         view.addItem(.separator())
+        view.addItem(item("Show Backlinks", #selector(MainWindowController.toggleBacklinks(_:)), "b", [.command, .shift]))
         view.addItem(item("Toggle Sidebar", #selector(MainWindowController.toggleNotesSidebar(_:)), "s", [.command, .control]))
         view.addItem(item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]))
 

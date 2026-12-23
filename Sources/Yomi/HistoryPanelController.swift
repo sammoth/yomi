@@ -1,7 +1,7 @@
 import AppKit
 import YomiCore
 
-/// The panel at the window's right: the git history of the active tab's note,
+/// In the panel at the window's right: the git history of the active tab's note,
 /// or of the whole notes folder it's in, by day.
 @MainActor
 final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, NSOutlineViewDelegate {
@@ -75,7 +75,7 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
     private let scopeControl = NSSegmentedControl(labels: ["This Note", "Whole Folder"], trackingMode: .selectOne, target: nil, action: nil)
     private let nameLabel = NSTextField(labelWithString: "")
     private let messageLabel = NSTextField(wrappingLabelWithString: "")
-    private let outlineView = HistoryOutlineView()
+    private let outlineView = PanelOutlineView()
     private(set) var rows: [Row] = []
 
     private(set) var scope = Scope.note
@@ -124,29 +124,15 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
         messageLabel.isSelectable = false
         messageLabel.isHidden = true
 
-        outlineView.style = .plain
-        outlineView.backgroundColor = Theme.background
-        outlineView.headerView = nil
-        outlineView.intercellSpacing = .zero
+        outlineView.setUpForPanel()
         outlineView.indentationPerLevel = 12
-        outlineView.autoresizesOutlineColumn = false
-        let column = NSTableColumn(identifier: .init("history"))
-        outlineView.addTableColumn(column)
-        outlineView.outlineTableColumn = column
-        outlineView.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         outlineView.dataSource = self
         outlineView.delegate = self
         outlineView.target = self
         outlineView.action = #selector(rowClicked)
         outlineView.onCommandClick = { [weak self] in self?.openInNewTab($0) }
         outlineView.middleClick.action = outlineView.onCommandClick
-        let scroll = NSScrollView()
-        scroll.documentView = outlineView
-        scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
-        scroll.scrollerStyle = .overlay
-        scroll.autohidesScrollers = true
-        scroll.automaticallyAdjustsContentInsets = false
+        let scroll = outlineView.inScrollView()
         scroll.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
 
@@ -173,7 +159,7 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
             root.addSubview(view)
         }
         NSLayoutConstraint.activate([
-            scopeControl.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: 6),
+            scopeControl.topAnchor.constraint(equalTo: root.topAnchor, constant: 8),
             scopeControl.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
             scopeControl.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
             nameLabel.topAnchor.constraint(equalTo: scopeControl.bottomAnchor, constant: 8),
@@ -558,7 +544,38 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
     var selectedTitle: String { (outlineView.item(atRow: outlineView.selectedRow) as? Row).map { $0.title + " " + $0.detail } ?? "none" }
 }
 
-private final class HistoryOutlineView: NSOutlineView {
+/// The list in the panel's history and backlinks.
+final class PanelOutlineView: NSOutlineView {
+    func setUpForPanel() {
+        style = .plain
+        backgroundColor = Theme.background
+        headerView = nil
+        intercellSpacing = .zero
+        autoresizesOutlineColumn = false
+        let column = NSTableColumn(identifier: .init("panel"))
+        addTableColumn(column)
+        outlineTableColumn = column
+        columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+    }
+
+    func inScrollView() -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.documentView = self
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.scrollerStyle = .overlay
+        scroll.autohidesScrollers = true
+        scroll.automaticallyAdjustsContentInsets = false
+        return scroll
+    }
+
+    /// Return or Enter, if it does something.
+    var onReturn: (() -> Void)?
+
+    override func keyDown(with event: NSEvent) {
+        if let onReturn, ["\r", "\u{3}"].contains(event.charactersIgnoringModifiers), selectedRow >= 0 { onReturn() } else { super.keyDown(with: event) }
+    }
+
     /// ⌘-click on a row.
     var onCommandClick: ((Int) -> Void)?
     /// Does the same.

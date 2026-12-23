@@ -1,0 +1,114 @@
+import Foundation
+import Testing
+@testable import YomiCore
+
+@Suite struct BacklinksTests {
+    private func folder(_ texts: [String: String]) -> LibrarySnapshot.Folder { folder("Home", texts) }
+
+    private func folder(_ name: String, _ texts: [String: String]) -> LibrarySnapshot.Folder {
+        let root = URL(fileURLWithPath: "/n/\(name)", isDirectory: true)
+        let entries = texts.keys.sorted().map { path in
+            let url = root.appendingPathComponent(path)
+            return NoteEntry(url: url, relativePath: path, kind: NoteKind(url: url), modified: Date(timeIntervalSince1970: 0), size: 0,
+                             title: NoteText.summarizeMarkdown(texts[path]!, fallbackTitle: url.deletingPathExtension().lastPathComponent).title, preview: "")
+        }
+        return .init(name: name, content: .init(root: root, entries: entries, texts: Dictionary(uniqueKeysWithValues: entries.filter { $0.kind.hasText }.map { ($0.id, texts[$0.relativePath]!) })))
+    }
+
+    private func find(_ path: String, _ folders: LibrarySnapshot.Folder...) -> Backlinks {
+        let library = LibrarySnapshot(folders)
+        return Backlinks.find(to: library.entries.first { $0.id == "/n/" + path }!, in: library)
+    }
+
+    /// `path:line text`, with the links or mentions in `<>`.
+    private func shown(_ sources: [Backlinks.Source]) -> [String] {
+        sources.flatMap { source in
+            source.mentions.map { mention in
+                let text = NSMutableString(string: mention.text)
+                for range in mention.ranges.reversed() { text.replaceCharacters(in: range, with: "<\(text.substring(with: range))>") }
+                return "\(source.entry.relativePath):\(mention.line) \(text)"
+            }
+        }
+    }
+
+    @Test func wikiLinks() {
+        let found = find("Home/Plan.md", folder([
+            "Plan.md": "# Plan\n[[Plan]]",
+            "A.md": "# A\n\n- [ ] See [[plan]] and [[Plan#Goals]], **soon**.\n[[Other]]",
+            "B.md": "> from [[Plan|Plan.md]]\n[[Plan|an alias]]",
+            "C.md": "Not `[[Plan]]`\n```\n[[Plan]]\n```\n[[Plans]]",
+            "D.md": "---\nup: [[Plan]]\n---\nx",
+            "E.txt": "[[Plan]]",
+            "Other.md": "",
+        ]))
+        #expect(shown(found.linked) == ["A.md:2 See <plan> and <Plan#Goals>, soon.", "B.md:0 from <Plan>", "B.md:1 <Plan>"])
+        #expect(shown(found.unlinked) == ["E.txt:0 [[<Plan>]]"])
+    }
+
+    @Test func theSameNameTwice() {
+        let notes = folder(["Garden/Plan.md": "", "Yomi/Plan.md": "", "Yomi/Map.md": "[[Plan]]", "Top.md": "[[Plan]]", "Path.md": "[[Yomi/Plan]]"])
+        #expect(shown(find("Home/Yomi/Plan.md", notes).linked) == ["Path.md:0 <Yomi/Plan>", "Yomi/Map.md:0 <Plan>"])
+        #expect(shown(find("Home/Garden/Plan.md", notes).linked) == ["Top.md:0 <Plan>"])
+    }
+
+    @Test func markdownLinks() {
+        let found = find("Home/Sub/My Note.md", folder([
+            "Sub/My Note.md": "",
+            "Sub/A.md": "[here](My%20Note.md) and [there](<My Note.md> \"T\")",
+            "Other/B.md": "[up](../Sub/My%20Note.md#part) [web](https://example.com/My%20Note.md)",
+            "C.md": "[from the top](/Sub/My%20Note.md)",
+            "D.md": "[gone](My%20Note.md)",
+        ]))
+        #expect(shown(found.linked) == ["C.md:0 <from the top>", "Other/B.md:0 <up> web", "Sub/A.md:0 <here> and <there>"])
+        #expect(found.unlinked.isEmpty)
+    }
+
+    @Test func otherFilesAndFolders() {
+        let home = folder("Home", ["attachments/photo.png": "", "A.md": "![[photo.png|200]]", "B.md": "![A photo](images/photo.png)", "C.md": "[[Work/Plan]] [[Budget]]"])
+        let work = folder("Work", ["Plan.md": "", "Budget.md": "", "D.md": "[[Plan]]"])
+        #expect(shown(find("Home/attachments/photo.png", home, work).linked) == ["A.md:0 <photo.png>", "B.md:0 <A photo>"])
+        #expect(shown(find("Work/Plan.md", home, work).linked) == ["C.md:0 <Work/Plan> Budget", "D.md:0 <Plan>"])
+        #expect(shown(find("Work/Budget.md", home, work).linked) == ["C.md:0 Work/Plan <Budget>"])
+    }
+
+    @Test func mentions() {
+        let found = find("Home/sea.md", folder([
+            "sea.md": "# The sea around us",
+            "A.md": "Reading The Sea Around Us, by the sea.",
+            "B.md": "The search. Overseas. `sea`",
+            "C.md": "[[Sea level]] and [sea](https://example.com)",
+            "D.md": "[[sea]] is linked, and the sea isn't",
+        ]))
+        #expect(shown(found.unlinked) == ["A.md:0 Reading <The Sea Around Us>, by the <sea>."])
+        #expect(shown(found.linked) == ["D.md:0 <sea> is linked, and the sea isn't"])
+    }
+
+    @Test func namesThatSayLittle() {
+        let texts = ["A.md": "Untitled 2, ab, 2026, C++ 日本語です"]
+        for name in ["Untitled 2", "ab", "2026"] { #expect(find("Home/\(name).md", folder(texts.merging(["\(name).md": ""]) { a, _ in a })).unlinked.isEmpty) }
+        for name in ["C++", "日本語"] { #expect(find("Home/\(name).md", folder(texts.merging(["\(name).md": ""]) { a, _ in a })).unlinked.count == 1) }
+    }
+
+    @Test func accentsWrittenEitherWay() {
+        let (one, two) = ("Caf\u{E9}", "Cafe\u{301}")
+        for (name, text) in [(one, two), (two, one)] {
+            let found = find("Home/\(name).md", folder(["\(name).md": "", "A.md": "[[\(text)]]", "B.md": "The \(text) again"]))
+            #expect(found.linked.count == 1 && found.unlinked.count == 1)
+        }
+    }
+
+    @Test func manyNotesStayInOrder() {
+        let texts = Dictionary(uniqueKeysWithValues: (100..<900).map { ("N\($0).md", $0 % 2 == 0 ? "[[Plan]]" : "plan") })
+        let found = find("Home/Plan.md", folder(texts.merging(["Plan.md": ""]) { a, _ in a }))
+        #expect(found.linked.map(\.entry.stem) == stride(from: 100, to: 900, by: 2).map { "N\($0)" })
+        #expect(found.unlinked.count == 400)
+    }
+
+    @Test func longLinesAreCut() {
+        let words = String(repeating: "word ", count: 100)
+        let mention = find("Home/Plan.md", folder(["Plan.md": "", "A.md": words + "[[Plan]] " + words])).linked[0].mentions[0]
+        #expect(mention.text.hasPrefix("…word ") && mention.text.hasSuffix("…"))
+        #expect(mention.ranges.map { (mention.text as NSString).substring(with: $0) } == ["Plan"])
+        #expect((55...70).contains(mention.ranges[0].location) && mention.text.count <= 301)
+    }
+}

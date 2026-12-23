@@ -9,7 +9,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     let workspace: Workspace
     let sidebar: SidebarViewController
     let panes: PanesController
-    let history: HistoryPanelController
+    /// At the right.
+    let panel: SidePanelController
+    var history: HistoryPanelController { panel.history }
     /// The active tab; menu commands act on it.
     var content: ContentViewController { panes.active }
     private let split = NSSplitViewController()
@@ -18,8 +20,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     let git: GitCommitters
     private var statusTimer: Timer?
-    private var historyObservation: NSKeyValueObservation?
-    private var historyItem: NSSplitViewItem { split.splitViewItems[2] }
+    private var panelObservation: NSKeyValueObservation?
+    private var panelItem: NSSplitViewItem { split.splitViewItems[2] }
 
     init(windows: AppWindows, window: NSWindow? = nil) {
         self.windows = windows
@@ -27,7 +29,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         git = windows.git
         sidebar = SidebarViewController(workspace: workspace)
         panes = PanesController(windows: windows)
-        history = HistoryPanelController(workspace: workspace, git: git)
+        panel = SidePanelController(workspace: workspace, git: git)
 
         let isNormalWindow = window == nil
         let window = window ?? NSWindow(
@@ -51,13 +53,13 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         let contentItem = NSSplitViewItem(viewController: panes)
         contentItem.minimumThickness = 400
         split.addSplitViewItem(contentItem)
-        let historyItem = NSSplitViewItem(viewController: history)
-        historyItem.canCollapse = true
-        historyItem.isCollapsed = true
-        historyItem.minimumThickness = 220
-        historyItem.maximumThickness = 480
-        historyItem.holdingPriority = .defaultLow + 10
-        split.addSplitViewItem(historyItem)
+        let panelItem = NSSplitViewItem(viewController: panel)
+        panelItem.canCollapse = true
+        panelItem.isCollapsed = true
+        panelItem.minimumThickness = 220
+        panelItem.maximumThickness = 480
+        panelItem.holdingPriority = .defaultLow + 10
+        split.addSplitViewItem(panelItem)
         if isNormalWindow { split.splitView.autosaveName = "YomiSplit3" }
 
         // This shrinks the window to its content's smallest size.
@@ -85,10 +87,10 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         }
 
         // Dragging its edge can hide it too.
-        historyObservation = historyItem.observe(\.isCollapsed, options: [.initial, .new]) { [weak self] item, _ in
+        panelObservation = panelItem.observe(\.isCollapsed, options: [.initial, .new]) { [weak self] item, _ in
             MainActor.assumeIsolated {
-                self?.history.isShown = !item.isCollapsed
-                self?.updateHistoryToolbarItem()
+                self?.panel.isShown = !item.isCollapsed
+                self?.updatePanelToolbarItem()
                 self?.windows.layoutChanged()
             }
         }
@@ -102,8 +104,10 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             isOpeningDiff = true
             panes.openDiff(comparison, inNewTab: inNewTab)
             isOpeningDiff = false
-            showHistory()
+            showInPanel()
         }
+        panel.backlinks.onOpen = { [weak self] in self?.open($0, line: $1, in: $2 ? .newTab : .currentTab) }
+        panel.onModeChange = { [weak self] in self?.windows.layoutChanged() }
         history.onSync = { [weak self] in self?.sync($0, $1) }
         panes.onRestore = { [weak self] in self?.restore($0, in: $1) }
         sidebar.tree.onStateChange = { [weak self] in self?.windows.layoutChanged() }
@@ -156,13 +160,19 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             sidebar.select(url)
         }
         pendingSelection = url.flatMap { workspace.entry(for: $0) == nil ? $0 : nil }
-        if !isOpeningDiff { showHistory() }
+        if !isOpeningDiff { showInPanel() }
         updateTitle()
         gitStateChanged()
     }
     /// The active tab's: a note's, or the one a difference was picked in.
-    private func showHistory() {
-        if let diff = content.diff, let comparison = diff.comparison { history.show(comparison, in: diff) } else { history.show(content.fileURL) }
+    private func showInPanel() {
+        if let diff = content.diff, let comparison = diff.comparison {
+            history.show(comparison, in: diff)
+            panel.backlinks.show(comparison.origin.note)
+        } else {
+            history.show(content.fileURL)
+            panel.backlinks.show(content.fileURL)
+        }
     }
 
     private var selectedInSidebar: URL?
@@ -226,7 +236,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         let isHidden = split.splitViewItems[0].isCollapsed
         return .init(layout: panes.layout(), frame: normalFrame, sidebarWidth: isHidden ? nil : sidebar.view.frame.width,
                      isSidebarHidden: isHidden, showsFolders: sidebar.mode == .tree, listedFolder: sidebar.limit,
-                     historyWidth: historyItem.isCollapsed ? nil : history.view.frame.width, folderTree: sidebar.tree.state)
+                     panelWidth: panelItem.isCollapsed ? nil : panel.view.frame.width, showsBacklinks: panel.mode == .backlinks, folderTree: sidebar.tree.state)
     }
 
     /// Everything but the panes, which want the window on screen first.
@@ -235,8 +245,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         window?.layoutIfNeeded()
         split.splitViewItems[0].isCollapsed = saved.isSidebarHidden
         if let width = saved.sidebarWidth { split.splitView.setPosition(width, ofDividerAt: 0) }
-        historyItem.isCollapsed = saved.historyWidth == nil
-        if let width = saved.historyWidth { split.splitView.setPosition(split.splitView.bounds.width - width, ofDividerAt: 1) }
+        panel.show(saved.showsBacklinks == true ? .backlinks : .history)
+        panelItem.isCollapsed = saved.panelWidth == nil
+        if let width = saved.panelWidth { split.splitView.setPosition(split.splitView.bounds.width - width, ofDividerAt: 1) }
         sidebar.show(saved.showsFolders ? .tree : .list, remember: false)
         sidebar.limit(to: saved.listedFolder)
     }
@@ -459,7 +470,15 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         item.animator().isCollapsed.toggle()
     }
 
-    @objc func toggleHistory(_ sender: Any?) { historyItem.animator().isCollapsed.toggle() }
+    @objc func togglePanel(_ sender: Any?) { panelItem.animator().isCollapsed.toggle() }
+    @objc func toggleHistory(_ sender: Any?) { toggle(.history) }
+    @objc func toggleBacklinks(_ sender: Any?) { toggle(.backlinks) }
+
+    /// Shows it in the panel, or hides the panel if it's there already.
+    private func toggle(_ mode: SidePanelController.Mode) {
+        if panelItem.isCollapsed || panel.mode == mode { togglePanel(nil) }
+        panel.show(mode)
+    }
 
     @objc func showAsList(_ sender: Any?) { sidebar.show(.list) }
     @objc func showAsFolders(_ sender: Any?) { sidebar.show(.tree) }
@@ -588,7 +607,10 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             item.state = committer.map { $0.isRepository && $0.isEnabled } ?? false ? .on : .off
             return committer?.isRepository ?? false
         case #selector(toggleHistory(_:)):
-            item.title = historyItem.isCollapsed ? "Show History" : "Hide History"
+            item.title = panelItem.isCollapsed || panel.mode != .history ? "Show History" : "Hide History"
+            return true
+        case #selector(toggleBacklinks(_:)):
+            item.title = panelItem.isCollapsed || panel.mode != .backlinks ? "Show Backlinks" : "Hide Backlinks"
             return true
         case #selector(showAsList(_:)):
             item.state = sidebar.mode == .list ? .on : .off
@@ -746,14 +768,14 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     private static let titleItem = NSToolbarItem.Identifier("title")
     private static let dividerItem = NSToolbarItem.Identifier("sidebarDivider")
     private static let neovimItem = NSToolbarItem.Identifier("neovim")
-    private static let historyItemID = NSToolbarItem.Identifier("history")
+    private static let panelItemID = NSToolbarItem.Identifier("panel")
     private weak var neovimToolbarItem: NSToolbarItem?
-    private weak var historyToolbarItem: NSToolbarItem?
+    private weak var panelToolbarItem: NSToolbarItem?
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         // The divider item tracks the sidebar's split divider, so what follows
         // it (the title, then the note buttons) sits over the content pane.
-        [Self.sidebarModeItem, Self.sidebarToggleItem, Self.dividerItem, Self.titleItem, .flexibleSpace, Self.neovimItem, Self.newNoteItem, Self.historyItemID]
+        [Self.sidebarModeItem, Self.sidebarToggleItem, Self.dividerItem, Self.titleItem, .flexibleSpace, Self.neovimItem, Self.newNoteItem, Self.panelItemID]
     }
 
     /// On while Neovim mode is; the tooltip says what a click does.
@@ -769,8 +791,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         item.toolTip = "\(title) (⌘E)"
     }
 
-    private func updateHistoryToolbarItem() {
-        ((historyToolbarItem?.view as? ToolbarItemView)?.control as? ToolbarButton)?.isOn = !historyItem.isCollapsed
+    private func updatePanelToolbarItem() {
+        ((panelToolbarItem?.view as? ToolbarItemView)?.control as? ToolbarButton)?.isOn = !panelItem.isCollapsed
     }
 
     /// A flat button; an item with an image of its own gets a glass one.
@@ -821,10 +843,10 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             updateNeovimToolbarItem()
             return item
         }
-        if id == Self.historyItemID {
-            let item = buttonItem(id, "clock.arrow.circlepath", "History", toolTip: "Hide or show the git history (⌘Y)", trailing: 5, #selector(toggleHistory(_:)))
-            historyToolbarItem = item
-            updateHistoryToolbarItem()
+        if id == Self.panelItemID {
+            let item = buttonItem(id, "sidebar.right", "History and Backlinks", toolTip: "Hide or show the history (⌘Y) and backlinks (⇧⌘B)", trailing: 5, #selector(togglePanel(_:)))
+            panelToolbarItem = item
+            updatePanelToolbarItem()
             return item
         }
         guard id == Self.newNoteItem else { return nil }

@@ -168,10 +168,7 @@ final class MarkdownEditorModel: ObservableObject, TextDocumentObserver {
     }
 
     /// The file a `[[link]]` in this note goes to.
-    func target(ofLink link: String) -> URL? {
-        let links = links
-        return links.resolve(displayName: link, range: NSRange()).flatMap { links.urls[$0.id] }
-    }
+    func target(ofLink link: String) -> URL? { links.target(of: link) }
 
     // MARK: Dropped files
 

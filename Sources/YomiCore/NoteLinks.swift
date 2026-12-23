@@ -1,0 +1,70 @@
+import Foundation
+
+/// Where links go, for the notes in one notes folder.
+///
+/// `[[Name]]` goes to a markdown note called `Name` (case-insensitive):
+/// one in the same folder as the note with the link first, else the
+/// shallowest, then alphabetically first, anywhere in the notes folder.
+/// `[[Folder/Name]]` goes by path from the notes folder. Notes in other notes
+/// folders come after all of those, by name or as `[[Work/Folder/Name]]` with
+/// the notes folder's name. A file's id is its path like that.
+///
+/// Other files go by their name with its extension (`[[Budget.pdf]]`), the
+/// note's own attachments first.
+public struct NoteLinks: Sendable {
+    /// Where files dropped into a note go, beside it.
+    public static let attachmentsFolder = "attachments"
+
+    /// lowercased stem or relative path without extension → id
+    private var notes: [String: String] = [:]
+    /// id → stem, for mapping ids back to names
+    private var names: [String: String] = [:]
+    /// id → where it is
+    private var urls: [String: URL] = [:]
+    /// Full path → id
+    private var ids: [String: String] = [:]
+
+    /// `root` is the notes folder of the notes with the links.
+    public init(snapshot: LibrarySnapshot?, root: URL?) {
+        let folders = snapshot?.folders ?? []
+        for folder in folders where folder.content.root == root { add(folder.content.entries, prefix: "") }
+        for folder in folders where folder.content.root != root { add(folder.content.entries, prefix: folder.name + "/") }
+    }
+
+    /// What's there already stays: the notes' own folder goes first.
+    private mutating func add(_ entries: [NoteEntry], prefix: String) {
+        // Shallower paths win when two notes share a name.
+        let entries = entries.map { (entry: $0, id: prefix + $0.relativePath, depth: $0.relativePath.split(separator: "/").count) }
+            .sorted { ($0.depth, $0.id) < ($1.depth, $1.id) }
+            .filter { urls[$0.id] == nil }
+        func name(_ name: String, _ id: String) { if notes[name.lowercased()] == nil { notes[name.lowercased()] = id } }
+        for (entry, id, _) in entries {
+            urls[id] = entry.url
+            ids[entry.id] = id
+            name(id, id)
+        }
+        for (entry, id, _) in entries where entry.kind != .markdown {
+            name(entry.url.lastPathComponent, id)
+            names[id] = entry.url.lastPathComponent
+        }
+        for (entry, id, _) in entries where entry.kind == .markdown {
+            name(String(id.dropLast(entry.url.pathExtension.count + 1)), id)
+            name(entry.stem, id)
+            names[id] = entry.stem
+        }
+    }
+
+    /// The id of the file a name goes to, from a note in `folder` (relative
+    /// to the notes folder, `""` for itself).
+    public func id(for name: String, from folder: String) -> String? {
+        let key = name.trimmingCharacters(in: .whitespaces).lowercased()
+        let folder = folder.isEmpty ? "" : folder.lowercased() + "/"
+        let nearby = key.contains("/") ? nil : notes[folder + key] ?? notes[folder + Self.attachmentsFolder + "/" + key]
+        // An RTF note becomes RTFD when it gets an image.
+        return nearby ?? notes[key] ?? (key.hasSuffix(".rtf") ? id(for: key + "d", from: folder.isEmpty ? "" : String(folder.dropLast())) : nil)
+    }
+
+    public func name(forID id: String) -> String? { names[id] }
+    public func url(forID id: String) -> URL? { urls[id] }
+    public func id(forPath path: String) -> String? { ids[path] }
+}

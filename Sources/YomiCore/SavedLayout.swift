@@ -110,10 +110,18 @@ public struct SavedWindow: Codable, Equatable, Sendable {
     public var showsFolders: Bool
     /// The only notes folder whose notes the list shows, by its path.
     public var listedFolder: String?
-    /// Of the history panel; nil while it's hidden.
-    public var historyWidth: Double?
+    /// Of the panel at the right; nil while it's hidden.
+    public var panelWidth: Double?
+    /// It shows backlinks, not the history.
+    public var showsBacklinks: Bool?
     /// Nil if it hasn't been shown.
     public var folderTree: FolderTree?
+
+    enum CodingKeys: String, CodingKey {
+        case layout, frame, sidebarWidth, isSidebarHidden, showsFolders, listedFolder, folderTree, showsBacklinks
+        // It had only the history at first.
+        case panelWidth = "historyWidth"
+    }
 
     /// How the sidebar's folders were left.
     public struct FolderTree: Codable, Equatable, Sendable {
@@ -128,14 +136,15 @@ public struct SavedWindow: Codable, Equatable, Sendable {
         }
     }
 
-    public init(layout: SavedLayout?, frame: String? = nil, sidebarWidth: Double? = nil, isSidebarHidden: Bool = false, showsFolders: Bool = false, listedFolder: String? = nil, historyWidth: Double? = nil, folderTree: FolderTree? = nil) {
+    public init(layout: SavedLayout?, frame: String? = nil, sidebarWidth: Double? = nil, isSidebarHidden: Bool = false, showsFolders: Bool = false, listedFolder: String? = nil, panelWidth: Double? = nil, showsBacklinks: Bool? = nil, folderTree: FolderTree? = nil) {
         self.layout = layout
         self.frame = frame
         self.sidebarWidth = sidebarWidth
         self.isSidebarHidden = isSidebarHidden
         self.showsFolders = showsFolders
         self.listedFolder = listedFolder
-        self.historyWidth = historyWidth
+        self.panelWidth = panelWidth
+        self.showsBacklinks = showsBacklinks
         self.folderTree = folderTree
     }
 

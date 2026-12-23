@@ -359,7 +359,7 @@ final class Workspace {
     }
 
     /// Where files dropped into a note go, beside it.
-    nonisolated static let attachmentsFolder = "attachments"
+    nonisolated static let attachmentsFolder = NoteLinks.attachmentsFolder
 
     /// Copies a file into the note's attachments folder and returns the copy.
     /// A file that's already there, the same, isn't copied again.
