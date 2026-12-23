@@ -21,9 +21,20 @@ struct Comparison: Equatable {
     /// Of the later version; nil if it isn't committed.
     let date: Date?
     let files: [File]
+    let origin: Origin
+
+    /// Where in the history it was picked, to show that again with it.
+    struct Origin {
+        /// Whose history it was; nil for the whole folder's.
+        let note: URL?
+        /// The line's `id`, and how many commits were read to get to it.
+        let row: String
+        let depth: Int
+    }
 
     static func == (a: Comparison, b: Comparison) -> Bool {
         a.repository.notesRoot == b.repository.notesRoot && a.title == b.title && a.detail == b.detail && a.files == b.files
+            && a.origin.note == b.origin.note && a.origin.row == b.origin.row
     }
 
     /// A rich text note is a package, with its text in one of the files.

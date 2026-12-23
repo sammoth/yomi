@@ -101,6 +101,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             isOpeningDiff = true
             panes.openDiff(comparison, inNewTab: inNewTab)
             isOpeningDiff = false
+            showHistory()
         }
         history.onSync = { [weak self] in self?.sync($0, $1) }
         panes.onRestore = { [weak self] in self?.restore($0, in: $1) }
@@ -154,11 +155,15 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             sidebar.select(url)
         }
         pendingSelection = url.flatMap { workspace.entry(for: $0) == nil ? $0 : nil }
-        // The one a difference is from, or was before it was opened.
-        if content.diff == nil, !isOpeningDiff { history.show(url) }
+        if !isOpeningDiff { showHistory() }
         updateTitle()
         gitStateChanged()
     }
+    /// The active tab's: a note's, or the one a difference was picked in.
+    private func showHistory() {
+        if let diff = content.diff, let comparison = diff.comparison { history.show(comparison, in: diff) } else { history.show(content.fileURL) }
+    }
+
     private var selectedInSidebar: URL?
     /// Its tab is empty at first, which isn't for the history to follow.
     private var isOpeningDiff = false

@@ -495,19 +495,16 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
         focusActiveTab()
     }
 
-    /// Shows a difference from the history, in the tab the last one was in if
-    /// there still is one, or in a new one. The keyboard stays in the history.
+    /// Shows a difference from the history: in place of the one in the active
+    /// tab, or else in a new tab. The keyboard stays in the history.
     func openDiff(_ comparison: Comparison, inNewTab: Bool = false) {
         let note = active.diff?.noteTab ?? active.search?.noteTab ?? (active.fileURL == nil ? nil : active)
         keepingKeyboardFocus {
-            let old = inNewTab ? nil : active.diff != nil ? active : all.first { $0 === lastDiff && $0.diff != nil } ?? all.first { $0.diff != nil }
-            if let old, let tab = tab(of: old) { bonsplit.selectTab(tab) } else if !active.isEmpty { newTab() }
+            if !active.isEmpty, inNewTab || active.diff == nil { newTab() }
             if active.diff?.comparison != comparison { active.showDiff(comparison) }
             if let note { active.diff?.noteTab = note }
-            lastDiff = active
         }
     }
-    private weak var lastDiff: ContentViewController?
 
     var onRestore: ((Comparison.File, GitRepository) -> Void)?
     func content(_ content: ContentViewController, restore file: Comparison.File, in repository: GitRepository) { onRestore?(file, repository) }

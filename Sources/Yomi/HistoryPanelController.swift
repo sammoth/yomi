@@ -49,8 +49,15 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
 
     private let workspace: Workspace
     private let git: GitCommitters
-    /// The active tab's note.
+    /// The active tab's note, or the one its difference is from.
     private var note: URL?
+    /// The notes folder of the active tab's difference.
+    private var folder: URL?
+    /// The active tab's difference, if that's what it shows.
+    private weak var diff: DiffController?
+    private var comparison: Comparison?
+    /// The line to select once the history is read, or none.
+    private var rowToSelect: String??
     /// A line was picked, or ⌘- or middle-clicked, for a new tab.
     var onOpen: ((Comparison, _ inNewTab: Bool) -> Void)?
     private var isReloading = false
@@ -72,6 +79,8 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
     private(set) var rows: [Row] = []
 
     private(set) var scope = Scope.note
+    /// The one chosen for notes. A difference has its own.
+    private var noteScope = Scope.note
     private let queue = DispatchQueue(label: "yomi.history", qos: .userInitiated)
     private var generation = 0
     private var timer: Timer?
@@ -192,17 +201,48 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
         didSet { if isShown, !oldValue { reload() } }
     }
 
+    /// For a tab with a note, or nothing.
     func show(_ note: URL?) {
-        guard note?.path != self.note?.path else { return }
-        self.note = note
+        guard note?.path != self.note?.path || comparison != nil else { return }
+        (self.note, folder, diff, comparison) = (note, nil, nil, nil)
+        set(noteScope)
+        rowToSelect = .some(nil)
         reload()
     }
 
+    /// For a tab with a difference: the history it was picked in, and its line
+    /// there. What the user chooses after that stays until another tab is active.
+    func show(_ comparison: Comparison, in diff: DiffController) {
+        guard diff !== self.diff || comparison != self.comparison else { return }
+        let origin = comparison.origin
+        (note, folder, self.diff, self.comparison) = (origin.note, comparison.repository.notesRoot, diff, comparison)
+        set(origin.note == nil ? .folder : .note)
+        rowToSelect = .some(origin.row)
+        // It was picked just now.
+        if shownSource == source(in: comparison.repository.notesRoot), selectedRow?.id == origin.row { rowToSelect = nil; return }
+        reload(depth: origin.depth)
+    }
+
     func show(_ scope: Scope) {
+        if comparison == nil { noteScope = scope }
         guard scope != self.scope else { return }
+        set(scope)
+        reload()
+    }
+
+    private func set(_ scope: Scope) {
         self.scope = scope
         scopeControl.selectedSegment = scope.rawValue
-        reload()
+    }
+
+    private var selectedRow: Row? { outlineView.item(atRow: outlineView.selectedRow) as? Row }
+
+    /// What to show the history of; nil without a note.
+    private func source(in folder: URL) -> Source? {
+        guard scope == .note else { return Source(folder: folder, path: nil) }
+        guard let note, let relative = git.committer(for: note)?.folder.relativePath(of: note) else { return nil }
+        // A rich text note's package is a folder, with its text in this.
+        return Source(folder: folder, path: NotesFolder.exists(note) || note.pathExtension.lowercased() == "rtfd" ? relative + "/TXT.rtf" : relative)
     }
 
     @objc private func scopeChosen() { show(Scope(rawValue: scopeControl.selectedSegment) ?? .note) }
@@ -226,13 +266,13 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
     }
 
     /// Reads the history again, in the background.
-    private func reload() {
+    private func reload(depth: Int = 0) {
         timer?.invalidate()
         timer = nil
         guard isShown else { return }
         _ = view
         generation += 1
-        let committer = note.flatMap(git.committer(for:)) ?? git.all.first
+        let committer = (note ?? self.folder).flatMap(git.committer(for:)) ?? git.all.first
         shownCommitter = committer
         updateFooter()
         guard let committer else { return show([], for: nil, name: "", message: "No notes folder is open.") }
@@ -241,17 +281,12 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
             return show([], for: nil, name: folder.name,
                         message: folder.isMissing ? "This folder isn\u{2019}t available now." : "\u{201C}\(folder.name)\u{201D} isn\u{2019}t a git repository.")
         }
-        var path: String?
-        var name = folder.name
-        if scope == .note {
-            guard let note, let relative = folder.relativePath(of: note) else { return show([], for: nil, name: "", message: "No note selected.") }
-            name = note.lastPathComponent
-            // A rich text note's package is a folder, with its text in this.
-            path = NotesFolder.exists(note) ? relative + "/TXT.rtf" : relative
-        }
-        let source = Source(folder: folder.url, path: path)
+        guard let source = source(in: folder.url) else { return show([], for: nil, name: "", message: "No note selected.") }
+        let path = source.path
+        let name = scope == .note ? note?.lastPathComponent ?? "" : folder.name
         shownRepository = repository
         if source != shownSource { limit = Self.page }
+        limit = max(limit, depth)
         let (generation, limit) = (generation, limit)
         queue.async { [weak self] in
             let result = Result {
@@ -310,7 +345,9 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
         messageLabel.isHidden = message == nil
         let isSame = source != nil && source == shownSource
         shownSource = source
-        if isSame, new.elementsEqual(rows, by: { $0.looksLike($1) }) { return }
+        let isAsBefore = isSame && new.elementsEqual(rows, by: { $0.looksLike($1) })
+        defer { if source != nil, let row = rowToSelect { rowToSelect = nil; select(row) } }
+        if isAsBefore { return }
         let open = isSame ? Set(rows.filter(outlineView.isItemExpanded).map(\.id)) : []
         let selected = isSame ? (outlineView.item(atRow: outlineView.selectedRow) as? Row)?.id : nil
         let top = outlineView.enclosingScrollView?.contentView.bounds.origin ?? .zero
@@ -325,6 +362,18 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
             outlineView.deselectAll(nil)
         }
         outlineView.scroll(isSame ? top : .zero)
+    }
+
+    /// Without opening it.
+    private func select(_ id: String?) {
+        isReloading = true
+        defer { isReloading = false }
+        if let id, let parent = rows.first(where: { $0.children.contains { $0.id == id } }) { outlineView.expandItem(parent) }
+        guard let id, let row = (0..<outlineView.numberOfRows).first(where: { (outlineView.item(atRow: $0) as? Row)?.id == id }) else {
+            return outlineView.deselectAll(nil)
+        }
+        outlineView.selectRowIndexes([row], byExtendingSelection: false)
+        outlineView.scrollRowToVisible(row)
     }
 
     // MARK: Rows
@@ -460,10 +509,7 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
 
     private func openInNewTab(_ index: Int) {
         guard let row = outlineView.item(atRow: index) as? Row, !row.isDay else { return }
-        // Which doesn't open it in the other tab too.
-        isReloading = true
-        outlineView.selectRowIndexes([index], byExtendingSelection: false)
-        isReloading = false
+        select(row.id)
         open(row, inNewTab: true)
     }
 
@@ -500,13 +546,15 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
         case .file(let change, let commit?): (title, detail, date, compared) = (commit.subject, when(commit), commit.date, files([change], from: commit.id + "^", to: commit.id))
         case .file(let change, nil): (title, detail, compared) = ("Latest changes", "", files([change], from: last, to: nil))
         }
-        onOpen?(.init(repository: repository, title: title, detail: detail, date: date, files: compared), inNewTab)
+        onOpen?(.init(repository: repository, title: title, detail: detail, date: date, files: compared,
+                      origin: .init(note: source.path.map { source.folder.appendingPathComponent(Comparison.shownPath($0)) }, row: row.id, depth: limit)), inNewTab)
     }
 
     /// For tests.
     func pick(_ index: Int) { outlineView.selectRowIndexes([index], byExtendingSelection: false) }
     func expand(_ index: Int) { if rows.indices.contains(index) { outlineView.expandItem(rows[index]) } }
     var message: String { messageLabel.stringValue }
+    var scopeText: String { "\(scope) \(nameLabel.stringValue)" }
     var selectedTitle: String { (outlineView.item(atRow: outlineView.selectedRow) as? Row).map { $0.title + " " + $0.detail } ?? "none" }
 }
 
