@@ -161,6 +161,9 @@ final class SpellingTextView: NSTextView {
         document = newDocument
         guard let newDocument else { return }
         newDocument.storage.addLayoutManager(ownLayoutManager)
+        // While it's hidden (another kind of note is showing) AppKit would only
+        // redraw where the new text is, leaving the rest of the old one.
+        needsDisplay = true
         setSelectedRange(NSRange(location: 0, length: 0))
         scrollToBeginningOfDocument(nil)
     }
