@@ -206,6 +206,9 @@ public enum CommandLineCall: Equatable, Sendable {
             then the newest, as in Yomi. Prints each matching line as path:line: text, or
             the path alone if only the title or path matches.
 
+            The text in pictures and PDFs is searched too, but not in scanned PDFs, and new
+            pictures take a moment. Those come last, as path: text or path: page 3: text.
+
               --regex            the words are one regular expression
               --fuzzy            allow for typos
               --in <note|folder> only in this note, or this folder and those in it

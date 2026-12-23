@@ -278,8 +278,14 @@ final class CommandServer {
     // MARK: Finding
 
     struct Line: Encodable {
-        let line: Int
+        /// Nil in pictures and PDFs, whose lines aren't ones to go to.
+        var line: Int?
+        /// In a PDF.
+        var page: Int?
         let text: String
+
+        /// After the note.
+        var place: String { line.map { "\($0):" } ?? page.map { " page \($0):" } ?? "" }
     }
 
     struct Found: Encodable {
@@ -288,7 +294,7 @@ final class CommandServer {
             var matches: Int?
             let lines: [Line]
 
-            var text: String { lines.isEmpty ? note : lines.map { "\(note):\($0.line): \($0.text)" }.joined(separator: "\n") }
+            var text: String { lines.isEmpty ? note : lines.map { "\(note):\($0.place) \($0.text)" }.joined(separator: "\n") }
         }
 
         /// How many match, shown here or not.
@@ -315,15 +321,18 @@ final class CommandServer {
         let entries = try entries(in: command.place, from: directory, in: library, orNote: true).sorted { $0.modified > $1.modified }
         let pattern = SearchQuery(command.text, mode: command.mode).pattern
         return await Task.detached(priority: .userInitiated) {
-            let hits = NoteSearch.search(pattern, entries: entries, texts: library.texts)
+            let hits = NoteSearch.search(pattern, entries: entries, texts: library.texts, fileTexts: library.fileTexts)
             let byID = Dictionary(entries.map { ($0.id, $0) }) { a, _ in a }
             let most = command.place != nil && entries.count == 1 ? 200 : 10
             return Found(total: hits.count, notes: hits.prefix(command.limit).compactMap { hit in
                 guard let entry = byID[hit.id] else { return nil }
                 let wanted = Set(hit.lines.prefix(most))
                 var lines: [Line] = [], i = 0
-                (library.texts[hit.id] ?? "").enumerateLines { line, stop in
-                    if wanted.contains(i) { lines.append(.init(line: i + 1, text: NoteSearch.excerpt(line, around: pattern))) }
+                (library.searchableText(of: hit.id) ?? "").enumerateLines { line, stop in
+                    if wanted.contains(i) {
+                        let text = NoteSearch.excerpt(line, around: pattern)
+                        lines.append(entry.kind.isNote ? .init(line: i + 1, text: text) : .init(page: library.fileTexts[hit.id]?.page(ofLine: i), text: text))
+                    }
                     i += 1
                     stop = lines.count == wanted.count
                 }

@@ -68,8 +68,8 @@ final class ContentViewController: NSViewController {
         controller.onOpenFile = { [weak self] url, destination in self.map { $0.host?.content($0, open: url, at: nil, from: nil, in: destination) } }
         return controller
     }()
-    private lazy var image = ImageController()
-    private lazy var pdf = PDFController()
+    private lazy var image = ImageController(workspace: workspace)
+    private lazy var pdf = PDFController(workspace: workspace)
     private lazy var quickLook = QuickLookController()
     private(set) lazy var results: SearchResultsController = {
         let controller = SearchResultsController(workspace: workspace)

@@ -35,7 +35,9 @@ public enum AgentSkill {
         yomi backlinks Plan                        # the lines that link to it
         ```
 
-        Matches are printed as `note:line: text`. Search looks for words, not for
+        Matches are printed as `note:line: text`. Pictures and PDFs with the words in them
+        come after the notes, as `file: text` or `file: page 3: text`; the text of pictures
+        is recognised, so expect mistakes in it. Search looks for words, not for
         meaning, so try other words if nothing is found. `--fuzzy` allows for typos.
 
         ## Name notes

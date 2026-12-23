@@ -18,10 +18,10 @@ final class SearchRunner {
             let found: [NoteSearch.Hit]
             if let note {
                 found = snapshot.entries.first { $0.id == note }
-                    .flatMap { NoteSearch.search(pattern, in: $0, text: snapshot.texts[note] ?? "") }.map { [$0] } ?? []
+                    .flatMap { NoteSearch.search(pattern, in: $0, text: snapshot.searchableText(of: note) ?? "") }.map { [$0] } ?? []
             } else {
                 let entries = snapshot.entries(in: folder).sorted { $0.modified > $1.modified }
-                found = NoteSearch.search(pattern, entries: entries, texts: snapshot.texts)
+                found = NoteSearch.search(pattern, entries: entries, texts: snapshot.texts, fileTexts: snapshot.fileTexts)
             }
             await self?.finish(generation, found, done)
         }

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Full-text search over the in-memory note texts.
+/// Full-text search over the in-memory texts of notes, pictures and PDFs.
 ///
 /// A note matches a search for words when every term appears somewhere in its title, file name
 /// or text, ignoring case and accents ("cafe" finds "café"). Words are
@@ -27,18 +27,22 @@ public enum NoteSearch {
     /// Every file whose title, name or text contains all that `pattern`
     /// looks for. First those with all of it on one line, then the others;
     /// those that match only by allowing for typos come after both, in the
-    /// same way. Otherwise in the order given. Returns early (with what it
+    /// same way. Pictures and PDFs found by the text in them come after all
+    /// those. Otherwise in the order given. Returns early (with what it
     /// has) if the task is cancelled.
-    public static func search(_ pattern: SearchPattern, entries: [NoteEntry], texts: [String: String],
+    public static func search(_ pattern: SearchPattern, entries: [NoteEntry], texts: [String: String], fileTexts: [String: FileText] = [:],
                               maxLinesPerFile: Int = 200) -> [Hit] {
-        var ranked: [[Hit]] = [[], [], [], []]
+        var ranked: [[Hit]] = Array(repeating: [], count: 8)
         for entry in entries {
             if Task.isCancelled { break }
-            let text = texts[entry.id] ?? ""
-            let places = [entry.title + "\n" + entry.relativePath, text]
+            let inFile = texts[entry.id] == nil ? fileTexts[entry.id]?.text : nil
+            let text = texts[entry.id] ?? inFile ?? ""
+            let name = entry.title + "\n" + entry.relativePath
+            let places = [name, text]
             guard pattern.matches(places) else { continue }
             let hit = hit(for: entry, text: text, pattern: pattern, maxLines: maxLinesPerFile)
-            ranked[(pattern.matchesExactly(places) ? 0 : 2) + (hit.isTogether ? 0 : 1)].append(hit)
+            let isByText = inFile != nil && !pattern.matches([name])
+            ranked[(isByText ? 4 : 0) + (pattern.matchesExactly(places) ? 0 : 2) + (hit.isTogether ? 0 : 1)].append(hit)
         }
         return ranked.flatMap { $0 }
     }

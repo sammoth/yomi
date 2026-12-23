@@ -19,6 +19,9 @@ final class NotesFolder {
 
     private let scanner: FolderScanner
     private let dates: GitDates
+    /// Finds the text in pictures and PDFs, after each scan.
+    private var reader: FileTextReader!
+    private var fileTexts: [String: FileText] = [:]
     private var watcher: FileWatcher?
     private let queue = DispatchQueue(label: "yomi.scan", qos: .userInitiated)
     private var pendingPaths: [String] = []
@@ -36,6 +39,15 @@ final class NotesFolder {
         scanner = FolderScanner(root: url)
         dates = GitDates(root: url)
         isMissing = !Self.exists(url)
+        reader = FileTextReader(root: url) { [weak self] texts in
+            DispatchQueue.main.async {
+                guard let self, !self.isClosed else { return }
+                self.fileTexts = texts
+                guard self.snapshot != nil else { return }
+                self.snapshot?.fileTexts = texts
+                self.onChange?([])
+            }
+        }
         if !isMissing { watch() }
         scan()
     }
@@ -62,6 +74,7 @@ final class NotesFolder {
     func close() {
         isClosed = true
         watcher?.stop()
+        reader.close()
         waiting.forEach { $0.resume() }
         waiting = []
     }
@@ -115,9 +128,11 @@ final class NotesFolder {
                 let isSame = !isChanged && self.snapshot.map { $0.entries == result.entries && $0.folders == result.folders && $0.texts == result.texts && $0.pins == result.pins } == true
                     && self.isMissing == !isThere
                 self.snapshot = result
+                self.snapshot?.fileTexts = self.fileTexts
                 if isThere, self.isMissing { self.watch() }
                 self.isMissing = !isThere
                 if !isSame { self.onChange?(paths) }
+                if isThere { self.reader.update(result.entries) }
                 if self.isStale {
                     self.isStale = false
                     self.startScan([])

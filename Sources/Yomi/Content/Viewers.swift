@@ -263,9 +263,18 @@ final class WebController: NSViewController, NoteContentController, WKNavigation
 final class ImageController: NSViewController, NoteContentController {
     private(set) var fileURL: URL?
     private var scrollView: NSScrollView!
+    private let workspace: Workspace
     private let imageView = NSImageView()
+    private let marks = PictureMarks()
     private var fitsWindow = true
     private var loadedDate: Date?
+
+    init(workspace: Workspace) {
+        self.workspace = workspace
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
 
     override func loadView() {
         scrollView = NSScrollView()
@@ -281,6 +290,8 @@ final class ImageController: NSViewController, NoteContentController {
         imageView.animates = true
         imageView.imageFrameStyle = .none
         scrollView.documentView = imageView
+        marks.autoresizingMask = [.width, .height]
+        imageView.addSubview(marks)
         NotificationCenter.default.addObserver(self, selector: #selector(userMagnified),
                                                name: NSScrollView.willStartLiveMagnifyNotification, object: scrollView)
         view = scrollView
@@ -297,6 +308,7 @@ final class ImageController: NSViewController, NoteContentController {
         loadedDate = modificationDate(url)
         let image = NSImage(contentsOf: url) ?? NSImage()
         imageView.image = image
+        marks.marks = []
         // Pixel size, so a 2x screenshot shows at its real size.
         let rep = image.representations.first
         let size = (rep.map { NSSize(width: $0.pixelsWide, height: $0.pixelsHigh) }).flatMap { $0.width > 0 ? $0 : nil } ?? image.size
@@ -320,6 +332,21 @@ final class ImageController: NSViewController, NoteContentController {
         scrollView.magnification = scale
     }
 
+    /// Marks the words that were recognised. `line` is one of the text
+    /// that's searched.
+    func reveal(line: Int?, pattern: SearchPattern, scroll: Bool) {
+        let found = fileURL.flatMap { workspace.entry(for: $0) }.flatMap { workspace.snapshot?.fileTexts[$0.id] }
+        guard let found, !pattern.isEmpty else { marks.marks = []; return }
+        let runs = pattern.runs(in: found.text)
+        marks.marks = runs.flatMap { run in found.boxes(for: run.range).map { ($0, run.term) } }
+        guard scroll else { return }
+        let lines = FileText.lines(of: found.text)
+        let start = line.flatMap { lines.indices.contains($0) ? lines[$0].location : nil } ?? 0
+        guard let box = runs.first(where: { $0.range.location >= start }).flatMap({ found.boxes(for: $0.range).first }) else { return }
+        imageView.layoutSubtreeIfNeeded()
+        marks.scrollToVisible(marks.rect(of: box).insetBy(dx: -40, dy: -40))
+    }
+
     @objc private func userMagnified() { fitsWindow = false }
 
     func zoomIn() { fitsWindow = false; scrollView.magnification *= 1.25 }
@@ -331,6 +358,35 @@ final class ImageController: NSViewController, NoteContentController {
     func fileMayHaveChanged() {
         guard let fileURL, modificationDate(fileURL) != loadedDate else { return }
         load(fileURL)
+    }
+}
+
+/// The matches of a search, over the picture they're in.
+final class PictureMarks: NSView {
+    /// Boxes in parts of the picture's size, from its top left corner, and
+    /// the number of the term that's there.
+    var marks: [(box: CGRect, term: Int)] = [] {
+        didSet { needsDisplay = true }
+    }
+
+    override var isFlipped: Bool { true }
+    /// Clicks are for the picture.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func rect(of box: CGRect) -> NSRect {
+        NSRect(x: box.minX * bounds.width, y: box.minY * bounds.height, width: box.width * bounds.width, height: box.height * bounds.height)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        for (box, term) in marks {
+            let rect = rect(of: box).insetBy(dx: -2, dy: -1)
+            let color = SearchHighlight.color(ofTerm: term)
+            color.withAlphaComponent(0.3).setFill()
+            color.withAlphaComponent(1).setStroke()
+            let path = NSBezierPath(roundedRect: rect, xRadius: 2, yRadius: 2)
+            path.fill()
+            path.stroke()
+        }
     }
 }
 
@@ -351,8 +407,16 @@ final class CenteringClipView: NSClipView {
 @MainActor
 final class PDFController: NSViewController, NoteContentController {
     private(set) var fileURL: URL?
+    private let workspace: Workspace
     private var pdfView: PDFView!
     private var loadedDate: Date?
+
+    init(workspace: Workspace) {
+        self.workspace = workspace
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
 
     override func loadView() {
         pdfView = PDFView()
@@ -383,15 +447,31 @@ final class PDFController: NSViewController, NoteContentController {
         if let page, let restored = pdfView.document?.page(at: page) { pdfView.go(to: restored) }
     }
 
+    /// `line` is one of the text that's searched, which comes from the pages'.
     func reveal(line: Int?, pattern: SearchPattern, scroll: Bool) {
         guard let document = pdfView.document else { return }
-        let selections = pattern.literals(in: document.string ?? "").flatMap { text in
-            let color = SearchHighlight.color(ofTerm: pattern.runs(in: text).first?.term ?? 0).withAlphaComponent(1)
-            let found = document.findString(text, withOptions: [.caseInsensitive, .diacriticInsensitive])
-            for selection in found { selection.color = color }
-            return found
+        let fileText = fileURL.flatMap { workspace.entry(for: $0) }.flatMap { workspace.snapshot?.fileTexts[$0.id] }
+        guard let fileText, !pattern.isEmpty else { pdfView.highlightedSelections = nil; return }
+        // Getting a page's text takes a while: only for those with matches.
+        let lines = FileText.lines(of: fileText.text), text = fileText.text as NSString
+        var selections: [PDFSelection] = [], target: PDFSelection?
+        for (i, start) in fileText.pages.enumerated() where selections.count < 2000 {
+            let end = i + 1 < fileText.pages.count ? fileText.pages[i + 1] : lines.count
+            guard start < end, end <= lines.count, let page = document.page(at: i) else { continue }
+            let range = NSRange(location: lines[start].location, length: lines[end - 1].upperBound - lines[start].location)
+            guard !pattern.runs(in: text.substring(with: range), limit: 1).isEmpty, let string = page.string else { continue }
+            let wanted = line.flatMap { $0 >= start && $0 < end ? $0 - start : nil }.flatMap { line -> Int? in
+                let lines = FileText.lines(of: string)
+                return lines.indices.contains(line) ? lines[line].location : nil
+            }
+            for (range, term) in pattern.runs(in: string) {
+                guard let selection = page.selection(for: range) else { continue }
+                selection.color = SearchHighlight.color(ofTerm: term).withAlphaComponent(1)
+                selections.append(selection)
+                if target == nil, let wanted, range.location >= wanted { target = selection }
+            }
         }
         pdfView.highlightedSelections = selections.isEmpty ? nil : selections
-        if scroll, let first = selections.first { pdfView.go(to: first) }
+        if scroll, let target = target ?? selections.first { pdfView.go(to: target) }
     }
 }

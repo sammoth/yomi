@@ -10,6 +10,9 @@ public struct FolderSnapshot: Sendable {
     public var folders: [String]
     /// Full text of notes, keyed by `NoteEntry.id`, for previews and search.
     public var texts: [String: String]
+    /// The text in pictures and PDFs, as far as it's been read: see
+    /// `FileTextReader`. It's for searching, and nothing in it is a link.
+    public var fileTexts: [String: FileText] = [:]
     public var pins: Pins
 
     public init(root: URL, entries: [NoteEntry] = [], folders: [String] = [], texts: [String: String] = [:], pins: Pins = .init()) {

@@ -50,6 +50,7 @@ final class SearchResultsController: NSViewController, NoteContentController, WK
     override func loadView() {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
+        config.setURLSchemeHandler(Thumbnails(workspace: workspace), forURLScheme: Thumbnails.scheme)
         webView = LinkWebView(frame: .zero, configuration: config)
         webView.isOwnPage = true
         webView.onOpenLink = { [weak self] in self?.open($0, in: $1) }

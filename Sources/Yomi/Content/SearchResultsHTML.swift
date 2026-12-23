@@ -40,7 +40,7 @@ struct SearchResultsHTML {
         let note = query.note.map { SearchQuery.name(ofNote: $0) }
         let folder = query.folder.flatMap { path in snapshot?.folders.first { $0.content.root.path == path }?.name }
         let scope = (note ?? folder).map { " in \(Self.escape($0))" } ?? ""
-        let notes = note == nil ? " in \(hits.count) \(hits.count == 1 ? "note" : "notes")" : ""
+        let notes = note == nil ? " in \(hits.count) \(hits.allSatisfy { entries[$0.id]?.kind.isNote != false } ? "note" : "file")\(hits.count == 1 ? "" : "s")" : ""
         let total = hits.reduce(0) { $0 + $1.matchCount }
         var out = hits.isEmpty
             ? "<h1 class=\"summary\">No matches\(scope) for \(quoted)</h1>"
@@ -50,11 +50,12 @@ struct SearchResultsHTML {
         var linesShown = 0
         for hit in hits.prefix(Self.maxFiles) {
             guard let entry = entries[hit.id], linesShown < Self.maxLines else { break }
-            let text = snapshot?.texts[hit.id] ?? ""
+            let text = snapshot?.searchableText(of: hit.id) ?? ""
             let markdown = entry.kind == .markdown
             let numbered = entry.kind == .markdown || entry.kind == .plainText
             let excerpt = SearchExcerpt.make(text: text, matchLines: hit.lines, pattern: pattern, markdown: markdown)
-            out += section(entry: entry, hit: hit, excerpt: excerpt, numbered: numbered)
+            let fileText = snapshot?.fileTexts[hit.id]
+            out += section(entry: entry, hit: hit, excerpt: excerpt) { numbered ? String($0 + 1) : fileText?.page(ofLine: $0).map { "p. \($0)" } }
             linesShown += excerpt.groups.reduce(0) { $0 + $1.lines.count }
         }
         if hits.count > Self.maxFiles || linesShown >= Self.maxLines {
@@ -63,20 +64,21 @@ struct SearchResultsHTML {
         return out
     }
 
-    private mutating func section(entry: NoteEntry, hit: NoteSearch.Hit, excerpt: SearchExcerpt, numbered: Bool) -> String {
+    private mutating func section(entry: NoteEntry, hit: NoteSearch.Hit, excerpt: SearchExcerpt,
+                                  number: (Int) -> String?) -> String {
         let first = hit.lines.first ?? 0
         var count = "\(hit.matchCount) \(hit.matchCount == 1 ? "match" : "matches")"
-        if numbered, !hit.lines.isEmpty {
-            let shown = hit.lines.prefix(6).map { String($0 + 1) }.joined(separator: ", ")
-            count += " · \(hit.lines.count == 1 ? "line" : "lines") \(shown)\(hit.lines.count > 6 ? "…" : "")"
+        // Where they are: lines of a note, or pages of a PDF.
+        var places: [(line: Int, number: String)] = []
+        for line in hit.lines { if let number = number(line), number != places.last?.number { places.append((line, number)) } }
+        if entry.kind.isNote, !places.isEmpty {
+            count += " · \(places.count == 1 ? "line" : "lines") \(places.prefix(6).map(\.number).joined(separator: ", "))\(places.count > 6 ? "…" : "")"
         }
         var chips = ""
-        if numbered {
-            for line in hit.lines.prefix(8) {
-                chips += "<a class=\"chip\" data-l=\"\(line)\" href=\"\(link(entry.url, line))\">\(line + 1)</a>"
-            }
-            if hit.lines.count > 8 { chips += "<span class=\"chip more\">+\(hit.lines.count - 8)</span>" }
+        for place in places.prefix(8) {
+            chips += "<a class=\"chip\" data-l=\"\(place.line)\" href=\"\(link(entry.url, place.line))\">\(place.number)</a>"
         }
+        if places.count > 8 { chips += "<span class=\"chip more\">+\(places.count - 8)</span>" }
         let folder = place(entry)
         let path = folder.isEmpty ? entry.url.lastPathComponent : folder + "/" + entry.url.lastPathComponent
         var out = """
@@ -86,27 +88,31 @@ struct SearchResultsHTML {
         <span class="path">\(color(entry).map { "<span class=\"dot\" style=\"background: \($0.hex)\"></span>" } ?? "")<span class="full">\(Self.escape(path))</span><span class="folder">\(Self.escape(folder))</span></span>\
         <span class="count">\(count)</span></a>\
         <span class="badge">\(Self.escape(entry.url.pathExtension.uppercased()))</span><span class="chips">\(chips)</span></div>
-        <div class="body \(entry.kind == .plainText ? "plain" : "prose")">
+        <div class="body \(entry.kind == .plainText ? "plain" : "prose")\(entry.kind == .image ? " picture" : "")">
         """
+        if entry.kind == .image {
+            out += "<a class=\"thumb\" href=\"\(link(entry.url, first))\"><img src=\"\(Self.escape(Thumbnails.address(of: entry)))\" alt=\"\" loading=\"lazy\"></a><div>"
+        }
         for group in excerpt.groups {
             out += "<div class=\"group\">"
             // The note's title heading repeats the header: skip it.
             if let section = group.section, Self.stripMarkers(section.text, kind: section.kind) != entry.title {
-                out += "<a class=\"row sec\" href=\"\(link(entry.url, section.index))\"><span class=\"ln\">\(numbered ? String(section.index + 1) : "")</span>"
+                out += "<a class=\"row sec\" href=\"\(link(entry.url, section.index))\"><span class=\"ln\">\(number(section.index) ?? "")</span>"
                 out += "<div class=\"t\">\(inline(Self.stripMarkers(section.text, kind: section.kind), markdown: true, highlight: false))</div></a>"
             }
             for (i, line) in group.lines.enumerated() {
-                out += row(line, url: entry.url, numbered: numbered, markdown: entry.kind == .markdown,
+                out += row(line, url: entry.url, number: number(line.index), markdown: entry.kind == .markdown,
                            previous: i > 0 ? group.lines[i - 1].kind : nil,
                            next: i + 1 < group.lines.count ? group.lines[i + 1].kind : nil)
             }
             out += "</div>"
         }
+        if entry.kind == .image { out += "</div>" }
         out += "</div></section>"
         return out
     }
 
-    private mutating func row(_ line: SearchExcerpt.Line, url: URL, numbered: Bool, markdown: Bool,
+    private mutating func row(_ line: SearchExcerpt.Line, url: URL, number: String?, markdown: Bool,
                               previous: SearchExcerpt.Kind?, next: SearchExcerpt.Kind?) -> String {
         var classes = ["row", line.isMatch ? "m" : "c"]
         var body: String
@@ -137,7 +143,7 @@ struct SearchResultsHTML {
         if line.trimmedStart { body = "… " + body }
         if line.trimmedEnd { body += " …" }
         return "<a class=\"\(classes.joined(separator: " "))\" data-l=\"\(line.index)\" href=\"\(link(url, line.index))\">"
-            + "<span class=\"ln\">\(numbered ? String(line.index + 1) : "")</span><div class=\"t\">\(body)</div></a>"
+            + "<span class=\"ln\">\(number ?? "")</span><div class=\"t\">\(body)</div></a>"
     }
 
     private static func sameBox(_ other: SearchExcerpt.Kind?, _ kind: SearchExcerpt.Kind) -> Bool {
@@ -266,6 +272,7 @@ struct SearchResultsHTML {
         case .html:
             return "<svg class=\"icon\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" aria-hidden=\"true\"><circle cx=\"8\" cy=\"8\" r=\"6.5\"/><path d=\"M1.5 8h13M8 1.5c2 2 2 11 0 13M8 1.5c-2 2-2 11 0 13\"/></svg>"
         case .plainText: path = "<path d=\"M4.5 5h5M4.5 8h5M4.5 11h3\"/>"
+        case .image: path = "<circle cx=\"5\" cy=\"6.5\" r=\"1\"/><path d=\"M3 12.5l3-3.5 2 2 1.5-1.5 1.5 3\"/>"
         case .richText: path = "<path d=\"M4.5 6h5M4.5 9h5M4.5 12h3\" stroke-width=\"1.8\"/>"
         default: path = "<path d=\"M4.5 7h5M4.5 10h5\"/>"
         }
@@ -374,6 +381,17 @@ struct SearchResultsHTML {
     .cards .prose .t { font-size: 16px; line-height: 26px; }
     .cards .group + .group { border-top: 1px solid rgba(255,255,255,.08); margin: 12px -20px 0; padding: 12px 20px 0; }
     .cards .sec .t { font: 600 11px/18px -apple-system, system-ui, sans-serif; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); }
+
+    /* The picture beside what's in it. */
+    .body.picture { display: flex; align-items: flex-start; gap: 16px; }
+    .picture > div { flex: 1 1 auto; min-width: 0; }
+    .thumb { flex: none; line-height: 0; }
+    .thumb img { max-width: 180px; max-height: 120px; min-height: 24px; border-radius: 4px; border: 1px solid var(--sep); background: #fff; }
+    .ruled .body.picture { padding-left: 54px; }
+    .ruled .bare .body.picture { padding-bottom: 14px; }
+    .picture .row { display: block; }
+    .picture .ln { display: none; }
+    .ruled .picture .group + .group::before { margin-left: 0; }
 
     /* The match Return opens. */
     #root .row.sel, #root .bare .hdr.sel { background: rgba(255,255,255,.14); }

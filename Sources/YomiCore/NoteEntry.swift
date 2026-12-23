@@ -26,7 +26,8 @@ public enum NoteKind: String, Sendable, CaseIterable {
         }
     }
 
-    /// Kinds whose full text is kept in memory for previews and search.
+    /// Kinds whose full text is kept in memory for previews and search. That
+    /// in pictures and PDFs is kept apart: see `FileTextReader`.
     public var hasText: Bool { isNote }
 }
 

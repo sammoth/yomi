@@ -2,7 +2,8 @@ import AppKit
 import YomiCore
 
 /// The flat note list: every note under the root, newest first, each row a
-/// title, up to two lines of preview, and the date and folder.
+/// title, up to two lines of preview, and the date and folder. A search also
+/// lists the pictures and PDFs it finds.
 @MainActor
 final class NoteListController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
     private let workspace: Workspace
@@ -90,7 +91,7 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
         _ = view
         let pinned = workspace.snapshot?.pinnedInList ?? []
         notes = (workspace.snapshot?.entries(in: folder) ?? [])
-            .filter { $0.kind.isNote && (searchHits == nil || searchHits?[$0.id] != nil) }
+            .filter { searchHits == nil ? $0.kind.isNote : $0.kind != .other && searchHits?[$0.id] != nil }
             .sorted {
                 if searchHits != nil { return searchRanks[$0.id] ?? .max < searchRanks[$1.id] ?? .max }
                 let isPinned = pinned.contains($0.id)
@@ -217,8 +218,10 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
         menu.addItem(.separator())
         addNewNoteItems(to: menu, suffix: " in \u{201C}\(workspace.place(of: entry).isEmpty ? workspace.folder(of: entry.url)?.name ?? "Notes" : workspace.place(of: entry))\u{201D}")
         menu.addItem(.separator())
-        let isPinned = workspace.isPinnedInList(entry)
-        menu.addItem(ActionMenuItem("Pin to Top of List", isOn: isPinned) { [weak self] in self?.actions?.setPinnedInList(!isPinned, entry) })
+        if entry.kind.isNote {
+            let isPinned = workspace.isPinnedInList(entry)
+            menu.addItem(ActionMenuItem("Pin to Top of List", isOn: isPinned) { [weak self] in self?.actions?.setPinnedInList(!isPinned, entry) })
+        }
         menu.addItem(withTitle: "Rename…", action: #selector(renameClicked), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Show in Finder", action: #selector(revealClicked), keyEquivalent: "").target = self
         menu.addItem(.separator())
@@ -413,6 +416,7 @@ final class NoteCellView: NSTableCellView {
 
     static func previewText(_ entry: NoteEntry, snippet: String? = nil) -> String {
         if let snippet { return snippet }
+        if !entry.kind.isNote { return entry.kind == .pdf ? "PDF" : "Picture" }
         return entry.preview.isEmpty ? "No additional text" : entry.preview
     }
 

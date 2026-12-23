@@ -19,6 +19,8 @@ public struct LibrarySnapshot: Sendable {
     public let entries: [NoteEntry]
     /// Full text of notes by `NoteEntry.id`.
     public let texts: [String: String]
+    /// The text in pictures and PDFs, likewise.
+    public let fileTexts: [String: FileText]
     /// Full paths of what's pinned: see `Pins`.
     public let pinnedInList: Set<String>
     public let pinnedInFolders: Set<String>
@@ -29,12 +31,18 @@ public struct LibrarySnapshot: Sendable {
         texts = folders.dropFirst().reduce(into: folders.first?.content.texts ?? [:]) { texts, folder in
             texts.merge(folder.content.texts) { a, _ in a }
         }
+        fileTexts = folders.dropFirst().reduce(into: folders.first?.content.fileTexts ?? [:]) { texts, folder in
+            texts.merge(folder.content.fileTexts) { a, _ in a }
+        }
         func paths(_ pins: (Pins) -> Set<String>) -> Set<String> {
             Set(folders.flatMap { folder in pins(folder.content.pins).map { folder.content.root.path + "/" + $0 } })
         }
         pinnedInList = paths(\.inList)
         pinnedInFolders = paths(\.inFolders)
     }
+
+    /// All there is to search in a file.
+    public func searchableText(of id: String) -> String? { texts[id] ?? fileTexts[id]?.text }
 
     public func folder(of entry: NoteEntry) -> Folder? { folders.first { $0.content.root.path == entry.rootPath } }
 
