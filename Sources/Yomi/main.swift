@@ -644,6 +644,7 @@ struct PaneScript {
         case "autocommit": controller.workspace.folders.forEach { windows.git.committer(for: $0.url)?.isEnabled = true }
         case "nocommit": controller.workspace.folders.forEach { windows.git.committer(for: $0.url)?.isEnabled = false }
         case "autosync": controller.workspace.folders.forEach { windows.git.committer(for: $0.url)?.sync.isAutomatic = true }
+        case "backlink": controller.panel.backlinks.select([Int(argument)!])
         case "pick": controller.history.pick(Int(argument)!)
         case "restore": controller.content.diff.map { $0.restore(Int(argument)!) }
         case "source": controller.content.diff?.showsSource.toggle()

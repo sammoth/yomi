@@ -225,6 +225,7 @@ final class BacklinksController: NSViewController, NSOutlineViewDataSource, NSOu
     func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
         let view = FlatRowView()
         view.isMarked = isMarked(item)
+        if case .note = (item as? Row)?.kind { view.topGap = Self.noteGap }
         return view
     }
 
@@ -268,6 +269,10 @@ final class BacklinksController: NSViewController, NSOutlineViewDataSource, NSOu
     }
 
     private static let maxLines = 3
+    /// Above and below the text of a note or a line, inside its highlight.
+    private static let padding: CGFloat = 3
+    /// Above a note, to the lines of the one before.
+    private static let noteGap: CGFloat = 7
     private static func leading(_ row: Row) -> CGFloat { row.isSection ? 15 : 8 }
     private static let trailing: CGFloat = 12
 
@@ -286,12 +291,12 @@ final class BacklinksController: NSViewController, NSOutlineViewDataSource, NSOu
         guard let row = item as? Row else { return 24 }
         switch row.kind {
         case .section: return 32
-        case .note: return 26
+        case .note: return Self.noteGap + ceil(Self.label(row).intrinsicContentSize.height) + 2 * Self.padding
         case .mention:
             let width = outlineView.bounds.width - 16 - Self.leading(row) - Self.trailing
             let label = Self.label(row)
             label.preferredMaxLayoutWidth = max(width, 60)
-            return ceil(label.intrinsicContentSize.height) + 7
+            return ceil(label.intrinsicContentSize.height) + 2 * Self.padding
         }
     }
 
@@ -311,8 +316,8 @@ final class BacklinksController: NSViewController, NSOutlineViewDataSource, NSOu
         let cell = NSTableCellView()
         cell.addSubview(label)
         if !row.isSection { cell.toolTip = row.url.map { $0.lastPathComponent } }
-        let top: NSLayoutConstraint = if case .mention = row.kind { label.topAnchor.constraint(equalTo: cell.topAnchor, constant: 1) }
-            else { label.bottomAnchor.constraint(equalTo: cell.bottomAnchor, constant: row.isSection ? -7 : -3) }
+        let top: NSLayoutConstraint = if case .mention = row.kind { label.topAnchor.constraint(equalTo: cell.topAnchor, constant: Self.padding) }
+            else { label.bottomAnchor.constraint(equalTo: cell.bottomAnchor, constant: row.isSection ? -7 : -Self.padding) }
         NSLayoutConstraint.activate([
             top,
             label.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: Self.leading(row)),
@@ -346,6 +351,8 @@ final class BacklinksController: NSViewController, NSOutlineViewDataSource, NSOu
     }
 
     /// For tests.
+    func select(_ rows: IndexSet) { outlineView.selectRowIndexes(rows, byExtendingSelection: false) }
+
     var summary: String {
         "\(nameLabel.stringValue) \(messageLabel.stringValue) marked=\(marked ?? "none") \((0..<outlineView.numberOfRows).map { (outlineView.item(atRow: $0) as? Row).map { "\($0.title)\($0.line.map { ":\($0)" } ?? "")" } ?? "" })"
     }

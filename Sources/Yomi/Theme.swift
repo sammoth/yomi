@@ -29,12 +29,22 @@ final class FlatRowView: NSTableRowView {
     /// In faint blue, besides what's selected.
     var isMarked = false { didSet { if isMarked != oldValue { needsDisplay = true } } }
 
+    /// Left out of the highlight: at the top, a gap to the row before.
+    var topGap: CGFloat = 0
+
+    private var highlight: NSRect {
+        var rect = bounds
+        rect.origin.y += topGap
+        rect.size.height -= topGap
+        return rect
+    }
+
     override func drawBackground(in dirtyRect: NSRect) {
         Theme.background.setFill()
         bounds.fill()
         if isMarked {
             NSColor.controlAccentColor.withAlphaComponent(0.28).setFill()
-            bounds.fill(using: .sourceOver)
+            highlight.fill(using: .sourceOver)
         }
         if drawsSeparator {
             Theme.separator.setFill()
@@ -45,7 +55,7 @@ final class FlatRowView: NSTableRowView {
     override func drawSelection(in dirtyRect: NSRect) {
         guard selectionHighlightStyle != .none else { return }
         (isEmphasized ? Theme.selection : Theme.selectionInactive).setFill()
-        var rect = bounds
+        var rect = highlight
         if drawsSeparator { rect.size.height -= 1 }
         rect.fill(using: .sourceOver)
     }
