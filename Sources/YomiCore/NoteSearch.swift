@@ -11,7 +11,8 @@ public enum NoteSearch {
 
     /// One matching file.
     public struct Hit: Sendable, Equatable {
-        public let relativePath: String
+        /// The note's `NoteEntry.id`.
+        public let id: String
         /// Zero-based lines of the text that contain a match.
         public let lines: [Int]
         /// Total matches in the text, capped.
@@ -33,7 +34,7 @@ public enum NoteSearch {
         var ranked: [[Hit]] = [[], [], [], []]
         for entry in entries {
             if Task.isCancelled { break }
-            let text = texts[entry.relativePath] ?? ""
+            let text = texts[entry.id] ?? ""
             let places = [entry.title + "\n" + entry.relativePath, text]
             guard pattern.matches(places) else { continue }
             let hit = hit(for: entry, text: text, pattern: pattern, maxLines: maxLinesPerFile)
@@ -84,7 +85,7 @@ public enum NoteSearch {
             }
             index += 1
         }
-        return Hit(relativePath: entry.relativePath, lines: lines, matchCount: count,
+        return Hit(id: entry.id, lines: lines, matchCount: count,
                    snippet: snippet ?? fallbackSnippet.map { trimmed($0, around: pattern) }, isTogether: isTogether)
     }
 

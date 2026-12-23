@@ -162,7 +162,12 @@ final class ContentViewController: NSViewController {
 
     /// This tab, to open again later. Nil without a file or a search.
     func saved(in root: URL) -> SavedLayout.Tab? {
-        if let search { return search.pattern.isEmpty ? nil : .init(search: search.query) }
+        if let search {
+            if search.pattern.isEmpty { return nil }
+            var query = search.query
+            query.note = query.note.map { MarkdownLink.relativePath(of: URL(fileURLWithPath: $0), from: root) }
+            return .init(search: query)
+        }
         guard let url = fileURL, workspace.contains(url) else { return nil }
         let path = MarkdownLink.relativePath(of: url, from: root)
         if let restoring, restoring.path == path { return restoring }
@@ -171,7 +176,12 @@ final class ContentViewController: NSViewController {
     }
 
     func restore(_ tab: SavedLayout.Tab, in root: URL) {
-        if let query = tab.query { showSearch(query); return }
+        if var query = tab.query {
+            // As the scanner has it, symlinks resolved.
+            query.note = query.note.map { root.appendingPathComponent($0).standardizedFileURL.resolvingSymlinksInPath().path }
+            showSearch(query)
+            return
+        }
         open(root.appendingPathComponent(tab.path))
         restoring = tab
     }
@@ -276,9 +286,7 @@ final class ContentViewController: NSViewController {
         if isShowingNeovim {
             if let target = moved(neovim?.fileURL) { editInNeovim(target, line: nil) }
         } else if let search {
-            if let root = workspace.root, let note = search.query.note, let target = moved(root.appendingPathComponent(note)) {
-                search.follow(note: MarkdownLink.relativePath(of: target, from: root))
-            }
+            if let target = search.query.note.flatMap({ moved(URL(fileURLWithPath: $0)) }) { search.follow(note: target.standardizedFileURL.resolvingSymlinksInPath().path) }
         } else if let current {
             // Text notes know: their shared document moved, taking its views along.
             if let target = moved(current.fileURL) ?? current.fileURL { current.load(target); load(target) }

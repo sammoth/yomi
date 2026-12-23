@@ -150,8 +150,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     /// The active tab's note, if its text can be searched.
     private var searchableNote: String? {
-        guard let path = content.fileURL.flatMap({ workspace.entry(for: $0)?.relativePath }), workspace.snapshot?.texts[path] != nil else { return nil }
-        return path
+        guard let id = content.fileURL.flatMap({ workspace.entry(for: $0)?.id }), workspace.snapshot?.texts[id] != nil else { return nil }
+        return id
     }
 
     @objc func searchAllNotes(_ sender: Any?) {

@@ -16,7 +16,7 @@ final class SearchRunner {
         task = Task.detached(priority: .userInitiated) { [weak self] in
             let found: [NoteSearch.Hit]
             if let note {
-                found = snapshot.entries.first { $0.relativePath == note }
+                found = snapshot.entries.first { $0.id == note }
                     .flatMap { NoteSearch.search(pattern, in: $0, text: snapshot.texts[note] ?? "") }.map { [$0] } ?? []
             } else {
                 let entries = snapshot.entries.sorted { $0.modified > $1.modified }

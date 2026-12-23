@@ -54,7 +54,7 @@ import Testing
         #expect(Set(first.entries.map(\.relativePath)) == ["Work/Plan.md", "a.txt"])
         #expect(first.folders == ["Work"])
         #expect(first.entries.first { $0.relativePath == "Work/Plan.md" }?.title == "Plan")
-        #expect(first.texts["Work/Plan.md"] == "# Plan\nDo things")
+        #expect(first.texts[first.entries.first { $0.relativePath == "Work/Plan.md" }!.id] == "# Plan\nDo things")
 
         try "# Plan v2\nMore".write(to: root.appendingPathComponent("Work/Plan.md"), atomically: true, encoding: .utf8)
         let second = scanner.scan()

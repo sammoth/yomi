@@ -8,7 +8,7 @@ public struct FolderSnapshot: Sendable {
     public var entries: [NoteEntry]
     /// Every visible folder, as relative paths (`Work`, `Work/2026`).
     public var folders: [String]
-    /// Full text of notes, keyed by relative path, for previews and search.
+    /// Full text of notes, keyed by `NoteEntry.id`, for previews and search.
     public var texts: [String: String]
 
     public init(root: URL, entries: [NoteEntry] = [], folders: [String] = [], texts: [String: String] = [:]) {
@@ -78,7 +78,7 @@ public final class FolderScanner: @unchecked Sendable {
             }
             let item = fresh[relative]!
             entries.append(item.entry)
-            if let text = item.text { texts[relative] = text }
+            if let text = item.text { texts[item.entry.id] = text }
         }
 
         cache = fresh

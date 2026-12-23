@@ -84,9 +84,9 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
     func reload() {
         _ = view
         notes = (workspace.snapshot?.entries ?? [])
-            .filter { $0.kind.isNote && (searchHits == nil || searchHits?[$0.relativePath] != nil) }
+            .filter { $0.kind.isNote && (searchHits == nil || searchHits?[$0.id] != nil) }
             .sorted {
-                if searchHits != nil { return searchRanks[$0.relativePath] ?? .max < searchRanks[$1.relativePath] ?? .max }
+                if searchHits != nil { return searchRanks[$0.id] ?? .max < searchRanks[$1.id] ?? .max }
                 return $0.modified > $1.modified
             }
         tableView.reloadData()
@@ -95,8 +95,8 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
 
     /// Filter to search hits and highlight the terms; nil shows every note.
     func applySearch(_ hits: [NoteSearch.Hit]?, pattern: SearchPattern) {
-        searchHits = hits.map { Dictionary($0.map { ($0.relativePath, $0) }, uniquingKeysWith: { a, _ in a }) }
-        searchRanks = Dictionary((hits ?? []).enumerated().map { ($1.relativePath, $0) }, uniquingKeysWith: { a, _ in a })
+        searchHits = hits.map { Dictionary($0.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
+        searchRanks = Dictionary((hits ?? []).enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
         self.pattern = pattern
         reload()
     }
@@ -143,14 +143,14 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let cell = tableView.makeView(withIdentifier: NoteCellView.identifier, owner: nil) as? NoteCellView ?? NoteCellView()
         let entry = notes[row]
-        cell.configure(with: entry, snippet: searchHits?[entry.relativePath]?.snippet, pattern: pattern)
+        cell.configure(with: entry, snippet: searchHits?[entry.id]?.snippet, pattern: pattern)
         return cell
     }
 
     /// Rows fit their preview: one or two lines at the current width.
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
         let entry = notes[row]
-        return NoteCellView.height(for: entry, snippet: searchHits?[entry.relativePath]?.snippet, width: tableView.bounds.width)
+        return NoteCellView.height(for: entry, snippet: searchHits?[entry.id]?.snippet, width: tableView.bounds.width)
     }
 
     @objc private func widthChanged() {

@@ -22,7 +22,7 @@ struct SearchResultsHTML {
 
     /// The page body for `hits`.
     mutating func body(hits: [NoteSearch.Hit], snapshot: FolderSnapshot?) -> String {
-        let entries = Dictionary((snapshot?.entries ?? []).map { ($0.relativePath, $0) }, uniquingKeysWith: { a, _ in a })
+        let entries = Dictionary((snapshot?.entries ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         if let problem = pattern.problem { return "<h1 class=\"summary\">\(problem.message)</h1>" }
         // Said once if it goes for every term.
         let isAllFuzzy = pattern.terms.allSatisfy { $0.kind == .fuzzy }
@@ -39,8 +39,8 @@ struct SearchResultsHTML {
 
         var linesShown = 0
         for hit in hits.prefix(Self.maxFiles) {
-            guard let entry = entries[hit.relativePath], linesShown < Self.maxLines else { break }
-            let text = snapshot?.texts[hit.relativePath] ?? ""
+            guard let entry = entries[hit.id], linesShown < Self.maxLines else { break }
+            let text = snapshot?.texts[hit.id] ?? ""
             let markdown = entry.kind == .markdown
             let numbered = entry.kind == .markdown || entry.kind == .plainText
             let excerpt = SearchExcerpt.make(text: text, matchLines: hit.lines, pattern: pattern, markdown: markdown)
@@ -69,7 +69,7 @@ struct SearchResultsHTML {
         }
         let folder = (entry.relativePath as NSString).deletingLastPathComponent
         var out = """
-        <section class="note\(hit.lines.isEmpty ? " bare" : "")" data-p="\(Self.escape(entry.relativePath))">
+        <section class="note\(hit.lines.isEmpty ? " bare" : "")" data-p="\(Self.escape(entry.id))">
         <div class="hdr"><a class="open" href="\(link(entry.url, first))">\(Self.icon(entry.kind))\
         <span class="title">\(highlighted(entry.title))</span>\
         <span class="path"><span class="full">\(Self.escape(entry.relativePath))</span><span class="folder">\(Self.escape(folder))</span></span>\

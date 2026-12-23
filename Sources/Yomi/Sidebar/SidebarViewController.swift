@@ -228,7 +228,7 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
             guard new.problem == nil else { return }
             pattern = new
             list.applySearch(found, pattern: new)
-            tree.applySearch(Set(found.map(\.relativePath)), pattern: new)
+            tree.applySearch(Set(found.map(\.id)), pattern: new)
             onSearch?(new)
         }
     }

@@ -11,6 +11,9 @@ import Testing
         NoteEntry(url: URL(fileURLWithPath: "/notes/" + path), relativePath: path, kind: .markdown, modified: .now, size: 0, title: title, preview: "")
     }
 
+    private func byID(_ texts: [String: String]) -> [String: String] { Dictionary(uniqueKeysWithValues: texts.map { ("/notes/" + $0, $1) }) }
+    private func path(_ hit: NoteSearch.Hit) -> String { String(hit.id.dropFirst("/notes/".count)) }
+
     @Test func regexMatchesLineByLine() {
         #expect(found("^- .*milk$", .regex, in: "- oat milk\n- milk jug\r\n- Milk\nmilk") == ["- oat milk", "- Milk"])
         #expect(found("a\\s+b", .regex, in: "a\nb a  b") == ["a  b"])
@@ -83,7 +86,7 @@ import Testing
         #expect(found("~harbuor /\\d+/ sea", .words, in: "Harbour 12, seaside, harbuo") == ["Harbour", "12", "sea", "harbuo"])
         let texts = ["a.md": "harbour 12", "b.md": "harbour", "c.md": "harbuor 7"]
         let entries = ["a.md", "b.md", "c.md"].map { entry($0) }
-        #expect(NoteSearch.search(.init("~harbuor /^\\w+ \\d+$/"), entries: entries, texts: texts).map(\.relativePath) == ["c.md", "a.md"])
+        #expect(NoteSearch.search(.init("~harbuor /^\\w+ \\d+$/"), entries: entries, texts: byID(texts)).map(path) == ["c.md", "a.md"])
         #expect(SearchPattern("sea /(/").problem == .invalid)
         #expect(SearchPattern("sea \"/(/\"").problem == nil)
         #expect(SearchPattern("\"garlci\"", mode: .fuzzy).ranges(in: "garlic").isEmpty)
@@ -92,8 +95,8 @@ import Testing
     @Test func fuzzyPutsExactMatchesFirst() {
         let texts = ["a.md": "garlick", "b.md": "garlci", "c.md": "garlic"]
         let entries = ["b.md", "a.md", "c.md"].map { entry($0) }
-        let hits = NoteSearch.search(.init("garlic", mode: .fuzzy), entries: entries, texts: texts)
-        #expect(hits.map(\.relativePath) == ["a.md", "c.md", "b.md"])
+        let hits = NoteSearch.search(.init("garlic", mode: .fuzzy), entries: entries, texts: byID(texts))
+        #expect(hits.map(path) == ["a.md", "c.md", "b.md"])
     }
 
     @Test func literalsAreWhatMatched() {
@@ -108,7 +111,7 @@ import Testing
     }
 
     @Test func markupMatchesShowTheLineAsWritten() {
-        let hits = NoteSearch.search(.init("^- \\[x\\]", mode: .regex), entries: [entry("a.md")], texts: ["a.md": "One\n- [x] eggs"])
+        let hits = NoteSearch.search(.init("^- \\[x\\]", mode: .regex), entries: [entry("a.md")], texts: byID(["a.md": "One\n- [x] eggs"]))
         #expect(hits.first?.snippet?.contains("eggs") == true)
         #expect(hits.first?.lines == [1])
     }

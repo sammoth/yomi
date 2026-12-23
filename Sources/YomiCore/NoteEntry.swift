@@ -32,7 +32,8 @@ public enum NoteKind: String, Sendable, CaseIterable {
 
 /// One file under the root folder.
 public struct NoteEntry: Identifiable, Hashable, Sendable {
-    public var id: String { relativePath }
+    /// The full path: notes in different folders can have the same relative one.
+    public var id: String { url.path }
 
     public let url: URL
     /// Path from the root folder, with `/` separators, e.g. `Work/Plan.md`.

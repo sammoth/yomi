@@ -193,7 +193,7 @@ final class WebController: NSViewController, NoteContentController, WKNavigation
     /// map onto a rendered page.
     func reveal(line: Int?, pattern: SearchPattern, scroll: Bool) {
         guard scroll, let fileURL,
-              let term = pattern.literals(in: workspace.entry(for: fileURL).flatMap { workspace.snapshot?.texts[$0.relativePath] } ?? "").first else { return }
+              let term = pattern.literals(in: workspace.entry(for: fileURL).flatMap { workspace.snapshot?.texts[$0.id] } ?? "").first else { return }
         if webView.isLoading { pendingFind = term } else { find(term) }
     }
 

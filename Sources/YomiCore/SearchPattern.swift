@@ -15,7 +15,7 @@ public struct SearchQuery: Codable, Equatable, Sendable {
 
     public var text: String
     public var mode: Mode
-    /// Only in this note, by its path from the notes folder.
+    /// Only in this note, by its `NoteEntry.id`.
     public var note: String?
 
     public init(_ text: String, mode: Mode = .words, note: String? = nil) {
