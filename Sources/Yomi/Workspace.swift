@@ -306,8 +306,9 @@ final class Workspace {
         rescan()
     }
 
-    /// Writes a file as it was in a commit, or before one that deleted it.
-    func restore(_ file: Comparison.File, at commit: String, from repository: GitRepository) throws {
+    /// Writes a file as it was in a commit, or before one that deleted it, and
+    /// says which version that is.
+    func restore(_ file: Comparison.File, at commit: String, from repository: GitRepository) throws -> GitRepository.Version {
         let root = repository.notesRoot
         let source = repository.contents(of: file.path, at: commit) != nil ? (file.path, commit) : (file.oldPath, file.old ?? commit)
         func missing() -> Error {
@@ -315,6 +316,7 @@ final class Workspace {
         }
         // A rich text note's package goes back whole, with its pictures.
         let package = Comparison.shownPath(source.0)
+        let version = try repository.version(of: package, at: source.1)
         let target = root.appendingPathComponent(Comparison.shownPath(file.target))
         try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
         if package != source.0 {
@@ -330,6 +332,7 @@ final class Workspace {
             try data.write(to: target, options: .atomic)
         }
         rescan()
+        return version
     }
 
     /// Moves (or copies, for files dragged in from elsewhere) into `folder`,

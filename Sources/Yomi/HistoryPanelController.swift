@@ -26,6 +26,8 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
         let title: String
         let detail: String
         let children: [Row]
+        /// It put back an earlier version.
+        var isRestored: Bool { if case .entry(let entry) = kind { entry.commits[0].restored != nil } else { false } }
 
         init(id: String, kind: Kind, title: String, detail: String = "", children: [Row] = []) {
             self.id = id
@@ -350,6 +352,13 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
                 detail += "  ·  " + count(newest.changes.count, "file")
                 children = newest.changes.map { Row(id: "file \(newest.id) \($0.path)", kind: .file($0, commit: newest), title: title(of: $0)) }
             }
+            if let version = newest.restored {
+                let when = format(version: version.date)
+                let name = newest.changes.first.map { Comparison.shownPath($0.path) } ?? ""
+                rows.append(Row(id: "entry \(oldest.id)", kind: .entry(entry), title: isOneFile ? "Restored to \(when)" : "Restored \(name)",
+                                detail: [time(newest), isOneFile ? nil : when, version.shortCommit].compactMap { $0 }.joined(separator: "  ·  "), children: children))
+                continue
+            }
             let title = isOneFile ? newest.changes.first.map { title(of: $0, isOneFile: true) } ?? newest.subject : newest.subject
             // By its oldest commit: newer ones may still join it.
             rows.append(Row(id: "entry \(oldest.id)", kind: .entry(entry), title: title, detail: detail, children: children))
@@ -368,6 +377,12 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
         case .renamed(let from): ("Renamed", " from \(from)")
         }
         return isOneFile ? verb + suffix : "\(verb) \(change.path)\(suffix)"
+    }
+
+    private static func format(version date: Date) -> String {
+        let isThisYear = Calendar.current.isDate(date, equalTo: .now, toGranularity: .year)
+        let day = date.formatted(isThisYear ? .dateTime.day().month(.abbreviated) : .dateTime.day().month(.abbreviated).year())
+        return "\(day) at \(date.formatted(date: .omitted, time: .shortened))"
     }
 
     private static func format(day: Date) -> String {
@@ -394,6 +409,16 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
         title.font = row.isDay ? .systemFont(ofSize: 11, weight: .semibold) : .systemFont(ofSize: 12)
         title.textColor = row.isDay ? .secondaryLabelColor : Theme.text
         title.lineBreakMode = .byTruncatingMiddle
+        if row.isRestored {
+            title.font = .systemFont(ofSize: 12, weight: .semibold)
+            let text = NSMutableAttributedString(attributedString: title.attributedStringValue)
+            let icon = NSTextAttachment()
+            icon.image = NSImage(systemSymbolName: "arrow.counterclockwise", accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold).applying(.init(paletteColors: [Theme.text])))
+            text.insert(NSAttributedString(string: " "), at: 0)
+            text.insert(NSAttributedString(attachment: icon), at: 0)
+            title.attributedStringValue = text
+        }
         var labels = [title]
         if !row.detail.isEmpty {
             let detail = NSTextField(labelWithString: row.detail)

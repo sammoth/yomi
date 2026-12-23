@@ -215,9 +215,47 @@ final class AutoCommitter {
         guard let repository else { return }
         let commits = isEnabled
         queue.async {
-            if commits { _ = try? repository.commitChanges() }
-            let result = Result { try repository.uncommittedChanges() }
+            let result = Result {
+                // What's put back couldn't be committed.
+                if try repository.isUnfinished() {
+                    throw GitRepository.Failure(command: "restore", output: "A merge or rebase isn\u{2019}t finished in this folder.")
+                }
+                if commits { _ = try? repository.commitChanges() }
+                return try repository.uncommittedChanges()
+            }
             DispatchQueue.main.async { done(result) }
+        }
+    }
+
+    /// Has `write` put back a version of a file, and gives that a commit of its
+    /// own, even with auto-commit off. `done` gets what went wrong with it.
+    func commitRestored(_ path: String, by write: () throws -> GitRepository.Version, then done: @escaping @MainActor (Error?) -> Void) throws {
+        guard let repository else { return }
+        // Only this thread starts commits, so once those under way are done,
+        // none can take the file before this one does.
+        whileIdle {}
+        let version = try write()
+        queue.async {
+            var result = Result { try repository.commitRestored(path, to: version) }
+            // Another git (a terminal, an editor) can be busy for a moment.
+            for _ in 0..<10 {
+                guard case .failure(let error as GitRepository.Failure) = result, error.isLocked else { break }
+                Thread.sleep(forTimeInterval: 0.2)
+                result = Result { try repository.commitRestored(path, to: version) }
+            }
+            DispatchQueue.main.async {
+                self.debug("restored \(path): \(result)")
+                switch result {
+                case .success(.committed(let message)):
+                    self.lastCommitAt = Date()
+                    self.lastMessage = message
+                    self.sync.committed()
+                    self.refreshState()
+                    done(nil)
+                case .success: done(nil)
+                case .failure(let error): done(error)
+                }
+            }
         }
     }
 

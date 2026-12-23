@@ -511,8 +511,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         }
     }
 
-    /// Puts back a file as it was in a commit. What it is now is committed
-    /// first, or else the user is asked.
+    /// Puts back a file as it was in a commit, in a commit of its own. What it
+    /// is now is committed first, or else the user is asked.
     private func restore(_ file: Comparison.File, in repository: GitRepository) {
         guard let commit = file.new, let committer = git.committer(for: repository.notesRoot) else { return }
         panes.flush()
@@ -521,7 +521,11 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             @MainActor func write() {
                 self.perform {
                     self.panes.flush()
-                    try self.workspace.restore(file, at: commit, from: repository)
+                    try committer.commitRestored(Comparison.shownPath(file.target)) {
+                        try self.workspace.restore(file, at: commit, from: repository)
+                    } then: { error in
+                        if let error { self.perform { throw error } }
+                    }
                 }
             }
             self.perform {

@@ -37,6 +37,38 @@ import Testing
         #expect(repo.contents(of: "Plan.md", at: first) == nil)
     }
 
+    @Test func whatsPutBackSaysWhichVersion() throws {
+        let box = try Sandbox()
+        let repo = try #require(GitRepository.find(for: box.notes))
+        try box.write("one", "[a] Plan.md")
+        try box.write("rtf", "Rich.rtfd/TXT.rtf")
+        _ = try repo.commitChanges()
+        try box.write("two", "[a] Plan.md")
+        _ = try repo.commitChanges()
+        try box.write("x", "Other.md")
+        _ = try repo.commitChanges()
+        let old = try repo.history()[2]
+        // As of the commit that changed it, not one after that.
+        #expect(try repo.version(of: "Rich.rtfd", at: "HEAD").commit == old.id)
+        let version = try repo.version(of: "[a] Plan.md", at: old.id)
+        #expect(version == .init(commit: old.id, date: old.date))
+
+        try box.write("one", "[a] Plan.md")
+        try box.write("not this", "Other.md")
+        box.git("add", "Other.md")
+        guard case .committed(let message) = try repo.commitRestored("[a] Plan.md", to: version) else { Issue.record("not committed"); return }
+        #expect(message.hasPrefix("Restore [a] Plan.md to \(old.id.prefix(7)) (20"))
+        let commit = try repo.history()[0]
+        #expect(commit.restored == version)
+        #expect(commit.subject == message)
+        #expect(commit.changes == [.init(kind: .modified, path: "[a] Plan.md")])
+        #expect(try repo.history()[1].restored == nil)
+        #expect(try repo.uncommittedChanges() == [.init(kind: .modified, path: "Other.md")])
+        #expect(try repo.commitRestored("[a] Plan.md", to: version) == .nothingToCommit)
+        // Not joined with edits around it.
+        #expect(HistoryEntry.grouped(try repo.history(of: "[a] Plan.md")).map(\.commits.count) == [1, 1, 1])
+    }
+
     @Test func whatIsntCommitted() throws {
         let box = try Sandbox()
         let repo = try #require(GitRepository.find(for: box.notes))

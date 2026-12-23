@@ -9,14 +9,62 @@ extension GitRepository {
         public let subject: String
         /// Empty for a merge. In a file's history, only that file's.
         public let changes: [Change]
+        /// The version it put back, when that's what it did.
+        public let restored: Version?
 
-        public init(id: String, date: Date, author: String, subject: String, changes: [Change]) {
+        public init(id: String, date: Date, author: String, subject: String, changes: [Change], restored: Version? = nil) {
+            self.restored = restored
             self.id = id
             self.date = date
             self.author = author
             self.subject = subject
             self.changes = changes
         }
+    }
+
+    /// A file as of the commit that last changed it.
+    public struct Version: Equatable, Sendable {
+        public let commit: String
+        public let date: Date
+        public var shortCommit: String { String(commit.prefix(7)) }
+
+        public init(commit: String, date: Date) {
+            self.commit = commit
+            self.date = date
+        }
+
+        /// From what `commitRestored` writes: the commit, then its date.
+        init?(trailer: String) {
+            let parts = trailer.split(separator: " ")
+            guard parts.count == 2, let date = try? Date(String(parts[1]), strategy: .iso8601) else { return nil }
+            self.init(commit: String(parts[0]), date: date)
+        }
+    }
+
+    private static let restoredKey = "Restored-from"
+
+    /// The version of a file or package that `commit` has.
+    public func version(of path: String, at commit: String) throws -> Version {
+        func last(_ paths: [String]) throws -> Version? {
+            Version(trailer: try check(run(["--literal-pathspecs", "log", "-1", "--format=%H %aI", commit] + paths), "log").trimmingCharacters(in: .newlines))
+        }
+        guard let version = try last(["--", path]) ?? last([]) else { throw Failure(command: "log", output: "no commit \(commit)") }
+        return version
+    }
+
+    /// Commits a file or package that was put back, and nothing else, saying
+    /// which version it is.
+    public func commitRestored(_ path: String, to version: Version) throws -> Outcome {
+        if try isUnfinished() { return .waiting }
+        // It was committed before, so it is again even if it's ignored now.
+        try check(run(["--literal-pathspecs", "add", "-A", "-f", "--", path]), "add")
+        guard try !check(run(["--literal-pathspecs", "diff", "--cached", "--name-only", "--", path]), "diff").isEmpty else { return .nothingToCommit }
+        let date = version.date.formatted(Date.VerbatimFormatStyle(
+            format: "\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)",
+            timeZone: .current, calendar: Calendar(identifier: .gregorian)))
+        let message = "Restore \(path) to \(version.shortCommit) (\(date))"
+        try check(run(["--literal-pathspecs", "commit", "-q", "-m", message, "-m", "\(Self.restoredKey): \(version.commit) \(version.date.formatted(.iso8601))", "--", path]), "commit")
+        return .committed(message: message)
     }
 
     /// The commits, newest first: all of them, or those that changed the file
@@ -26,7 +74,7 @@ extension GitRepository {
         // No commits yet.
         guard run(["rev-parse", "--verify", "-q", "HEAD"]).status == 0 else { return [] }
         // Names are taken as they are, whatever `*` or `[` is in them.
-        var arguments = ["--literal-pathspecs", "log", "-z", "-M", "--name-status", "--format=%x1e%H%x1f%aI%x1f%an%x1f%s",
+        var arguments = ["--literal-pathspecs", "log", "-z", "-M", "--name-status", "--format=%x1e%H%x1f%aI%x1f%an%x1f%(trailers:key=\(Self.restoredKey),valueonly,separator=%x20)%x1f%s",
                          "--skip=\(skip)", "--max-count=\(limit)"]
         if let path { arguments += ["--follow", "--", path] }
         return parseLog(try check(run(arguments), "log"))
@@ -35,10 +83,10 @@ extension GitRepository {
     func parseLog(_ output: String) -> [Commit] {
         output.split(separator: "\u{1e}").compactMap { record in
             let parts = record.split(separator: "\0", maxSplits: 1, omittingEmptySubsequences: false)
-            let header = parts[0].split(separator: "\u{1f}", maxSplits: 3, omittingEmptySubsequences: false).map(String.init)
-            guard header.count == 4, let date = try? Date(header[1], strategy: .iso8601) else { return nil }
+            let header = parts[0].split(separator: "\u{1f}", maxSplits: 4, omittingEmptySubsequences: false).map(String.init)
+            guard header.count == 5, let date = try? Date(header[1], strategy: .iso8601) else { return nil }
             let changes = parts.count > 1 ? parseNameStatus(parts[1].trimmingCharacters(in: .newlines)) : []
-            return Commit(id: header[0], date: date, author: header[2], subject: header[3], changes: changes)
+            return Commit(id: header[0], date: date, author: header[2], subject: header[4], changes: changes, restored: Version(trailer: header[3]))
         }
     }
 
@@ -86,7 +134,8 @@ public struct HistoryEntry: Equatable, Sendable, Identifiable {
     public static let gap: TimeInterval = 30 * 60
 
     /// Joins commits that follow one another on the same day, by the same
-    /// author, and only edit the same one file.
+    /// author, and only edit the same one file. Putting back a version is an
+    /// entry of its own.
     public static func grouped(_ commits: [GitRepository.Commit], calendar: Calendar = .current) -> [HistoryEntry] {
         var entries: [HistoryEntry] = []
         for commit in commits {
@@ -102,6 +151,6 @@ public struct HistoryEntry: Equatable, Sendable, Identifiable {
     }
 
     private static func editedFile(_ commit: GitRepository.Commit) -> String? {
-        commit.changes.count == 1 && commit.changes[0].kind == .modified ? commit.changes[0].path : nil
+        commit.restored == nil && commit.changes.count == 1 && commit.changes[0].kind == .modified ? commit.changes[0].path : nil
     }
 }
