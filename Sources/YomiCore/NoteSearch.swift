@@ -23,26 +23,6 @@ public enum NoteSearch {
         public let isTogether: Bool
     }
 
-    /// Splits a query into terms: whitespace separates, quotes group.
-    public static func terms(_ query: String) -> [String] {
-        var terms: [String] = []
-        var current = ""
-        var quoted = false
-        for char in query {
-            if char == "\"" {
-                if quoted, !current.isEmpty { terms.append(current); current = "" }
-                quoted.toggle()
-            } else if char.isWhitespace && !quoted {
-                if !current.isEmpty { terms.append(current); current = "" }
-            } else {
-                current.append(char)
-            }
-        }
-        let last = current.trimmingCharacters(in: .whitespaces)
-        if !last.isEmpty { terms.append(quoted ? last : current) }
-        return terms
-    }
-
     /// Every file whose title, name or text contains all that `pattern`
     /// looks for. First those with all of it on one line, then the others;
     /// those that match only by allowing for typos come after both, in the
@@ -96,7 +76,7 @@ public enum NoteSearch {
                 if snippet == nil, !pattern.ranges(in: plain).isEmpty {
                     if plain == entry.title { fallbackSnippet = fallbackSnippet ?? plain }
                     else { snippet = trimmed(plain, around: pattern) }
-                } else if snippet == nil, fallbackSnippet == nil, pattern.mode == .regex {
+                } else if snippet == nil, fallbackSnippet == nil, pattern.hasRegex {
                     // It's about the markup, `^- ` say.
                     fallbackSnippet = line.trimmingCharacters(in: .whitespaces)
                 }

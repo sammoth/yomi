@@ -142,7 +142,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         if !content.isShowingNeovim, let textView = content.current.flatMap({ SearchHighlight.findTextView(in: $0.view) }) {
             let selected = (textView.string as NSString).substring(with: textView.selectedRange()).trimmingCharacters(in: .whitespaces)
             if selected.count <= 100, !selected.contains(where: { $0.isNewline || $0 == "\"" }) {
-                text = selected.contains(where: \.isWhitespace) ? "\"\(selected)\"" : selected
+                text = selected.contains(where: \.isWhitespace) || selected.hasPrefix("/") || selected.hasPrefix("~") ? "\"\(selected)\"" : selected
             }
         }
         panes.openSearch(.init(text, note: note))

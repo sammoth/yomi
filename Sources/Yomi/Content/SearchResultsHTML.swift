@@ -24,9 +24,13 @@ struct SearchResultsHTML {
     mutating func body(hits: [NoteSearch.Hit], snapshot: FolderSnapshot?) -> String {
         let entries = Dictionary((snapshot?.entries ?? []).map { ($0.relativePath, $0) }, uniquingKeysWith: { a, _ in a })
         if let problem = pattern.problem { return "<h1 class=\"summary\">\(problem.message)</h1>" }
-        var quoted = pattern.mode == .regex ? "<code>\(Self.escape(query.text))</code>"
-            : pattern.terms.map { "\u{201C}\(Self.escape($0))\u{201D}" }.joined(separator: " ")
-        if pattern.mode == .fuzzy { quoted += ", allowing typos" }
+        // Said once if it goes for every term.
+        let isAllFuzzy = pattern.terms.allSatisfy { $0.kind == .fuzzy }
+        var quoted = pattern.terms.map { term in
+            if term.kind == .regex { return "<code>\(Self.escape(term.text))</code>" }
+            return "\u{201C}\(Self.escape(term.text))\u{201D}" + (term.kind == .fuzzy && !isAllFuzzy ? " (allowing typos)" : "")
+        }.joined(separator: " ")
+        if isAllFuzzy { quoted += ", allowing typos" }
         let place = query.note.map { Self.escape(SearchQuery.name(ofNote: $0)) }
         let total = hits.reduce(0) { $0 + $1.matchCount }
         var out = hits.isEmpty
@@ -118,7 +122,7 @@ struct SearchResultsHTML {
             body = inline(line.text, markdown: markdown)
         }
         // The match is in the markers the note's look leaves out.
-        if line.isMatch, pattern.mode == .regex, !body.contains("<mark>") { body = highlighted(line.text) }
+        if line.isMatch, pattern.hasRegex, !body.contains("<mark>") { body = highlighted(line.text) }
         if line.trimmedStart { body = "… " + body }
         if line.trimmedEnd { body += " …" }
         return "<a class=\"\(classes.joined(separator: " "))\" data-l=\"\(line.index)\" href=\"\(link(url, line.index))\">"

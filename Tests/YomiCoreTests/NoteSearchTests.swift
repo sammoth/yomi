@@ -9,10 +9,11 @@ import Testing
     }
 
     @Test func termsSplitOnSpacesAndKeepQuotes() {
-        #expect(NoteSearch.terms("  sea  lighthouse ") == ["sea", "lighthouse"])
-        #expect(NoteSearch.terms("\"low tide\" causeway") == ["low tide", "causeway"])
-        #expect(NoteSearch.terms("\"unterminated quote") == ["unterminated quote"])
-        #expect(NoteSearch.terms("") == [])
+        #expect(SearchTerm.parse("  sea  lighthouse ").map(\.text) == ["sea", "lighthouse"])
+        #expect(SearchTerm.parse("\"low tide\" causeway").map(\.text) == ["low tide", "causeway"])
+        #expect(SearchTerm.parse("\"unterminated quote").map(\.text) == ["unterminated quote"])
+        #expect(SearchTerm.parse("").isEmpty)
+        #expect(SearchTerm.parse("\"\" \" \"").isEmpty)
     }
 
     @Test func everyTermMustMatchIgnoringCaseAndAccents() {

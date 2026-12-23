@@ -4,11 +4,12 @@ import os
 /// What someone searches for: the text typed, how to read it, and where.
 public struct SearchQuery: Codable, Equatable, Sendable {
     public enum Mode: String, Codable, Sendable {
-        /// Every word, and every "quoted phrase", as typed.
+        /// Every word as typed, but for those marked as something else: see
+        /// `SearchTerm.parse`.
         case words
         /// The whole text is one regular expression.
         case regex
-        /// Words, allowing for typos.
+        /// The same, but allowing for typos in the unmarked words.
         case fuzzy
     }
 
@@ -40,27 +41,26 @@ public struct SearchPattern: Sendable, Equatable {
     public static let none = SearchPattern("")
 
     public let mode: SearchQuery.Mode
-    /// The words to find, or the one regular expression.
-    public let terms: [String]
+    public let terms: [SearchTerm]
     let matchers: [Matcher]
     private let slowness = Slowness()
 
     public init(_ text: String, mode: SearchQuery.Mode = .words) {
         self.mode = mode
-        switch mode {
-        case .words:
-            terms = NoteSearch.terms(text)
-            matchers = terms.map { .literal($0) }
-        case .fuzzy:
-            terms = NoteSearch.terms(text)
-            matchers = terms.map { term in FuzzyWord(term).map { .fuzzy($0) } ?? .literal(term) }
-        case .regex:
-            terms = text.isEmpty ? [] : [text]
-            matchers = terms.compactMap { try? .regex(NSRegularExpression(pattern: $0, options: .caseInsensitive)) }
+        terms = mode != .regex ? SearchTerm.parse(text, fuzzy: mode == .fuzzy) : text.isEmpty ? [] : [.init(text, .regex)]
+        matchers = terms.compactMap { term in
+            switch term.kind {
+            case .exact: .literal(term.text)
+            case .fuzzy: FuzzyWord(term.text).map { .fuzzy($0) } ?? .literal(term.text)
+            case .regex: try? .regex(NSRegularExpression(pattern: term.text, options: .caseInsensitive))
+            }
         }
     }
 
     public static func == (a: Self, b: Self) -> Bool { a.mode == b.mode && a.terms == b.terms }
+
+    /// Some or all of it is a regular expression.
+    public var hasRegex: Bool { terms.contains { $0.kind == .regex } }
 
     /// There's nothing to look for.
     public var isEmpty: Bool { terms.isEmpty }
@@ -94,7 +94,7 @@ public struct SearchPattern: Sendable, Equatable {
     /// can only look for those. Longest first: of two that start alike,
     /// the first is taken.
     public func literals(in text: @autoclosure () -> String, limit: Int = 50) -> [String] {
-        if mode == .words { return terms }
+        if terms.allSatisfy({ $0.kind == .exact }) { return terms.map(\.text) }
         let text = text()
         let ns = text as NSString
         var seen: Set<String> = [], found: [String] = []
@@ -113,14 +113,14 @@ public struct SearchPattern: Sendable, Equatable {
         case regex(NSRegularExpression)
     }
 
-    /// Whether every word is in one or other of `strings`.
+    /// Whether every term is in one or other of `strings`.
     func matches(_ strings: [String]) -> Bool {
         !matchers.isEmpty && problem == nil && matchers.allSatisfy { matcher in strings.contains { has(matcher, in: $0) } }
     }
 
     /// The same without allowing for typos.
     func matchesExactly(_ strings: [String]) -> Bool {
-        mode != .fuzzy || terms.allSatisfy { term in strings.contains { has(.literal(term), in: $0) } }
+        terms.allSatisfy { term in term.kind != .fuzzy || strings.contains { has(.literal(term.text), in: $0) } }
     }
 
     private func has(_ matcher: Matcher, in string: String) -> Bool {

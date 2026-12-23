@@ -58,6 +58,37 @@ import Testing
         #expect(found("tide", .fuzzy, in: "side tides toad") == ["tides"])
     }
 
+    @Test func termsCanEachBeSomethingElse() {
+        #expect(SearchTerm.parse("sea ~harbuor /wav.* [0-9]+/ \"low tide\"")
+            == [.init("sea"), .init("harbuor", .fuzzy), .init("wav.* [0-9]+", .regex), .init("low tide")])
+        #expect(SearchTerm.parse("sea ~harbuor /x/ \"tide\"", fuzzy: true)
+            == [.init("sea", .fuzzy), .init("harbuor", .fuzzy), .init("x", .regex), .init("tide")])
+        // Quotes take slashes and tildes as they are, and slashes take quotes.
+        #expect(SearchTerm.parse("\"/x/\" \"~sea\" \"a /b/ c\"") == [.init("/x/"), .init("~sea"), .init("a /b/ c")])
+        #expect(SearchTerm.parse("/\"[a-z]+\"/ a") == [.init("\"[a-z]+\"", .regex), .init("a")])
+        #expect(SearchTerm.parse("/a\\/b/") == [.init("a\\/b", .regex)])
+        #expect(SearchTerm.parse("~\"low tide\"") == [.init("low tide")])
+    }
+
+    @Test func otherSlashesAndTildesAreOrdinary() {
+        for text in ["/usr/bin", "~/Notes", "~5", "~", "/", "//", "and/or", "/wav.*", "/wav\\/", "https://a.b/c/"] {
+            #expect(SearchTerm.parse(text) == [.init(text)], "\(text)")
+        }
+        #expect(SearchTerm.parse("a / b / c").allSatisfy { $0.kind == .exact })
+        // In regex mode it's all one expression.
+        #expect(SearchPattern("/a/ ~b", mode: .regex).terms == [.init("/a/ ~b", .regex)])
+    }
+
+    @Test func mixedTermsAllHaveToMatch() {
+        #expect(found("~harbuor /\\d+/ sea", .words, in: "Harbour 12, seaside, harbuo") == ["Harbour", "12", "sea", "harbuo"])
+        let texts = ["a.md": "harbour 12", "b.md": "harbour", "c.md": "harbuor 7"]
+        let entries = ["a.md", "b.md", "c.md"].map { entry($0) }
+        #expect(NoteSearch.search(.init("~harbuor /^\\w+ \\d+$/"), entries: entries, texts: texts).map(\.relativePath) == ["c.md", "a.md"])
+        #expect(SearchPattern("sea /(/").problem == .invalid)
+        #expect(SearchPattern("sea \"/(/\"").problem == nil)
+        #expect(SearchPattern("\"garlci\"", mode: .fuzzy).ranges(in: "garlic").isEmpty)
+    }
+
     @Test func fuzzyPutsExactMatchesFirst() {
         let texts = ["a.md": "garlick", "b.md": "garlci", "c.md": "garlic"]
         let entries = ["b.md", "a.md", "c.md"].map { entry($0) }

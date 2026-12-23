@@ -12,8 +12,8 @@ final class SearchField: NSSearchField {
         didSet { if mode != oldValue { updateToggles() } }
     }
 
-    private lazy var regexToggle = Toggle(".*", label: "Regular expression", target: self, action: #selector(toggleRegex))
-    private lazy var fuzzyToggle = Toggle("≈", label: "Allow typos", target: self, action: #selector(toggleFuzzy))
+    private lazy var regexToggle = Toggle(".*", label: "Regular expression", help: "Regular expression, all of it. For one part, put slashes around it: /wav.*/", target: self, action: #selector(toggleRegex))
+    private lazy var fuzzyToggle = Toggle("≈", label: "Allow typos", help: "Allow typos. For one word, put a tilde before it: ~harbour. Quotes match exactly.", target: self, action: #selector(toggleFuzzy))
     private static let toggleSize = NSSize(width: 22, height: 18)
     private static let togglesWidth = toggleSize.width * 2 + 7
 
@@ -71,14 +71,14 @@ final class SearchField: NSSearchField {
     }
 
     private final class Toggle: NSButton {
-        init(_ title: String, label: String, target: AnyObject, action: Selector) {
+        init(_ title: String, label: String, help: String, target: AnyObject, action: Selector) {
             super.init(frame: .zero)
             self.title = title
             self.target = target
             self.action = action
             setButtonType(.pushOnPushOff)
             isBordered = false
-            toolTip = label
+            toolTip = help
             setAccessibilityLabel(label)
             // The keyboard stays in the field.
             refusesFirstResponder = true
