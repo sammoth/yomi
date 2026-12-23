@@ -82,6 +82,9 @@ enum Snapshot {
         windows.restoreLayout()
         let controller = windows.all[0]
         let window = controller.window!
+        // Only where the test says.
+        let commands = env["YOMI_SOCKET"] == nil ? nil : CommandServer(windows: windows)
+        defer { commands?.stop() }
         if let mode = env["YOMI_SIDEBAR"] {
             controller.sidebar.show(mode == "tree" ? .tree : .list, remember: false)
         }
@@ -512,6 +515,21 @@ struct PaneScript {
             textView.setSelectedRange(NSRange(location: min(SearchHighlight.lineStart(numbers[0], in: text) + numbers[1], text.length), length: 0))
             textView.scrollRangeToVisible(textView.selectedRange())
         case "type": (window.firstResponder as? NSTextInputClient)?.insertText(argument, replacementRange: NSRange(location: NSNotFound, length: 0))
+        case "typeslowly":
+            // <text>, a character every 50 ms, each to whatever has the keyboard's focus then.
+            for (i, character) in argument.enumerated() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05 * Double(i)) {
+                    MainActor.assumeIsolated {
+                        guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                           windowNumber: window.windowNumber, context: nil, characters: String(character),
+                                                           charactersIgnoringModifiers: String(character), isARepeat: false, keyCode: 0) else { return }
+                        // As events that arrive do.
+                        if controller.panes.holdsKey(event) { return NSLog("Yomi do: \(character) held") }
+                        if !(window.firstResponder is NSTextInputClient) { NSLog("Yomi do: \(character) went to \(window.firstResponder.map { String(describing: type(of: $0)) } ?? "nothing")") }
+                        window.sendEvent(event)
+                    }
+                }
+            }
         case "undo": (window.firstResponder as? NSTextView)?.undoManager?.undo()
         case "redo": (window.firstResponder as? NSTextView)?.undoManager?.redo()
         case "keys": controller.content.neovim?.session.sendText(argument.replacingOccurrences(of: "\\e", with: "\u{1b}").replacingOccurrences(of: "\\r", with: "\r"))

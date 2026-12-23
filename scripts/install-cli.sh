@@ -1,0 +1,19 @@
+#!/bin/sh
+# Links the `yomi` command, for use in a terminal and by agents: see
+# `yomi help`. It asks the Yomi built next to it, so build that too.
+#   scripts/install-cli.sh             # into ~/.local/bin
+#   scripts/install-cli.sh <folder>
+#   CONFIGURATION=release scripts/install-cli.sh
+set -e
+cd "$(dirname "$0")/.."
+folder=${1:-$HOME/.local/bin}
+configuration=${CONFIGURATION:-debug}
+swift build -c "$configuration"
+program="$(swift build -c "$configuration" --show-bin-path)/yomi-cli"
+if [ -e "$folder/yomi" ] && [ ! -L "$folder/yomi" ]; then
+  echo "$folder/yomi is something else; nothing was changed." >&2
+  exit 1
+fi
+mkdir -p "$folder"
+ln -sfn "$program" "$folder/yomi"
+echo "Linked $folder/yomi to $program"

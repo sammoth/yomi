@@ -288,6 +288,14 @@ final class ContentViewController: NSViewController {
         onceShown(url) { SearchHighlight.go(to: spot, in: $0) }
     }
 
+    /// Puts the caret at the start of a line, once the open note is shown.
+    func putCaret(atLine line: Int) {
+        guard let url = fileURL else { return }
+        onceShown(url) { textView in
+            textView.setSelectedRange(NSRange(location: SearchHighlight.lineStart(line, in: textView.string as NSString), length: 0))
+        }
+    }
+
     /// Counts the places shown, to stop at a newer one.
     private var shownPlace = 0
 
@@ -565,7 +573,15 @@ final class ContentViewController: NSViewController {
         if isShowingNeovim { leaveNeovim() } else { enterNeovim() }
     }
 
-    private func enterNeovim(atCaret: Bool = true, focus: Bool = true) {
+    /// Edits the open note in Neovim, at a line of it if one is given.
+    func edit(inNeovimAt line: Int?, focus: Bool) {
+        if isShowingResults || diff != nil { return }
+        if isShowingNeovim {
+            if let url = fileURL { editInNeovim(url, line: line, focus: focus) }
+        } else { enterNeovim(atCaret: line == nil, line: line, focus: focus) }
+    }
+
+    private func enterNeovim(atCaret: Bool = true, line: Int? = nil, focus: Bool = true) {
         let url = fileURL
         guard let root = (url.flatMap(workspace.folder(of:)) ?? workspace.folders.first)?.url, let host else { return }
         current?.flush()
@@ -578,7 +594,7 @@ final class ContentViewController: NSViewController {
         controller.fileURL = nil
         show(controller)
         if let url {
-            editInNeovim(url, line: nil, caret: caret, focus: focus)
+            editInNeovim(url, line: line, caret: caret, focus: focus)
         } else {
             if !controller.session.isRunning { controller.session.start(in: root, file: nil) }
             controller.focus()

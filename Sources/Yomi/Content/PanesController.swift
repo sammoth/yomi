@@ -33,6 +33,11 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
     private var linkDrag: LinkDrag?
     private var mouseMonitor: Any?
     private var responderObservation: NSKeyValueObservation?
+    private var keyMonitor: Any?
+    private var hadKeyboardFocus = false
+    /// When nothing had keyboard focus any more after something here did.
+    private var lostKeyboardFocus: Date?
+    private var heldKeys: [NSEvent] = []
 
     init(windows: AppWindows) {
         self.windows = windows
@@ -51,7 +56,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    deinit { if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) } }
+    deinit { [mouseMonitor, keyMonitor].compactMap { $0 }.forEach(NSEvent.removeMonitor) }
 
     private static var configuration: BonsplitConfiguration {
         var configuration = BonsplitConfiguration()
@@ -125,13 +130,14 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
         contents.first { $0.value === content }?.key
     }
 
-    enum Destination { case currentTab, newTab, rightPane, newWindow }
+    enum Destination { case currentTab, newTab, rightPane, paneBelow, newWindow }
 
     /// Opens a file and returns the tab it's in. In the current tab, unless
     /// the focused pane already has a tab on it. `isFromPane` if what was
-    /// clicked is in that pane, not beside the panes.
+    /// clicked is in that pane, not beside the panes. `share` is how much of
+    /// the space a new pane gets.
     @discardableResult
-    func open(_ url: URL, line: Int? = nil, at place: NotePlace? = nil, in destination: Destination = .currentTab,
+    func open(_ url: URL, line: Int? = nil, at place: NotePlace? = nil, in destination: Destination = .currentTab, share: Double? = nil,
               from search: SearchResultsController? = nil, link: LinkOrigin? = nil, isFromPane: Bool = false, returningTo spot: SearchHighlight.Spot? = nil) -> ContentViewController {
         if destination == .newWindow {
             return windows.open(url, line: line, at: place, link: link, from: windows.all.first { $0.panes === self }).panes.active
@@ -169,7 +175,8 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
                     if let tab = bonsplit.tabIds(inPane: pane).first(where: { content(for: $0).isShowing(url) }) {
                         bonsplit.selectTab(tab)
                     } else if !active.isEmpty { newTab() }
-                } else { split(.horizontal, showing: nil) }
+                } else { split(.horizontal, share: share, showing: nil) }
+            case .paneBelow: if !active.isEmpty { split(.vertical, share: share, showing: nil) }
             case .newWindow: break
             }
             active.open(url, line: line, at: place, returningTo: spot, from: search)
@@ -300,6 +307,15 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
         }
     }
 
+    /// The active tab's note in Neovim, once no other tab has it there.
+    func editInNeovim(at line: Int?, focus: Bool) {
+        let content = active
+        guard let url = content.fileURL else { return }
+        takeNeovim(to: content, for: url) {
+            if content.fileURL == url { content.edit(inNeovimAt: line, focus: focus) }
+        }
+    }
+
     /// Two Neovims on one file would each have their own unsaved version, so
     /// a note is only ever shown in one. Before `content` opens it in Neovim,
     /// another tab showing it there, in any window, saves it and goes back to Yomi's view.
@@ -352,9 +368,11 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
     }
 
     /// Selects a tab. False if it isn't in this window.
-    private func show(_ content: ContentViewController) -> Bool {
+    @discardableResult
+    func show(_ content: ContentViewController) -> Bool {
         guard let tab = tab(of: content) else { return false }
         bonsplit.selectTab(tab)
+        focusPane(of: content)
         return true
     }
 
@@ -380,8 +398,8 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
     /// The window is closing: every tab saves and gives up its Neovim.
     func tearDown() {
         isRestoring = true
-        if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
-        mouseMonitor = nil
+        [mouseMonitor, keyMonitor].compactMap { $0 }.forEach(NSEvent.removeMonitor)
+        (mouseMonitor, keyMonitor) = (nil, nil)
         responderObservation = nil
         let closing = contents.values
         contents = [:]
@@ -604,9 +622,9 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
     }
 
     /// Splits the focused pane; the new one shows `url`, or nothing.
-    private func split(_ orientation: SplitOrientation, first: Bool = false, showing url: URL?) {
+    private func split(_ orientation: SplitOrientation, first: Bool = false, share: Double? = nil, showing url: URL?) {
         let tab = Bonsplit.Tab(title: "")
-        bonsplit.splitPane(orientation: orientation, withTab: tab, insertFirst: first)
+        bonsplit.splitPane(orientation: orientation, withTab: tab, insertFirst: first, initialDividerPosition: share.map { first ? $0 : 1 - $0 })
         if let url { content(for: tab.id).open(url) }
     }
 
@@ -997,6 +1015,9 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
         }
     }
 
+    /// Typing goes to the active tab now.
+    var isTyping: Bool { view.window?.isKeyWindow == true && holdsKeyboardFocus(active) }
+
     private func holdsKeyboardFocus(_ content: ContentViewController) -> Bool {
         guard let responder = view.window?.firstResponder as? NSView else { return false }
         return content.isViewLoaded && responder.isDescendant(of: content.view)
@@ -1020,12 +1041,54 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
                 guard let self else { return }
                 if let content = self.visibleContents().first(where: self.holdsKeyboardFocus) { self.focusPane(of: content) }
                 self.updateFocusBorder()
+                self.keyboardFocusMoved(in: window)
             }
+        }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            MainActor.assumeIsolated { self?.holdsKey(event) == true ? nil : event }
         }
         // Clicks in panes that take no keyboard focus: images, PDFs, nothing.
         mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
             MainActor.assumeIsolated { self?.takesButton(event) == true ? nil : event }
         }
+    }
+
+    // Selecting a tab or splitting a pane takes notes' views out of the window
+    // for a moment, and keyboard focus with them. What's typed then is kept
+    // until a note has focus again.
+
+    private func keyboardFocusMoved(in window: NSWindow) {
+        if window.firstResponder === window {
+            if hadKeyboardFocus { lostKeyboardFocus = Date() }
+            hadKeyboardFocus = false
+        } else {
+            lostKeyboardFocus = nil
+            hadKeyboardFocus = (window.firstResponder as? NSView)?.isDescendant(of: view) == true
+            if !heldKeys.isEmpty { DispatchQueue.main.async { MainActor.assumeIsolated { self.typeHeldKeys() } } }
+        }
+    }
+
+    private static let longestHold: TimeInterval = 0.5
+
+    func holdsKey(_ event: NSEvent) -> Bool {
+        guard let window = viewIfLoaded?.window, event.window === window else { return false }
+        guard event.modifierFlags.isDisjoint(with: [.command, .control]), window.firstResponder === window,
+              let lost = lostKeyboardFocus, Date().timeIntervalSince(lost) < Self.longestHold else {
+            // Those before it go first.
+            typeHeldKeys()
+            return false
+        }
+        if heldKeys.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.longestHold) { [weak self] in MainActor.assumeIsolated { self?.typeHeldKeys() } }
+        }
+        heldKeys.append(event)
+        return true
+    }
+
+    private func typeHeldKeys() {
+        let keys = heldKeys
+        heldKeys = []
+        keys.forEach { viewIfLoaded?.window?.sendEvent($0) }
     }
 
     /// A mouse's own back and forward buttons go there. Others only focus.

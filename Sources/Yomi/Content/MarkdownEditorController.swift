@@ -664,6 +664,8 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
             // Once it's laid out.
             DispatchQueue.main.async { [weak self] in
                 guard let self, waiting.url == self.model.url else { return }
+                // Not back to before what's been typed since.
+                if let length = self.lengthWhenPlaced, textView.window?.firstResponder === textView, (textView.string as NSString).length != length { return }
                 self.view.layoutSubtreeIfNeeded()
                 self.placeCaret(waiting.caret, atFraction: waiting.fraction)
             }
@@ -674,16 +676,19 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
     func placeCaret(_ caret: TextCaret, atFraction fraction: Double) {
         let url = model.url
         unplacedCaret = (caret, fraction, url)
+        lengthWhenPlaced = nil
         whenReady { [weak self] in
             guard let self, self.model.url == url, let textView = SearchHighlight.findTextView(in: self.view),
                   Self.sameNote(textView.string, self.model.text) else { return }
             if !self.view.isHiddenOrHasHiddenAncestor { self.unplacedCaret = nil }
             SearchHighlight.place(caret, in: textView, atFraction: fraction)
+            self.lengthWhenPlaced = (textView.string as NSString).length
         }
     }
     /// In a tab that isn't selected the text may only arrive once it is, and
     /// the size it has there can differ: placed (again) when it's shown.
     private var unplacedCaret: (caret: TextCaret, fraction: Double, url: URL?)?
+    private var lengthWhenPlaced: Int?
 
     func focusEditor() {
         if let textView = SearchHighlight.findTextView(in: view) { view.window?.makeFirstResponder(textView) }

@@ -35,10 +35,10 @@ final class AppWindows {
     // MARK: Opening and closing
 
     /// A window on `url`, or with nothing open, beside `source` and the same
-    /// size.
+    /// size. In front and with the keyboard's focus, unless something else has it.
     @discardableResult
     func open(_ url: URL? = nil, line: Int? = nil, at place: NotePlace? = nil, link: PanesController.LinkOrigin? = nil,
-              from source: MainWindowController?) -> MainWindowController {
+              from source: MainWindowController?, focuses: Bool = true) -> MainWindowController {
         let controller = add()
         if let source {
             controller.recentPaths = source.recentPaths
@@ -47,7 +47,9 @@ final class AppWindows {
             controller.sidebar.limit(to: source.sidebar.limit)
             controller.sidebar.tree.restore(source.sidebar.tree.state)
         }
-        controller.showWindow(nil)
+        if !focuses, let source = source?.window, source.isKeyWindow {
+            controller.window?.order(.below, relativeTo: source.windowNumber)
+        } else { controller.showWindow(nil) }
         if let url {
             controller.panes.open(url, line: line, at: place, link: link)
             controller.focusNote()

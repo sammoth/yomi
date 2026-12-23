@@ -22,6 +22,13 @@ let package = Package(
             name: "YomiCore",
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
+        // The `yomi` command, which has the running app open notes and such.
+        // scripts/install-cli.sh links it as that.
+        .executableTarget(
+            name: "yomi-cli",
+            dependencies: ["YomiCore"],
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
         .executableTarget(
             name: "Yomi",
             dependencies: [

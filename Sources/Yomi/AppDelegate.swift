@@ -8,6 +8,9 @@ import YomiCore
 final class AppDelegate: GhosttyUI.AppDelegate {
     let workspace = Workspace()
     private(set) lazy var windows = AppWindows(workspace: workspace)
+    private var commands: CommandServer?
+    /// Started by the `yomi` command, not by the user: stays behind.
+    private let isInBackground = ProcessInfo.processInfo.environment["YOMI_BACKGROUND"] != nil
     /// Folders from the command line, if any: opened besides the last ones.
     var initialFolders: [URL] = []
 
@@ -29,6 +32,8 @@ final class AppDelegate: GhosttyUI.AppDelegate {
             do { try workspace.add(folder) } catch { problems.append(error) }
         }
         windows.restoreLayout()
+        commands = CommandServer(windows: windows)
+        if isInBackground { return }
         NSApp.activate()
         problems.forEach { NSAlert(error: $0).runModal() }
         if workspace.folders.isEmpty { openFolder(nil) }
@@ -41,7 +46,10 @@ final class AppDelegate: GhosttyUI.AppDelegate {
         workspace.flushDocuments()
     }
 
-    func applicationWillTerminate(_ notification: Notification) { windows.stop() }
+    func applicationWillTerminate(_ notification: Notification) {
+        commands?.stop()
+        windows.stop()
+    }
 
     /// The Dock icon was clicked. All the windows may be closed with only
     /// Settings open.
