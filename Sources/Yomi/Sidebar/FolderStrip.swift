@@ -36,6 +36,13 @@ final class ActionMenuItem: NSMenuItem {
 }
 
 extension NSMenu {
+    /// Has new notes go in a folder, or not any more.
+    @MainActor
+    func addNewNotesItem(for folder: URL, title: String = "Use for New Notes", in workspace: Workspace) {
+        let isOn = workspace.isForNewNotes(folder)
+        addItem(ActionMenuItem(title, isOn: isOn) { [weak workspace] in workspace?.useForNewNotes(isOn ? nil : folder) })
+    }
+
     /// What can be done with a notes folder, wherever it's shown.
     @MainActor
     func addItems(for folder: NotesFolder, in workspace: Workspace, actions: FileActions?) {
@@ -51,6 +58,7 @@ extension NSMenu {
             item.submenu = colors
             addItem(item)
         }
+        addNewNotesItem(for: folder.url, in: workspace)
         addItem(ActionMenuItem("Show in Finder") { [weak actions, weak folder] in if let folder { actions?.reveal(folder.url) } })
         addItem(ActionMenuItem("Remove from Sidebar") { [weak actions, weak folder] in if let folder { actions?.removeNotesFolder(folder) } })
     }

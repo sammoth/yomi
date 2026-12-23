@@ -44,6 +44,15 @@ final class Workspace {
     private func documentsMoved(from old: URL, to new: URL) {
         textDocuments.moved(from: old, to: new)
         storageDocuments.moved(from: old, to: new)
+        if let path = newNotesPath, let moved = Self.path(path, movedFrom: old, to: new) { newNotesPath = moved }
+    }
+
+    /// Where something is after a file or folder that it is, or is in, moved;
+    /// nil if that's elsewhere.
+    private static func path(_ path: String, movedFrom old: URL, to new: URL) -> String? {
+        let (path, old) = (FileWatcher.canonical(path), FileWatcher.canonical(NotesFolder.resolved(old).path))
+        guard path == old || path.hasPrefix(old + "/") else { return nil }
+        return NotesFolder.resolved(new).path + path.dropFirst(old.count)
     }
 
     init() {
@@ -160,6 +169,35 @@ final class Workspace {
 
     /// The open notes folder at a path.
     func folder(at path: String?) -> NotesFolder? { path.flatMap { path in folders.first { $0.url.path == path } } }
+
+    // MARK: The folder for new notes
+
+    private static let newNotesKey = "newNotesFolder"
+    private var newNotesPathInTest: String?
+
+    /// Kept while the folder isn't there, as it may come back.
+    private var newNotesPath: String? {
+        get { remembersFolders ? UserDefaults.standard.string(forKey: Self.newNotesKey) : newNotesPathInTest }
+        set { if remembersFolders { UserDefaults.standard.set(newValue, forKey: Self.newNotesKey) } else { newNotesPathInTest = newValue } }
+    }
+
+    /// Where new notes go when no folder is asked for. Nil if none was chosen,
+    /// or it isn't there or open now.
+    var folderForNewNotes: URL? {
+        guard let path = newNotesPath else { return nil }
+        let url = URL(fileURLWithPath: path, isDirectory: true)
+        return NotesFolder.exists(url) && folder(of: url) != nil ? url : nil
+    }
+
+    func isForNewNotes(_ folder: URL) -> Bool {
+        newNotesPath.map { FileWatcher.canonical($0) == FileWatcher.canonical(NotesFolder.resolved(folder).path) } ?? false
+    }
+
+    /// Nil has them go beside the open note again.
+    func useForNewNotes(_ folder: URL?) {
+        newNotesPath = folder.map { NotesFolder.resolved($0).path }
+        contentChanged([])
+    }
 
     private static let foldersKey = "rootPaths"
 
@@ -378,6 +416,7 @@ final class Workspace {
     func trash(_ urls: [URL]) throws {
         for url in urls {
             try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+            if let path = newNotesPath, Self.path(path, movedFrom: url, to: url) != nil { newNotesPath = nil }
         }
         rescan()
     }

@@ -460,7 +460,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         let beside = content.current?.fileURL.flatMap { url in
             sidebar.listedFolder.map { $0.relativePath(of: url) == nil } == true ? nil : url.deletingLastPathComponent()
         }
-        newNote(in: sidebar.folderForNewItems ?? beside, kind: kind)
+        newNote(in: workspace.folderForNewNotes ?? sidebar.folderForNewItems ?? beside, kind: kind)
     }
 
     @objc func newFolder(_ sender: Any?) {
@@ -683,7 +683,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     /// Creates the note, opens it, and puts the caret in it.
     func newNote(in folder: URL?, kind: Workspace.NewNoteKind) {
-        guard let folder = folder ?? folderForNewItems else { return }
+        guard let folder = folder ?? workspace.folderForNewNotes ?? folderForNewItems else { return }
         perform {
             let url = try workspace.createNote(in: folder, kind: kind)
             open(url)

@@ -74,6 +74,8 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         column.resizingMask = .autoresizingMask
         outlineView.addTableColumn(column)
         outlineView.outlineTableColumn = column
+        // As wide as the sidebar, not as what's in it.
+        outlineView.autoresizesOutlineColumn = false
         outlineView.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         outlineView.dataSource = self
         outlineView.delegate = self
@@ -430,7 +432,7 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let node = item as? TreeNode else { return nil }
         let cell = outlineView.makeView(withIdentifier: TreeCellView.identifier, owner: nil) as? TreeCellView ?? TreeCellView()
-        cell.configure(with: node, pattern: pattern)
+        cell.configure(with: node, marks: node.isFolder && workspace.isForNewNotes(node.url) ? [.newNotes] : [], pattern: pattern)
         return cell
     }
 
@@ -516,12 +518,20 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         menu.addItem(withTitle: "New Plain Text Note", action: #selector(newPlainTextClicked), keyEquivalent: "").target = self
         menu.addItem(withTitle: "New Rich Text Note", action: #selector(newRichTextClicked), keyEquivalent: "").target = self
         menu.addItem(withTitle: "New Folder", action: #selector(newFolderClicked), keyEquivalent: "").target = self
-        guard let node = clickedNode else { return }
+        guard let node = clickedNode else {
+            // One notes folder alone has no row.
+            if workspace.folders.count == 1, let folder = workspace.folders.first {
+                menu.addItem(.separator())
+                menu.addNewNotesItem(for: folder.url, title: "Use \u{201C}\(folder.name)\u{201D} for New Notes", in: workspace)
+            }
+            return
+        }
         menu.addItem(.separator())
         if let folder = node.notesFolder {
             menu.addItems(for: folder, in: workspace, actions: actions)
             return
         }
+        if node.isFolder { menu.addNewNotesItem(for: node.url, in: workspace) }
         menu.addItem(withTitle: "Rename…", action: #selector(renameClicked), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Show in Finder", action: #selector(revealClicked), keyEquivalent: "").target = self
         menu.addItem(.separator())
@@ -568,14 +578,22 @@ final class TreeCellView: NSTableCellView {
         label.lineBreakMode = .byTruncatingMiddle
         label.cell?.usesSingleLineMode = true
         label.translatesAutoresizingMaskIntoConstraints = false
+        marks.spacing = 4
+        marks.translatesAutoresizingMaskIntoConstraints = false
+        marks.setHuggingPriority(.required, for: .horizontal)
+        label.setContentHuggingPriority(.init(1), for: .horizontal)
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         addSubview(icon)
         addSubview(label)
+        addSubview(marks)
         NSLayoutConstraint.activate([
             icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
             icon.centerYAnchor.constraint(equalTo: centerYAnchor),
             icon.widthAnchor.constraint(equalToConstant: 16),
             label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 4),
-            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            label.trailingAnchor.constraint(equalTo: marks.leadingAnchor, constant: -4),
+            marks.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            marks.centerYAnchor.constraint(equalTo: centerYAnchor),
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
         imageView = icon
@@ -586,9 +604,38 @@ final class TreeCellView: NSTableCellView {
 
     private var shown: (name: String, pattern: SearchPattern, isMissing: Bool)?
 
-    func configure(with node: TreeNode, pattern: SearchPattern = .none) {
+    /// Shown small at the right.
+    enum Mark: String {
+        case newNotes = "square.and.pencil"
+
+        var label: String {
+            switch self {
+            case .newNotes: "New notes go here"
+            }
+        }
+    }
+
+    private let marks = NSStackView()
+    private var shownMarks: [Mark] = []
+
+    private func show(_ marks: [Mark]) {
+        guard marks != shownMarks else { return }
+        shownMarks = marks
+        self.marks.setViews(marks.map { mark in
+            let view = NSImageView()
+            view.image = NSImage(systemSymbolName: mark.rawValue, accessibilityDescription: mark.label)
+            view.symbolConfiguration = .init(pointSize: 10, weight: .regular)
+            view.contentTintColor = NSColor(white: 1, alpha: 0.5)
+            view.toolTip = mark.label
+            view.setContentHuggingPriority(.required, for: .horizontal)
+            return view
+        }, in: .trailing)
+    }
+
+    func configure(with node: TreeNode, marks: [Mark] = [], pattern: SearchPattern = .none) {
         shown = (node.displayName, pattern, node.notesFolder?.isMissing ?? false)
         applyText()
+        show(marks)
         imageView?.image = Self.icon(for: node)
         imageView?.symbolConfiguration = node.notesFolder?.color.map { Self.iconConfiguration.applying(.init(paletteColors: [$0.color])) } ?? Self.iconConfiguration
         toolTip = node.notesFolder.map { $0.isMissing ? "\($0.url.path) isn\u{2019}t available now" : $0.url.path } ?? node.url.lastPathComponent
