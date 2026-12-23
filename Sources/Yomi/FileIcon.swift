@@ -10,10 +10,10 @@ struct FileIcon {
     let color: NSColor
 
     static func folder(_ color: FolderColor?) -> FileIcon {
-        .init(symbol: "folder.fill", color: Settings.iconColors == .byType ? rgb(0xC09553) : (color ?? .blue).color)
+        .init(symbol: "folder.fill", color: Settings.iconColors == .byType ? rgb(0xB4843F) : (color ?? .blue).color)
     }
     static func notesFolder(_ color: FolderColor?) -> FileIcon {
-        .init(symbol: "books.vertical.fill", color: Settings.iconColors == .byType ? rgb(0xDCB67A) : (color ?? .blue).color)
+        .init(symbol: "books.vertical.fill", color: Settings.iconColors == .byType ? rgb(0xCCA265) : (color ?? .blue).color)
     }
 
     private static func rgb(_ value: Int) -> NSColor {
@@ -50,22 +50,22 @@ struct FileIcon {
         if Settings.iconColors == .byType { self.init(symbol: symbol, color: Self.typeColor(kind, symbol: symbol)) }
     }
 
-    /// Stronger and warmer, as in code editors: tan folders, and notes the
-    /// colour of paper.
+    /// Stronger and warmer, as in code editors: tan folders, and
+    /// notes in reds and orange.
     private static func typeColor(_ kind: NoteKind, symbol: String) -> NSColor {
         switch kind {
-        case .markdown: return rgb(0xDDD0B4)
-        case .plainText: return rgb(0x9A9A9A)
-        case .richText: return rgb(0xEBC247)
-        case .html: return rgb(0xE07A48)
+        case .markdown: return rgb(0xD2573F)
+        case .plainText: return rgb(0xE08A3C)
+        case .richText: return rgb(0xB3263E)
+        case .html: return rgb(0x6A9FD8)
         case .image: return rgb(0x3FB25A)
-        case .pdf: return rgb(0xD9534A)
+        case .pdf: return rgb(0xDB7093)
         case .other:
             switch symbol {
             case "tablecells.fill": return rgb(0x5F9E6E)
             case "waveform", "film.fill": return rgb(0xB07CC6)
             case "archivebox.fill": return rgb(0x8F7650)
-            case "curlybraces": return rgb(0xBF6A3C)
+            case "curlybraces": return rgb(0xEBC247)
             default: return rgb(0x707070)
             }
         }
