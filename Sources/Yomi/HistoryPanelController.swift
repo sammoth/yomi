@@ -66,9 +66,8 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
     private let pullButton = NSButton(title: "Pull", target: nil, action: nil)
     private let pushButton = NSButton(title: "Push", target: nil, action: nil)
     private let syncButton = NSButton(title: "Sync", target: nil, action: nil)
-    private let automaticButton = NSButton(checkboxWithTitle: "Sync automatically", target: nil, action: nil)
     /// About the remote, at the foot. Hidden without a repository.
-    private lazy var footer = NSStackView(views: [remoteLabel, buttons, automaticButton])
+    private lazy var footer = NSStackView(views: [remoteLabel, buttons])
     private lazy var buttons = NSStackView(views: [pullButton, pushButton, syncButton])
     private var upstream: GitRepository.Upstream?
 
@@ -141,7 +140,7 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
         remoteLabel.lineBreakMode = .byTruncatingTail
         remoteLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         for (button, action, help) in [(pullButton, #selector(pull), "Get the commits on the remote"), (pushButton, #selector(push), "Send your commits to the remote"),
-                                       (syncButton, #selector(syncBoth), "Pull, then push"), (automaticButton, #selector(automaticChosen), "After commits, every 5 minutes, and when you come back to Yomi")] {
+                                       (syncButton, #selector(syncBoth), "Pull, then push")] {
             button.controlSize = .small
             button.font = .systemFont(ofSize: 11)
             button.target = self
@@ -312,8 +311,6 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
         remoteLabel.textColor = sync?.problem != nil && isIdle ? .systemOrange : .secondaryLabelColor
         if let problem = sync?.problem, isIdle { remoteLabel.stringValue = "Sync failed"; remoteLabel.toolTip = problem } else { remoteLabel.toolTip = nil }
         for button in [pullButton, pushButton, syncButton] { button.isEnabled = isIdle && upstream != nil }
-        automaticButton.isEnabled = upstream != nil
-        automaticButton.state = sync?.isAutomatic == true ? .on : .off
     }
 
     /// What it says about the remote (tests).
@@ -322,7 +319,6 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
     @objc private func pull() { shownCommitter.map { onSync?($0, .pull) } }
     @objc private func push() { shownCommitter.map { onSync?($0, .push) } }
     @objc private func syncBoth() { shownCommitter.map { onSync?($0, .sync) } }
-    @objc private func automaticChosen() { shownCommitter?.sync.isAutomatic = automaticButton.state == .on }
 
     private func show(_ new: [Row], for source: Source?, name: String, message: String?) {
         nameLabel.stringValue = name

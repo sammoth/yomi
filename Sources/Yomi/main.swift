@@ -615,6 +615,8 @@ struct PaneScript {
         case "pull": controller.pullChanges(nil)
         case "push": controller.pushChanges(nil)
         case "sync": controller.syncChanges(nil)
+        case "commit": controller.commitChangesNow(nil)
+        case "autocommit": controller.workspace.folders.forEach { windows.git.committer(for: $0.url)?.isEnabled = true }
         case "nocommit": controller.workspace.folders.forEach { windows.git.committer(for: $0.url)?.isEnabled = false }
         case "autosync": controller.workspace.folders.forEach { windows.git.committer(for: $0.url)?.sync.isAutomatic = true }
         case "pick": controller.history.pick(Int(argument)!)

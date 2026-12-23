@@ -3,6 +3,7 @@ import YomiCore
 
 /// Commits changes in one notes folder to git when it's a repository.
 ///
+/// Only when that's turned on for the folder: until then, just when asked.
 /// Any change the folder watcher sees (the app's own saves, Neovim, Finder)
 /// schedules a commit. Commits run one at a time on a background queue,
 /// at most one every `minimumInterval` seconds, and straight away when you
@@ -57,15 +58,28 @@ final class AutoCommitter {
     private var isEnabledInTest: Bool?
     private var settingsKey: String { "autoCommit:" + folder.url.path }
 
-    /// On by default for any folder in a repository.
+    /// Off until it's turned on: the first commit takes everything that isn't
+    /// committed yet, and that may not be wanted.
     var isEnabled: Bool {
-        get { isEnabledInTest ?? UserDefaults.standard.object(forKey: settingsKey) as? Bool ?? true }
+        get { isEnabledInTest ?? UserDefaults.standard.object(forKey: settingsKey) as? Bool ?? false }
         set {
             if ProcessInfo.processInfo.environment["YOMI_SNAPSHOT"] != nil { isEnabledInTest = newValue }
             else { UserDefaults.standard.set(newValue, forKey: settingsKey) }
             refreshState()
             if newValue { schedule(after: 0) }
         }
+    }
+
+    /// It used to be on by default. Keeps it on for the repositories that were
+    /// open then, once.
+    static func keepSettings(for folders: [URL], in defaults: UserDefaults = .standard) {
+        let key = "autoCommitIsOffByDefault"
+        guard !defaults.bool(forKey: key) else { return }
+        for folder in folders where defaults.object(forKey: "autoCommit:" + folder.path) == nil {
+            // One whose disk isn't connected can't be looked at.
+            if !NotesFolder.exists(folder) || GitRepository.find(for: folder) != nil { defaults.set(true, forKey: "autoCommit:" + folder.path) }
+        }
+        defaults.set(true, forKey: key)
     }
 
     var isRepository: Bool { repository != nil }
@@ -123,15 +137,25 @@ final class AutoCommitter {
 
     // MARK: Committing
 
-    /// Commit now (switching notes, the Commit Now menu item).
+    /// Commit now, if that's on (switching notes).
     func commitNow() {
+        schedule(after: 0)
+    }
+
+    /// The user wants a commit, also with auto-commit off.
+    private var isAsked = false
+
+    /// The Commit Changes Now menu item.
+    func commitAsAsked() {
+        isAsked = true
+        if case .failed = state { state = .idle(lastCommit: lastCommitAt, message: lastMessage) }
         schedule(after: 0)
     }
 
     /// Schedules a commit `delay` seconds from now, pushed back so commits
     /// are at least `minimumInterval` apart. An earlier pending commit wins.
     private func schedule(after delay: TimeInterval) {
-        guard repository != nil, isEnabled, !folder.isMissing else { return }
+        guard repository != nil, isEnabled || isAsked, !folder.isMissing else { return }
         if isCommitting { changedDuringCommit = true; return }
         var wait = delay
         if let last = lastCommitAt, delay > 0 {
@@ -152,18 +176,20 @@ final class AutoCommitter {
     private func startCommit() {
         debug("start (committing=\(isCommitting))")
         timer = nil
-        guard let repository, isEnabled, !isCommitting else { return }
+        guard let repository, isEnabled || isAsked, !isCommitting else { return }
+        let asked = isAsked
+        isAsked = false
         isCommitting = true
         changedDuringCommit = false
         // Not every time it looks whether it can.
         if state != .waiting { state = .committing }
         queue.async { [weak self] in
             let result = Result { try repository.commitChanges() }
-            DispatchQueue.main.async { self?.finishCommit(result) }
+            DispatchQueue.main.async { self?.finishCommit(result, asked: asked) }
         }
     }
 
-    private func finishCommit(_ result: Result<GitRepository.Outcome, Error>) {
+    private func finishCommit(_ result: Result<GitRepository.Outcome, Error>, asked: Bool = false) {
         debug("finish \(result) changedDuringCommit=\(changedDuringCommit)")
         isCommitting = false
         switch result {
@@ -175,6 +201,8 @@ final class AutoCommitter {
             state = .idle(lastCommit: lastCommitAt, message: message)
         case .success(.nothingToCommit):
             state = .idle(lastCommit: lastCommitAt, message: lastMessage)
+        case .success(.waiting) where !isEnabled:
+            state = .failed("A merge or rebase isn\u{2019}t finished in this folder.")
         case .success(.waiting):
             // Finishing it needn't change any notes, so look again.
             state = .waiting
@@ -184,6 +212,7 @@ final class AutoCommitter {
             if let failure = error as? GitRepository.Failure, failure.isLocked {
                 // Another git (a terminal, an editor) is busy: try again shortly.
                 state = .idle(lastCommit: lastCommitAt, message: lastMessage)
+                if asked { isAsked = true }
                 schedule(after: Self.retryDelay)
                 return
             }
@@ -269,13 +298,10 @@ final class AutoCommitter {
         queue.async(group: group) { _ = try? repository.commitChanges() }
     }
 
-    /// Clears an error so the next change tries again.
+    /// Clears an error and tries again.
     func dismissFailure() {
         sync.dismissProblem()
-        if case .failed = state {
-            state = .idle(lastCommit: lastCommitAt, message: lastMessage)
-            schedule(after: 0)
-        }
+        if case .failed = state { commitAsAsked() }
     }
 
     // MARK: Status text
@@ -292,7 +318,7 @@ final class AutoCommitter {
         case .failed: "Git commit failed"
         case .idle(let date?, _):
             "Committed " + date.formatted(.relative(presentation: .named, unitsStyle: .abbreviated))
-        case .idle(nil, _): "Auto-commit on"
+        case .idle(nil, _): isEnabled ? "Auto-commit on" : "Auto-commit off"
         }
     }
 

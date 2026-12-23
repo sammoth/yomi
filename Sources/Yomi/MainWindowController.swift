@@ -514,13 +514,15 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     @objc func commitChangesNow(_ sender: Any?) {
         panes.flush()
         committer?.dismissFailure()
-        committer?.commitNow()
+        committer?.commitAsAsked()
     }
 
     @objc func toggleAutoCommit(_ sender: Any?) {
         panes.flush()
         committer?.isEnabled.toggle()
     }
+
+    @objc func toggleAutoSync(_ sender: Any?) { committer?.sync.isAutomatic.toggle() }
 
     @objc func pullChanges(_ sender: Any?) { committer.map { sync($0, .pull) } }
     @objc func pushChanges(_ sender: Any?) { committer.map { sync($0, .push) } }
@@ -604,13 +606,18 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             item.state = content.isShowingNeovim ? .on : .off
             return !workspace.folders.isEmpty && content.search == nil && content.diff == nil
         case #selector(commitChangesNow(_:)):
-            return committer.map { $0.isRepository && $0.isEnabled } ?? false
+            return committer?.isRepository ?? false
         case #selector(pullChanges(_:)), #selector(pushChanges(_:)), #selector(syncChanges(_:)):
             return committer.map { $0.isRepository && $0.sync.activity == nil } ?? false
         case #selector(toggleAutoCommit(_:)):
             let committer = committer
             item.title = workspace.folders.count > 1 ? "Auto-Commit Changes in \u{201C}\(committer?.folder.name ?? "")\u{201D}" : "Auto-Commit Changes"
             item.state = committer.map { $0.isRepository && $0.isEnabled } ?? false ? .on : .off
+            return committer?.isRepository ?? false
+        case #selector(toggleAutoSync(_:)):
+            let committer = committer
+            item.title = workspace.folders.count > 1 ? "Sync \u{201C}\(committer?.folder.name ?? "")\u{201D} Automatically" : "Sync Automatically"
+            item.state = committer.map { $0.isRepository && $0.sync.isAutomatic } ?? false ? .on : .off
             return committer?.isRepository ?? false
         case #selector(toggleHistory(_:)):
             item.title = panelItem.isCollapsed || panel.mode != .history ? "Show History" : "Hide History"

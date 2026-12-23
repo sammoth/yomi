@@ -21,6 +21,7 @@ final class AppDelegate: GhosttyUI.AppDelegate {
         NSApp.mainMenu = MainMenu.build()
 
         windows.layoutDefaults = .standard
+        AutoCommitter.keepSettings(for: Workspace.lastFolders)
         let folders = initialFolders.isEmpty ? Workspace.lastFolders : initialFolders
         if !folders.isEmpty { workspace.open(folders) }
         windows.restoreLayout()
@@ -200,6 +201,9 @@ enum MainMenu {
         git.addItem(.separator())
         git.addItem(item("Commit Changes Now", #selector(MainWindowController.commitChangesNow(_:)), "s", [.command, .option]))
         git.addItem(withTitle: "Auto-Commit Changes", action: #selector(MainWindowController.toggleAutoCommit(_:)), keyEquivalent: "")
+        let automatic = item("Sync Automatically", #selector(MainWindowController.toggleAutoSync(_:)), "", [])
+        automatic.toolTip = "Pull and push after commits, every 5 minutes, and when you come back to Yomi"
+        git.addItem(automatic)
 
         let window = submenu(in: main, title: "Window")
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
