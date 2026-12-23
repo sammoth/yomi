@@ -361,6 +361,7 @@ final class OffscreenWindow: NSWindow {
         Self.key = self
         if old !== self, let old { NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: old) }
         orderFront(sender)
+        if old !== self { NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: self) }
     }
     // AppKit's own would move it onto a screen.
     override func setFrame(from descriptor: NSWindow.PersistableFrameDescriptor) {

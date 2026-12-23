@@ -1,7 +1,8 @@
 import AppKit
 
 /// A flat toolbar button: no glass or border, a faint capsule under the
-/// pointer, and a capsule in the accent colour while what it shows is on.
+/// pointer, and a capsule in the accent colour while what it shows is on
+/// (grey in a window behind others, as the system's controls are).
 /// Takes no keyboard focus.
 final class ToolbarButton: NSButton {
     var isOn = false {
@@ -14,7 +15,7 @@ final class ToolbarButton: NSButton {
     private var isPressing = false { didSet { updateHighlight() } }
     private var hoverArea: NSTrackingArea?
 
-    init(symbol: String, label: String, size: NSSize = NSSize(width: 34, height: 30), target: AnyObject?, action: Selector?) {
+    init(symbol: String, label: String, size: NSSize = NSSize(width: 34, height: 30), radius: CGFloat? = nil, target: AnyObject?, action: Selector?) {
         super.init(frame: NSRect(origin: .zero, size: size))
         self.target = target
         self.action = action
@@ -24,7 +25,7 @@ final class ToolbarButton: NSButton {
         refusesFirstResponder = true
         focusRingType = .none
         wantsLayer = true
-        layer?.cornerRadius = size.height / 2
+        layer?.cornerRadius = radius ?? size.height / 2
         translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             widthAnchor.constraint(equalToConstant: size.width),
@@ -63,6 +64,20 @@ final class ToolbarButton: NSButton {
         isHovering = bounds.contains(convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil))
     }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        let center = NotificationCenter.default
+        let names = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
+                     NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification]
+        for name in names {
+            center.removeObserver(self, name: name, object: nil)
+            if let window { center.addObserver(self, selector: #selector(windowActivityChanged), name: name, object: window) }
+        }
+        updateHighlight()
+    }
+
+    @objc private func windowActivityChanged() { updateHighlight() }
+
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         updateHighlight()
@@ -70,9 +85,10 @@ final class ToolbarButton: NSButton {
 
     private func updateHighlight() {
         contentTintColor = isOn ? .white : .labelColor
+        let isActive = window.map { $0.isKeyWindow || $0.isMainWindow } ?? false
         effectiveAppearance.performAsCurrentDrawingAppearance {
             let color: NSColor = isOn
-                ? .controlAccentColor.withAlphaComponent(isPressing ? 0.6 : isHovering ? 0.85 : 1)
+                ? (isActive ? .controlAccentColor : NSColor(white: 0.2, alpha: 1)).withAlphaComponent(isPressing ? 0.6 : isHovering ? 0.85 : 1)
                 : .labelColor.withAlphaComponent(isPressing ? 0.2 : isHovering ? 0.1 : 0)
             layer?.backgroundColor = color.cgColor
         }
@@ -100,18 +116,19 @@ final class ToolbarItemView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 }
 
-/// A flat switch between a few symbols, the chosen one in the accent colour.
-/// In a toolbar the system draws a segmented control as glass.
+/// A segmented control for the toolbar, where the system draws its own as
+/// glass whatever its style. The shape and colours are those it has elsewhere.
 final class ToolbarSwitch: NSView {
+    private static let radius: CGFloat = 6
     var onChange: ((Int) -> Void)?
     var selected = 0 { didSet { updateSelection() } }
     private var buttons: [ToolbarButton] = []
 
     init(_ segments: [(symbol: String, label: String, toolTip: String)]) {
         super.init(frame: .zero)
-        let size = NSSize(width: 36, height: 26)
+        let size = NSSize(width: 30, height: 24)
         buttons = segments.enumerated().map { index, segment in
-            let button = ToolbarButton(symbol: segment.symbol, label: segment.label, size: size, target: self, action: #selector(choose(_:)))
+            let button = ToolbarButton(symbol: segment.symbol, label: segment.label, size: size, radius: Self.radius, target: self, action: #selector(choose(_:)))
             button.symbolConfiguration = .init(pointSize: 13, weight: .regular)
             button.toolTip = segment.toolTip
             button.tag = index
@@ -129,7 +146,7 @@ final class ToolbarSwitch: NSView {
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         wantsLayer = true
-        layer?.cornerRadius = size.height / 2
+        layer?.cornerRadius = Self.radius
         setAccessibilityElement(true)
         setAccessibilityRole(.radioGroup)
         updateSelection()
@@ -138,7 +155,7 @@ final class ToolbarSwitch: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var wantsUpdateLayer: Bool { true }
-    override func updateLayer() { layer?.backgroundColor = Theme.selectionInactive.cgColor }
+    override func updateLayer() { layer?.backgroundColor = NSColor(white: 1, alpha: 0.08).cgColor }
 
     private func updateSelection() {
         for button in buttons { button.isOn = button.tag == selected }
