@@ -31,7 +31,10 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
     let list: NoteListController
     let tree: FolderTreeController
     /// Notes list / folder tree switch; the window puts it in the toolbar.
-    let modeControl = NSSegmentedControl()
+    let modeControl = ToolbarSwitch([
+        ("list.bullet", "Notes", "Show notes as a list"),
+        ("folder", "Folders", "Show folders"),
+    ])
     private let container = NSView()
     let searchField = SearchField()
     /// Under the search field: what's wrong with a regular expression.
@@ -86,15 +89,7 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
         let root = ThemedBackgroundView()
 
         // Shown in the window's toolbar, not in the sidebar itself.
-        modeControl.segmentStyle = .automatic
-        modeControl.trackingMode = .selectOne
-        modeControl.segmentCount = 2
-        modeControl.setImage(NSImage(systemSymbolName: "list.bullet", accessibilityDescription: "Notes"), forSegment: 0)
-        modeControl.setImage(NSImage(systemSymbolName: "folder", accessibilityDescription: "Folders"), forSegment: 1)
-        modeControl.setToolTip("Show notes as a list", forSegment: 0)
-        modeControl.setToolTip("Show folders", forSegment: 1)
-        modeControl.target = self
-        modeControl.action = #selector(modeControlChanged)
+        modeControl.onChange = { [weak self] in self?.show(Mode(rawValue: $0) ?? .list) }
 
         searchField.placeholderString = "Search"
         searchField.sendsSearchStringImmediately = true
@@ -152,16 +147,12 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
         mode = newMode
         // Snapshots mustn't change the real app's setting.
         if remember, ProcessInfo.processInfo.environment["YOMI_SNAPSHOT"] == nil { UserDefaults.standard.set(newMode.rawValue, forKey: "sidebarMode") }
-        modeControl.selectedSegment = newMode.rawValue
+        modeControl.selected = newMode.rawValue
         let (visible, hidden): (NSViewController, NSViewController) = newMode == .list ? (list, tree) : (tree, list)
         hidden.view.removeFromSuperview()
         if visible.view.superview == nil { pin(visible.view, to: container) }
         updateLimit()
         view.window?.makeFirstResponder(newMode == .list ? list.tableView : tree.outlineView)
-    }
-
-    @objc private func modeControlChanged() {
-        show(Mode(rawValue: modeControl.selectedSegment) ?? .list)
     }
 
     func reload() {

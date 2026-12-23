@@ -1681,10 +1681,7 @@ struct TabBarView: View {
         if button.usesMenuInteraction {
             let isPressed = pressedSplitActionButtonId == button.id
             splitActionButtonIcon(button.icon)
-                .frame(height: tabBarLayout.splitActionButtonHeight)
-                .contentShape(Rectangle())
-                .foregroundStyle(TabBarColors.splitActionIcon(for: appearance, isPressed: isPressed))
-                .opacity(isPressed ? 0.72 : 1.0)
+                .modifier(SplitActionHighlight(appearance: appearance, layout: tabBarLayout, isPressed: isPressed))
                 .tabBarButtonAnimationsDisabled()
                 .overlay(
                     SplitActionMenuInteractionOverlay(
@@ -1722,9 +1719,7 @@ struct TabBarView: View {
                 }
         } else if button.activatesOnMouseDown {
             splitActionButtonIcon(button.icon)
-                .frame(height: tabBarLayout.splitActionButtonHeight)
-                .contentShape(Rectangle())
-                .foregroundStyle(TabBarColors.splitActionIcon(for: appearance, isPressed: false))
+                .modifier(SplitActionHighlight(appearance: appearance, layout: tabBarLayout, isPressed: false))
                 .tabBarButtonAnimationsDisabled()
                 .overlay(
                     SplitActionMouseDownOverlay {
@@ -2076,11 +2071,32 @@ private struct SplitActionButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .frame(height: layout.splitActionButtonHeight)
-            .contentShape(Rectangle())
-            .foregroundStyle(TabBarColors.splitActionIcon(for: appearance, isPressed: configuration.isPressed))
-            .opacity(configuration.isPressed ? 0.72 : 1.0)
+            .modifier(SplitActionHighlight(appearance: appearance, layout: layout, isPressed: configuration.isPressed))
             .tabBarButtonAnimationsDisabled()
+    }
+}
+
+/// A flat action button's size and icon color, with a faint capsule behind it
+/// under the pointer and a stronger one while pressed.
+private struct SplitActionHighlight: ViewModifier {
+    let appearance: BonsplitConfiguration.Appearance
+    let layout: TabBarLayout
+    let isPressed: Bool
+    @State private var isHovering = false
+
+    func body(content: Content) -> some View {
+        content
+            .frame(minWidth: TabBarStyling.splitActionButtonReservedWidth)
+            .frame(height: layout.splitActionButtonHeight)
+            .background {
+                Capsule(style: .continuous)
+                    .fill(TabBarColors.splitActionIcon(for: appearance, isPressed: true))
+                    .opacity(isPressed ? 0.2 : isHovering ? 0.1 : 0)
+                    .frame(height: min(20, layout.splitActionButtonHeight))
+            }
+            .contentShape(Rectangle())
+            .foregroundStyle(TabBarColors.splitActionIcon(for: appearance, isPressed: isPressed || isHovering))
+            .onHover { isHovering = $0 }
     }
 }
 

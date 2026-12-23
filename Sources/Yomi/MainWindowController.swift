@@ -88,6 +88,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         historyObservation = historyItem.observe(\.isCollapsed, options: [.initial, .new]) { [weak self] item, _ in
             MainActor.assumeIsolated {
                 self?.history.isShown = !item.isCollapsed
+                self?.updateHistoryToolbarItem()
                 self?.windows.layoutChanged()
             }
         }
@@ -747,6 +748,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     private static let neovimItem = NSToolbarItem.Identifier("neovim")
     private static let historyItemID = NSToolbarItem.Identifier("history")
     private weak var neovimToolbarItem: NSToolbarItem?
+    private weak var historyToolbarItem: NSToolbarItem?
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         // The divider item tracks the sidebar's split divider, so what follows
@@ -754,14 +756,35 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         [Self.sidebarModeItem, Self.sidebarToggleItem, Self.dividerItem, Self.titleItem, .flexibleSpace, Self.neovimItem, Self.newNoteItem, Self.historyItemID]
     }
 
-    /// Filled while Neovim mode is on; the tooltip says what a click does.
+    /// On while Neovim mode is; the tooltip says what a click does.
     private func updateNeovimToolbarItem() {
         guard let item = neovimToolbarItem else { return }
         let on = content.isShowingNeovim
         let title = on ? "Back to Editor" : "Edit in Neovim"
-        item.image = NSImage(systemSymbolName: on ? "terminal.fill" : "terminal", accessibilityDescription: title)
+        let button = (item.view as? ToolbarItemView)?.control as? ToolbarButton
+        button?.set(symbol: "terminal", label: title)
+        button?.isOn = on
         item.label = title
+        item.menuFormRepresentation?.title = title
         item.toolTip = "\(title) (⌘E)"
+    }
+
+    private func updateHistoryToolbarItem() {
+        ((historyToolbarItem?.view as? ToolbarItemView)?.control as? ToolbarButton)?.isOn = !historyItem.isCollapsed
+    }
+
+    /// A flat button; an item with an image of its own gets a glass one.
+    private func buttonItem(_ id: NSToolbarItem.Identifier, _ symbol: String, _ label: String, toolTip: String, trailing: CGFloat = 0, _ action: Selector) -> NSToolbarItem {
+        let item = NSToolbarItem(itemIdentifier: id)
+        item.view = ToolbarItemView(ToolbarButton(symbol: symbol, label: label, target: self, action: action), trailing: trailing)
+        item.isBordered = false
+        item.label = label
+        item.toolTip = toolTip
+        // In the » menu, when the window is too narrow for it.
+        let menuItem = NSMenuItem(title: label, action: action, keyEquivalent: "")
+        menuItem.target = self
+        item.menuFormRepresentation = menuItem
+        return item
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -773,9 +796,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             // The notes list / folder tree switch, left of the sidebar button.
             let item = NSToolbarItem(itemIdentifier: id)
             _ = sidebar.view  // configures the control
-            item.view = sidebar.modeControl
+            item.view = ToolbarItemView(sidebar.modeControl)
+            item.isBordered = false
             item.label = "View"
-            item.toolTip = "Notes as a list or as folders"
             return item
         }
         if id == Self.dividerItem {
@@ -790,38 +813,21 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             return item
         }
         if id == Self.sidebarToggleItem {
-            let item = NSToolbarItem(itemIdentifier: id)
-            item.image = NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: "Toggle Sidebar")
-            item.label = "Sidebar"
-            item.toolTip = "Hide or show the sidebar (⌃⌘S)"
-            item.action = #selector(toggleNotesSidebar(_:))
-            item.target = self
-            return item
+            return buttonItem(id, "sidebar.left", "Sidebar", toolTip: "Hide or show the sidebar (⌃⌘S)", #selector(toggleNotesSidebar(_:)))
         }
         if id == Self.neovimItem {
-            let item = NSToolbarItem(itemIdentifier: id)
-            item.action = #selector(toggleNeovim(_:))
-            item.target = self
+            let item = buttonItem(id, "terminal", "Edit in Neovim", toolTip: "", #selector(toggleNeovim(_:)))
             neovimToolbarItem = item
             updateNeovimToolbarItem()
             return item
         }
         if id == Self.historyItemID {
-            let item = NSToolbarItem(itemIdentifier: id)
-            item.image = NSImage(systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: "History")
-            item.label = "History"
-            item.toolTip = "Hide or show the git history (⌘Y)"
-            item.action = #selector(toggleHistory(_:))
-            item.target = self
+            let item = buttonItem(id, "clock.arrow.circlepath", "History", toolTip: "Hide or show the git history (⌘Y)", trailing: 5, #selector(toggleHistory(_:)))
+            historyToolbarItem = item
+            updateHistoryToolbarItem()
             return item
         }
         guard id == Self.newNoteItem else { return nil }
-        let item = NSToolbarItem(itemIdentifier: id)
-        item.label = "New Note"
-        item.toolTip = "New Note"
-        item.image = NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: "New Note")
-        item.action = #selector(newNote(_:))
-        item.target = self
-        return item
+        return buttonItem(id, "square.and.pencil", "New Note", toolTip: "New Note", #selector(newNote(_:)))
     }
 }

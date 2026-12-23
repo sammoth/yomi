@@ -40,6 +40,8 @@ ours to change: there's no plan to track upstream closely.
 - `Internal/Models/TabItem.swift`, `Public/BonsplitController.swift`,
   `Internal/Views/TabItemView.swift`, `Internal/Styling/TabBarColors.swift`:
   `updateTab` takes a color for a tab's symbol, `iconColorHex`.
+- `Internal/Views/TabBarView.swift`: the action buttons (new tab, splits) show
+  a flat capsule under the pointer and while pressed.
 - Tests show their windows invisibly (`InvisibleWindow.swift`), so a run
   doesn't cover the screen.
 
