@@ -517,8 +517,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     private func copyPassage(_ markdown: (Passage, String) -> String) {
         guard let passage = content.passage else { return }
         let path = workspace.snapshot.flatMap { NoteLinks.path(to: passage.url, in: $0) } ?? passage.url.lastPathComponent
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(markdown(passage, path), forType: .string)
+        Passage.pasteboard.clearContents()
+        Passage.pasteboard.setString(markdown(passage, path), forType: .string)
     }
 
     // MARK: Git

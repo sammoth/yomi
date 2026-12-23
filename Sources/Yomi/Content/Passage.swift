@@ -3,6 +3,9 @@ import YomiCore
 
 /// Text selected in a note, to link to or quote in another one.
 struct Passage {
+    /// Tests have their own.
+    @MainActor static var pasteboard = NSPasteboard.general
+
     let url: URL
     let text: String
     /// Nil if there's nothing in it to find it by: links go to the note.
@@ -32,8 +35,8 @@ struct Passage {
         MarkdownLink.quote(text, link: MarkdownLink.link(name, path: path, place: place))
     }
 
-    /// In the Edit menu and the ones on the text.
-    @MainActor static var menuItems: [NSMenuItem] {
+    /// For the menus on the text. (Edit has them with shortcuts.)
+    @MainActor private static var menuItems: [NSMenuItem] {
         [NSMenuItem(title: "Copy Link to Selection", action: #selector(MainWindowController.copyLinkToSelection(_:)), keyEquivalent: ""),
          NSMenuItem(title: "Copy as Quote", action: #selector(MainWindowController.copyAsQuote(_:)), keyEquivalent: "")]
     }

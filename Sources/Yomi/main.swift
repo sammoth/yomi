@@ -632,9 +632,10 @@ struct PaneScript {
             // Text, the last place that has it.
             if let textView { textView.setSelectedRange((textView.string as NSString).range(of: argument, options: .backwards)) }
         case "copylink", "copyquote":
-            guard let passage = controller.content.passage, let snapshot = controller.workspace.snapshot else { NSLog("Yomi do: nothing selected"); break }
-            let path = NoteLinks.path(to: passage.url, in: snapshot) ?? "?"
-            NSLog("%@", "Yomi do: \(step == "copylink" ? passage.link(path: path) : passage.quote(path: path))")
+            // With its shortcut, but not to the user's clipboard.
+            Passage.pasteboard = NSPasteboard(name: .init("yomi-test-copy-\(getpid())"))
+            perform("press", step == "copylink" ? "ctrl+cmd+c" : "shift+cmd+c")
+            NSLog("%@", "Yomi do: \(Passage.pasteboard.string(forType: .string) ?? "nothing copied")")
         case "dragtext":
             // <x>,<y>|<link, quote, text or nothing>: what's selected in the active tab, dropped there.
             let numbers = pair[0].split(separator: ",").compactMap { Double($0) }
