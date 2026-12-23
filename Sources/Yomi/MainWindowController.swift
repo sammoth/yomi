@@ -90,7 +90,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         panelObservation = panelItem.observe(\.isCollapsed, options: [.initial, .new]) { [weak self] item, _ in
             MainActor.assumeIsolated {
                 self?.panel.isShown = !item.isCollapsed
-                self?.updatePanelToolbarItem()
+                self?.updatePanelSwitch()
                 self?.windows.layoutChanged()
             }
         }
@@ -107,7 +107,14 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             showInPanel()
         }
         panel.backlinks.onOpen = { [weak self] in self?.open($0, line: $1, in: $2 ? .newTab : .currentTab) }
-        panel.onModeChange = { [weak self] in self?.windows.layoutChanged() }
+        panel.onModeChange = { [weak self] in
+            self?.updatePanelSwitch()
+            self?.windows.layoutChanged()
+        }
+        panelSwitch.onChange = { [weak self] segment in
+            guard let self else { return }
+            toggle(segment.flatMap(SidePanelController.Mode.init) ?? panel.mode)
+        }
         history.onSync = { [weak self] in self?.sync($0, $1) }
         panes.onRestore = { [weak self] in self?.restore($0, in: $1) }
         sidebar.tree.onStateChange = { [weak self] in self?.windows.layoutChanged() }
@@ -470,13 +477,12 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         item.animator().isCollapsed.toggle()
     }
 
-    @objc func togglePanel(_ sender: Any?) { panelItem.animator().isCollapsed.toggle() }
     @objc func toggleHistory(_ sender: Any?) { toggle(.history) }
     @objc func toggleBacklinks(_ sender: Any?) { toggle(.backlinks) }
 
     /// Shows it in the panel, or hides the panel if it's there already.
     private func toggle(_ mode: SidePanelController.Mode) {
-        if panelItem.isCollapsed || panel.mode == mode { togglePanel(nil) }
+        if panelItem.isCollapsed || panel.mode == mode { panelItem.animator().isCollapsed.toggle() }
         panel.show(mode)
     }
 
@@ -770,7 +776,11 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     private static let neovimItem = NSToolbarItem.Identifier("neovim")
     private static let panelItemID = NSToolbarItem.Identifier("panel")
     private weak var neovimToolbarItem: NSToolbarItem?
-    private weak var panelToolbarItem: NSToolbarItem?
+    /// None is on while the panel is hidden. In the order of its modes.
+    private let panelSwitch = ToolbarSwitch([
+        ("clock.arrow.circlepath", "History", "Hide or show the git history (⌘Y)"),
+        ("link", "Backlinks", "Hide or show the notes that link here (⇧⌘B)"),
+    ], allowsNone: true)
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         // The divider item tracks the sidebar's split divider, so what follows
@@ -791,14 +801,14 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         item.toolTip = "\(title) (⌘E)"
     }
 
-    private func updatePanelToolbarItem() {
-        ((panelToolbarItem?.view as? ToolbarItemView)?.control as? ToolbarButton)?.isOn = !panelItem.isCollapsed
+    private func updatePanelSwitch() {
+        panelSwitch.selected = panelItem.isCollapsed ? nil : panel.mode.rawValue
     }
 
     /// A flat button; an item with an image of its own gets a glass one.
-    private func buttonItem(_ id: NSToolbarItem.Identifier, _ symbol: String, _ label: String, toolTip: String, trailing: CGFloat = 0, _ action: Selector) -> NSToolbarItem {
+    private func buttonItem(_ id: NSToolbarItem.Identifier, _ symbol: String, _ label: String, toolTip: String, _ action: Selector) -> NSToolbarItem {
         let item = NSToolbarItem(itemIdentifier: id)
-        item.view = ToolbarItemView(ToolbarButton(symbol: symbol, label: label, target: self, action: action), trailing: trailing)
+        item.view = ToolbarItemView(ToolbarButton(symbol: symbol, label: label, target: self, action: action))
         item.isBordered = false
         item.label = label
         item.toolTip = toolTip
@@ -844,9 +854,18 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             return item
         }
         if id == Self.panelItemID {
-            let item = buttonItem(id, "sidebar.right", "History and Backlinks", toolTip: "Hide or show the history (⌘Y) and backlinks (⇧⌘B)", trailing: 5, #selector(togglePanel(_:)))
-            panelToolbarItem = item
-            updatePanelToolbarItem()
+            let item = NSToolbarItem(itemIdentifier: id)
+            item.view = ToolbarItemView(panelSwitch, trailing: 5)
+            item.isBordered = false
+            item.label = "History and Backlinks"
+            // In the » menu, when the window is too narrow for it.
+            let menu = NSMenu()
+            for (title, action) in [("History", #selector(toggleHistory(_:))), ("Backlinks", #selector(toggleBacklinks(_:)))] {
+                menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
+            }
+            let menuItem = NSMenuItem(title: item.label, action: nil, keyEquivalent: "")
+            menuItem.submenu = menu
+            item.menuFormRepresentation = menuItem
             return item
         }
         guard id == Self.newNoteItem else { return nil }

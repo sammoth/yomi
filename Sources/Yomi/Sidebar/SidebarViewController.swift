@@ -89,7 +89,7 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
         let root = ThemedBackgroundView()
 
         // Shown in the window's toolbar, not in the sidebar itself.
-        modeControl.onChange = { [weak self] in self?.show(Mode(rawValue: $0) ?? .list) }
+        modeControl.onChange = { [weak self] in self?.show($0.flatMap(Mode.init) ?? .list) }
 
         searchField.placeholderString = "Search"
         searchField.sendsSearchStringImmediately = true

@@ -120,11 +120,16 @@ final class ToolbarItemView: NSView {
 /// glass whatever its style. The shape and colours are those it has elsewhere.
 final class ToolbarSwitch: NSView {
     private static let radius: CGFloat = 6
-    var onChange: ((Int) -> Void)?
-    var selected = 0 { didSet { updateSelection() } }
+    /// The user chose a segment, or with `allowsNone` turned off the one that
+    /// was on.
+    var onChange: ((Int?) -> Void)?
+    var selected: Int? { didSet { updateSelection() } }
     private var buttons: [ToolbarButton] = []
 
-    init(_ segments: [(symbol: String, label: String, toolTip: String)]) {
+    private let allowsNone: Bool
+
+    init(_ segments: [(symbol: String, label: String, toolTip: String)], allowsNone: Bool = false) {
+        self.allowsNone = allowsNone
         super.init(frame: .zero)
         let size = NSSize(width: 30, height: 24)
         buttons = segments.enumerated().map { index, segment in
@@ -132,7 +137,7 @@ final class ToolbarSwitch: NSView {
             button.symbolConfiguration = .init(pointSize: 13, weight: .regular)
             button.toolTip = segment.toolTip
             button.tag = index
-            button.setAccessibilityRole(.radioButton)
+            button.setAccessibilityRole(allowsNone ? .checkBox : .radioButton)
             return button
         }
         let stack = NSStackView(views: buttons)
@@ -148,7 +153,7 @@ final class ToolbarSwitch: NSView {
         wantsLayer = true
         layer?.cornerRadius = Self.radius
         setAccessibilityElement(true)
-        setAccessibilityRole(.radioGroup)
+        setAccessibilityRole(allowsNone ? .group : .radioGroup)
         updateSelection()
     }
 
@@ -162,8 +167,8 @@ final class ToolbarSwitch: NSView {
     }
 
     @objc private func choose(_ sender: ToolbarButton) {
-        guard sender.tag != selected else { return }
-        selected = sender.tag
+        guard sender.tag != selected || allowsNone else { return }
+        selected = sender.tag == selected ? nil : sender.tag
         onChange?(selected)
     }
 }
