@@ -33,6 +33,13 @@ final class TabContextMenuActionsTests: XCTestCase {
     }
 
     @MainActor
+    func testMovingToPanesAndWindowsIsForAnyTabWhenAllowed() {
+        XCTAssertEqual(menu([.moveToLeftPane, .moveToRightPane, .moveToNewWindow]).items.map(\.title),
+                       ["Move to Left Pane", "Move to Right Pane", "Move to New Window"])
+        XCTAssertFalse(menu(nil).items.contains { $0.title == "Move to New Window" })
+    }
+
+    @MainActor
     func testUnrestrictedByDefault() {
         XCTAssertNil(BonsplitConfiguration().tabContextMenuActions)
         XCTAssertGreaterThan(menu(nil).items.count, 10)

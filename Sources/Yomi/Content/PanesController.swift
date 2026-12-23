@@ -37,10 +37,12 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
     init(windows: AppWindows) {
         self.windows = windows
         workspace = windows.workspace
-        bonsplit = BonsplitController(configuration: Self.configuration)
+        bonsplit = BonsplitController(configuration: Self.configuration, tabDragTransferRegistry: windows.tabDrags)
         super.init(nibName: nil, bundle: nil)
         bonsplit.delegate = self
         bonsplit.onExternalFileDrop = { [weak self] request in self?.drop(request) ?? false }
+        bonsplit.onExternalTabDrop = { [weak self] request in self?.drop(request) ?? false }
+        bonsplit.onTabDragEnd = { [weak self] tab, point in self?.tabDragEnded(tab, at: point) }
         bonsplit.canOpenDroppedFiles = { [weak self] urls in self.map { !$0.notes(in: urls).isEmpty } ?? false }
         bonsplit.fileDropTarget = { [weak self] pane, drag in self?.noteTaking(drag, in: pane) }
         sync()
@@ -52,7 +54,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
 
     private static var configuration: BonsplitConfiguration {
         var configuration = BonsplitConfiguration()
-        configuration.tabContextMenuActions = [.close, .closeToLeft, .closeToRight, .closeOthers, .moveToLeftPane, .moveToRightPane]
+        configuration.tabContextMenuActions = [.close, .closeToLeft, .closeToRight, .closeOthers, .moveToLeftPane, .moveToRightPane, .moveToNewWindow]
         configuration.contentViewLifecycle = .recreateOnSwitch
         configuration.appearance = .init(
             minimumPaneWidth: 200,
@@ -112,7 +114,8 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
 
     private func content(for tab: TabID) -> ContentViewController {
         if let content = contents[tab] { return content }
-        let content = ContentViewController(workspace: workspace, host: self)
+        let content = arriving ?? ContentViewController(workspace: workspace, host: self)
+        arriving = nil
         contents[tab] = content
         return content
     }
@@ -441,14 +444,19 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
 
     // MARK: Search
 
+    private var searchHits: [NoteSearch.Hit] = []
+
     func searchChanged(terms: [String], hits: [NoteSearch.Hit]) {
         searchTerms = terms
-        for content in all {
-            if content.isShowingResults {
-                if terms.isEmpty { content.leaveResults() } else { content.showResults(hits: hits, terms: terms) }
-            } else {
-                content.current?.reveal(line: nil, terms: terms, scroll: false)
-            }
+        searchHits = hits
+        all.forEach(applySearch)
+    }
+
+    private func applySearch(to content: ContentViewController) {
+        if content.isShowingResults {
+            if searchTerms.isEmpty { content.leaveResults() } else { content.showResults(hits: searchHits, terms: searchTerms) }
+        } else {
+            content.current?.reveal(line: nil, terms: searchTerms, scroll: false)
         }
     }
 
@@ -488,9 +496,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
             let (title, icon) = Self.label(for: content(for: tab))
             bonsplit.updateTab(tab, title: title, icon: .some(icon))
         }
-        // One note alone needs no tab bar: its name is in the title bar.
-        let visibility: TabBarVisibility = paneCount > 1 ? .always : .multipleTabs
-        if bonsplit.configuration.tabBarVisibility != visibility { bonsplit.configuration.tabBarVisibility = visibility }
+        updateTabBar()
 
         let active = active
         if active !== reportedActive {
@@ -502,6 +508,13 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
         updateFocusBorder()
         onLayoutChange?()
         onChange?()
+    }
+
+    /// One note alone needs no tab bar: its name is in the title bar. With
+    /// other windows it does, to be dragged to them by.
+    func updateTabBar() {
+        let visibility: TabBarVisibility = paneCount > 1 || windows.all.count > 1 ? .always : .multipleTabs
+        if bonsplit.configuration.tabBarVisibility != visibility { bonsplit.configuration.tabBarVisibility = visibility }
     }
 
     private static func label(for content: ContentViewController) -> (String, String?) {
@@ -575,8 +588,100 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
             if let target = bonsplit.adjacentPane(to: pane, direction: action == .moveToLeftPane ? .left : .right) {
                 bonsplit.moveTab(tab.id, toPane: target)
             }
+        case .moveToNewWindow: windows.moveToNewWindow(tab.id, from: self)
         default: break
         }
+    }
+
+    // MARK: Tabs moving between windows
+
+    /// A tab's content on its way in, for the next tab that's created.
+    private var arriving: ContentViewController?
+    /// Its last tab was dragged to another window: closes when the drag ends.
+    private var isLeftEmpty = false
+
+    func isShowingResults(_ tab: TabID) -> Bool { contents[tab]?.isShowingResults ?? false }
+
+    var activeTab: TabID? { tab(of: active) }
+
+    /// Moves a tab here from another window as it is: the same views, so the
+    /// caret, scrolling, undo and Neovim come along. The window it leaves
+    /// closes if that was its only tab.
+    func take(_ moving: TabID, from source: PanesController, to destination: BonsplitController.ExternalTabDropRequest.Destination? = nil,
+              keepingResults: Bool = false, whileDragging: Bool = false) {
+        guard source !== self, let content = source.contents[moving] else { return }
+        if source.holdsKeyboardFocus(content) { source.view.window?.makeFirstResponder(nil) }
+        // Straight from one window to the other (see TabHostView).
+        _ = view
+        park(content.view, in: parking)
+        source.contents[moving] = nil
+        content.host = self
+        if source.tabCount > 1 {
+            source.bonsplit.closeTab(moving)
+        } else {
+            // Nothing in it matters any more.
+            source.isRestoring = true
+            source.isLeftEmpty = true
+        }
+
+        let empty = tabCount == 1 && active.isEmpty ? tab(of: active) : nil
+        keepingKeyboardFocus {
+            arriving = content
+            switch destination {
+            case .split(let pane, let orientation, let first):
+                bonsplit.splitPane(pane, orientation: orientation, withTab: Bonsplit.Tab(title: ""), insertFirst: first)
+            case .insert(let pane, let index):
+                if let new = bonsplit.createTab(title: "", inPane: pane) {
+                    // Counted without the new tab; reordering counts it.
+                    if let index, let now = bonsplit.tabIds(inPane: pane).firstIndex(of: new) {
+                        bonsplit.reorderTab(new, toIndex: index > now ? index + 1 : index)
+                    }
+                    bonsplit.focusPane(pane)
+                }
+            case nil:
+                bonsplit.createTab(title: "", inPane: bonsplit.focusedPaneId)
+            }
+            arriving = nil
+            // An empty tab was only there for want of another.
+            if let empty { bonsplit.closeTab(empty) }
+            if let tab = tab(of: content) { bonsplit.selectTab(tab) }
+            if !keepingResults { applySearch(to: content) }
+        }
+        sync()
+        view.window?.makeKeyAndOrderFront(nil)
+        focusActiveTab()
+        if source.isLeftEmpty, !whileDragging { source.view.window?.close() }
+    }
+
+    /// A tab dragged here from another window.
+    private func drop(_ request: BonsplitController.ExternalTabDropRequest) -> Bool {
+        guard let source = windows.all.map(\.panes).first(where: { $0.contents[request.tabId] != nil }) else { return false }
+        take(request.tabId, from: source, to: request.destination, whileDragging: true)
+        return true
+    }
+
+    /// Dropped outside the windows, a tab gets one of its own there. A
+    /// window's only tab takes the window along.
+    func tabDragEnded(_ tab: TabID, at point: NSPoint?) {
+        // Once AppKit is done with the drag.
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let window = self.viewIfLoaded?.window else { return }
+                if self.isLeftEmpty { window.close(); return }
+                guard let point, self.contents[tab] != nil, !self.windows.contains(point) else { return }
+                if self.tabCount > 1 {
+                    self.windows.moveToNewWindow(tab, from: self, at: point)
+                } else {
+                    self.windows.place(window, under: point)
+                }
+            }
+        }
+    }
+
+    /// The drag Bonsplit starts for the active tab (tests).
+    func dragOfActiveTab() -> TabDragTransferRegistration? {
+        guard let id = activeTab, let tab = bonsplit.tab(id), let pane = bonsplit.paneId(containing: id) else { return nil }
+        return windows.tabDrags.register(.init(tab: tab, sourcePaneId: pane))
     }
 
     // MARK: Jump to a note
@@ -707,6 +812,17 @@ private struct TabContentView: NSViewRepresentable {
     }
 }
 
+/// Puts a tab's view out of sight, at the size it had, so nothing is laid out
+/// again for nothing.
+@MainActor
+private func park(_ view: NSView, in parking: NSView) {
+    let frame = view.frame
+    parking.addSubview(view)
+    view.translatesAutoresizingMaskIntoConstraints = true
+    view.autoresizingMask = []
+    view.frame = frame
+}
+
 /// Holds whichever tab's view is selected in a pane. A tab moving to another
 /// pane is taken over by that pane's host.
 ///
@@ -736,12 +852,7 @@ private final class TabHostView: NSView {
         guard let view = content?.viewIfLoaded, view.superview === self else { return }
         // Typing mustn't go to a note that's out of sight.
         if let window, let focus = window.firstResponder as? NSView, focus.isDescendant(of: view) { window.makeFirstResponder(nil) }
-        // At the size it had, so nothing is laid out again for nothing.
-        let frame = view.frame
-        parking.addSubview(view)
-        view.translatesAutoresizingMaskIntoConstraints = true
-        view.autoresizingMask = []
-        view.frame = frame
+        Yomi.park(view, in: parking)
     }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {

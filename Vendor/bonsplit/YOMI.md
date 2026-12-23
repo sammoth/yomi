@@ -31,7 +31,12 @@ ours to change: there's no plan to track upstream closely.
   `canOpenDroppedFiles` refuses files while they're dragged; `fileDropTarget`
   hands a file drag, or a stand-in for it, to a view in the content.
 - `Internal/Views/TabContextMenuPresenter.swift`, `TabItemView.swift`: the
-  context menu limit.
+  context menu limit; Move to New Window, and Move to Left/Right Pane for any
+  tab when the host allows them, not only terminals.
+- `Internal/Controllers/TabDragSessionSource.swift`,
+  `SplitViewController+TabDrag.swift`, `Public/BonsplitController.swift`:
+  `onTabDragEnd` says when a tab drag is over, and where it was let go if
+  nothing took it, so a tab can be dragged out into a window.
 - Tests show their windows invisibly (`InvisibleWindow.swift`), so a run
   doesn't cover the screen.
 

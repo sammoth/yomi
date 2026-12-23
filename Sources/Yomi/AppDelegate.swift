@@ -185,6 +185,7 @@ enum MainMenu {
         window.addItem(.separator())
         window.addItem(item("Show Previous Tab", #selector(MainWindowController.selectPreviousTab(_:)), "[", [.command, .shift]))
         window.addItem(item("Show Next Tab", #selector(MainWindowController.selectNextTab(_:)), "]", [.command, .shift]))
+        window.addItem(withTitle: "Move Tab to New Window", action: #selector(MainWindowController.moveTabToNewWindow(_:)), keyEquivalent: "")
         window.addItem(.separator())
         window.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
         NSApp.windowsMenu = window

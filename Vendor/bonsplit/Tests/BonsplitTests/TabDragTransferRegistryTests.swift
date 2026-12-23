@@ -211,6 +211,24 @@ struct TabDragTransferRegistryTests {
         #expect(fixture.registry.resolve(from: fixture.pasteboard) != nil)
     }
 
+    @Test("The end of a drag says where a tab nothing took was let go")
+    func dragEndReportsUntakenDrops() throws {
+        let point = NSPoint(x: 30, y: 40)
+        func end(_ operation: NSDragOperation, mouseDown: Bool) throws -> [NSPoint?] {
+            let source = try makeLocalPaneDropFixture().source
+            defer { source.finishDrag() }
+            var ends: [NSPoint?] = []
+            source.isMouseDown = { mouseDown }
+            source.onEnd = { ends.append($0) }
+            source.ended(at: point, operation: operation)
+            source.ended(at: point, operation: operation)
+            return ends
+        }
+        #expect(try end([], mouseDown: false) == [point])
+        #expect(try end(.move, mouseDown: false) == [nil])
+        #expect(try end([], mouseDown: true) == [nil], "Escape")
+    }
+
     @Test("A failed local pane split keeps its native source live")
     func failedLocalPaneSplitKeepsNativeSourceLive() throws {
         let fixture = try makeLocalPaneDropFixture()

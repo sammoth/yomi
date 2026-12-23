@@ -1,4 +1,5 @@
 import AppKit
+import Bonsplit
 import YomiCore
 
 /// The windows on the notes folder, and what they share: the open notes, the
@@ -11,6 +12,8 @@ final class AppWindows {
     let workspace: Workspace
     let git: AutoCommitter
     let neovims = NeovimPool()
+    /// The tab being dragged, which any window can take.
+    let tabDrags = TabDragTransferRegistry()
     /// In the order they were opened.
     private(set) var all: [MainWindowController] = []
     /// Makes the windows instead of `MainWindowController` (tests).
@@ -50,7 +53,44 @@ final class AppWindows {
     private func add() -> MainWindowController {
         let controller = MainWindowController(windows: self, window: makeWindow?())
         all.append(controller)
+        updateTabBars()
         return controller
+    }
+
+    private func updateTabBars() { all.forEach { $0.panes.updateTabBar() } }
+
+    // MARK: Moving tabs
+
+    /// Gives a tab a window of its own, like the one it was in: beside it, or
+    /// where the tab was dropped.
+    func moveToNewWindow(_ tab: TabID, from panes: PanesController, at point: NSPoint? = nil) {
+        guard let root = workspace.root, let source = all.first(where: { $0.panes === panes }) else { return }
+        let controller = add()
+        controller.recentPaths = source.recentPaths
+        controller.restoreWindow(source.saved(in: root))
+        if let point, let window = controller.window { place(window, under: point) } else { controller.placeBeside(source) }
+        controller.showWindow(nil)
+        // Search results come with their search.
+        let hasResults = panes.isShowingResults(tab)
+        if hasResults { controller.sidebar.setSearch(source.sidebar.searchField.stringValue) }
+        controller.panes.take(tab, from: panes, keepingResults: hasResults)
+        layoutChanged()
+    }
+
+    func contains(_ point: NSPoint) -> Bool {
+        all.contains { $0.window.map { $0.isVisible && !$0.isMiniaturized && $0.frame.contains(point) } ?? false }
+    }
+
+    /// Puts a window's first tab under a point on screen, or as near as the
+    /// window fits.
+    func place(_ window: NSWindow, under point: NSPoint) {
+        var frame = window.frame
+        frame.origin = NSPoint(x: point.x - 300, y: point.y + 66 - frame.height)
+        if let screen = NSScreen.screens.first(where: { $0.frame.contains(point) })?.visibleFrame {
+            frame.origin.x = max(screen.minX, min(frame.minX, screen.maxX - frame.width))
+            frame.origin.y = min(max(screen.minY, frame.minY), screen.maxY - frame.height)
+        }
+        window.setFrameOrigin(frame.origin)
     }
 
     /// A window is closing.
@@ -62,6 +102,7 @@ final class AppWindows {
         // Not released while AppKit is still closing it.
         DispatchQueue.main.async { withExtendedLifetime(controller) {} }
         all.removeAll { $0 === controller }
+        updateTabBars()
         git.commitNow()
         saveLayout()
     }

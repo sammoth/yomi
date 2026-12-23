@@ -378,6 +378,8 @@ final class OffscreenWindow: NSWindow {
 ///   caret <line>:<column>, type <text>, undo, redo, keys <text> (into Neovim)
 ///   relaunch [layout]          save the layout, close everything, restore it (or the JSON given)
 ///   newwindow [path], window <n> (to the front), closewindow
+///   detach [x,y]               the tab to a new window, or let go at a point on screen
+///   movetab <n> <x>,<y>        the tab, dragged to window n and dropped there
 ///   press <key>                such as cmd+opt+left, return, cmd+p
 ///   click <x>,<y>              what's at a point (from the top left), and a click there
 ///   finder|side <x>,<y>|<path> a file dropped at a point, from Finder or from the sidebar
@@ -421,6 +423,24 @@ struct PaneScript {
         case "close": controller.closeTab(nil)
         case "dragout": controller.panes.moveActiveTabToNewPane(argument == "down" ? .vertical : .horizontal)
         case "newwindow": windows.open(argument.isEmpty ? nil : url(argument), from: controller)
+        case "detach":
+            let numbers = argument.split(separator: ",").compactMap { Double($0) }
+            if numbers.count == 2, let tab = controller.panes.activeTab { controller.panes.tabDragEnded(tab, at: NSPoint(x: numbers[0], y: numbers[1])) }
+            else { controller.moveTabToNewWindow(nil) }
+        case "movetab":
+            let words = argument.split(separator: " ")
+            let numbers = words[1].split(separator: ",").compactMap { Double($0) }
+            let (source, target) = (controller, windows.all[Int(words[0])! - 1].window!)
+            guard let tab = source.panes.activeTab, let registration = source.panes.dragOfActiveTab() else { break }
+            let drag = FakeDrag(registration.pasteboardItem, at: NSPoint(x: numbers[0], y: target.contentView!.bounds.height - numbers[1]), in: target)
+            let view = drag.destination
+            drag.lastOperation = view?.draggingEntered(drag) ?? []
+            let operation = view?.draggingUpdated(drag) ?? []
+            drag.lastOperation = operation
+            let done = operation != [] && view!.prepareForDragOperation(drag) && view!.performDragOperation(drag)
+            if done { view?.concludeDragOperation(drag) } else { view?.draggingExited(drag) }
+            withExtendedLifetime(registration) { NSLog("Yomi do: over \(view.map { String(describing: type(of: $0)) } ?? "nothing") operation=\(operation.rawValue) done=\(done)") }
+            source.panes.tabDragEnded(tab, at: nil)
         case "window": windows.all[Int(argument)! - 1].window?.makeKeyAndOrderFront(nil)
         case "closewindow":
             let (closing, count) = (controller, windows.all.count)
@@ -558,12 +578,16 @@ private final class FakeDrag: NSObject, NSDraggingInfo {
     var lastOperation: NSDragOperation = []
     @objc(_lastDragDestinationOperation) func lastDestinationOperation() -> UInt { lastOperation.rawValue }
 
-    init(_ file: URL, at point: NSPoint, in window: NSWindow, source: Any?) {
+    convenience init(_ file: URL, at point: NSPoint, in window: NSWindow, source: Any?) {
+        self.init(file as NSURL, at: point, in: window, source: source)
+    }
+
+    init(_ item: NSPasteboardWriting, at point: NSPoint, in window: NSWindow, source: Any? = nil) {
         self.window = window
         draggingLocation = point
         draggingSource = source
         draggingPasteboard.clearContents()
-        draggingPasteboard.writeObjects([file as NSURL])
+        draggingPasteboard.writeObjects([item])
     }
 
     /// The view AppKit would give the drag to (its own private search).
@@ -577,7 +601,7 @@ private final class FakeDrag: NSObject, NSDraggingInfo {
 
     var draggingDestinationWindow: NSWindow? { window }
     /// The sidebar's folder tree only offers a move.
-    var draggingSourceOperationMask: NSDragOperation { draggingSource == nil ? [.copy, .link, .generic] : .move }
+    var draggingSourceOperationMask: NSDragOperation { draggingSource == nil ? [.copy, .link, .generic, .move] : .move }
     var draggedImageLocation: NSPoint { draggingLocation }
     var draggedImage: NSImage? { nil }
     var draggingSequenceNumber: Int { 1 }

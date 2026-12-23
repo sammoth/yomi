@@ -71,6 +71,11 @@ public final class BonsplitController {
     /// Return `true` when the drop has been handled by the host application.
     @ObservationIgnored public var onExternalTabDrop: ((ExternalTabDropRequest) -> Bool)?
 
+    /// A tab drag that began here is over. `droppedAt` is where on screen it
+    /// was let go if nothing took it; nil if it was dropped somewhere or
+    /// cancelled.
+    @ObservationIgnored public var onTabDragEnd: ((_ tabId: TabID, _ droppedAt: NSPoint?) -> Void)?
+
     /// Handler for file drops from external apps, routed through pane drop zones.
     /// Return `true` when the drop has been handled by the host application.
     @ObservationIgnored public var onExternalFileDrop: ((ExternalFileDropRequest) -> Bool)?

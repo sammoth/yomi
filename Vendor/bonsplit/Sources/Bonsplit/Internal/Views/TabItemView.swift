@@ -1520,7 +1520,8 @@ enum TabContextMenuBuilder {
 
         menu.addItem(moveSubmenuItem(snapshot: snapshot, target: target))
 
-        if state.isTerminal {
+        // Hosts that choose the actions have them for any kind of tab.
+        if state.isTerminal || snapshot.allowedActions != nil {
             addAction(
                 title: localized("command.moveTabToLeftPane.title", defaultValue: "Move to Left Pane"),
                 action: .moveToLeftPane,
@@ -1533,6 +1534,17 @@ enum TabContextMenuBuilder {
                 title: localized("command.moveTabToRightPane.title", defaultValue: "Move to Right Pane"),
                 action: .moveToRightPane,
                 enabled: state.canMoveToRightPane,
+                state: state,
+                target: target,
+                to: menu
+            )
+        }
+        if snapshot.allowedActions?.contains(.moveToNewWindow) == true {
+            addAction(
+                title: localized("command.moveTabToNewWindow.title", defaultValue: "Move to New Window"),
+                action: .moveToNewWindow,
+                // As for a workspace: not the only tab.
+                enabled: state.canMoveToNewWorkspace,
                 state: state,
                 target: target,
                 to: menu
@@ -1947,6 +1959,7 @@ enum TabContextMenuBuilder {
              .closeOthers,
              .move,
              .moveToNewWorkspace,
+             .moveToNewWindow,
              .moveToLeftPane,
              .moveToRightPane,
              .newTerminalToRight,

@@ -80,19 +80,30 @@ final class QuickLookController: NSViewController, NoteContentController {
 
     override func loadView() {
         let container = Container()
+        container.onLeave = { [weak self] in
+            self?.preview?.removeFromSuperview()
+            self?.preview = nil
+        }
         container.onReturn = { [weak self] in self?.replacePreview() }
         view = container
     }
 
-    /// Reports when it's back in a window (its tab was selected again): the
-    /// preview closed itself on leaving.
+    /// Reports when it's back in a window (its tab was selected again) or in
+    /// another one (its tab was moved there). The preview goes before it
+    /// leaves: moved along to another window, it aborts.
     private final class Container: NSView {
+        var onLeave: (() -> Void)?
         var onReturn: (() -> Void)?
         private var left = false
 
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if let window, window !== newWindow { left = true; onLeave?() }
+            super.viewWillMove(toWindow: newWindow)
+        }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if window == nil { left = true } else if left { left = false; onReturn?() }
+            if window != nil, left { left = false; onReturn?() }
         }
     }
 

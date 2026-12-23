@@ -18,6 +18,7 @@ public enum TabContextAction: String, CaseIterable, Sendable {
     case closeOthers
     case move
     case moveToNewWorkspace
+    case moveToNewWindow
     case moveToLeftPane
     case moveToRightPane
     case newTerminalToRight

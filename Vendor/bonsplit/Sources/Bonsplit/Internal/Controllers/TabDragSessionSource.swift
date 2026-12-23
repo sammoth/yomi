@@ -8,6 +8,11 @@ final class TabDragSessionSource: NSObject, NSDraggingSource {
     private let transferRegistry: TabDragTransferRegistry
     private weak var controller: SplitViewController?
     private var didFinish = false
+    /// Called once AppKit's drag has ended, with the point on screen where the
+    /// tab was let go if nothing took it.
+    var onEnd: ((NSPoint?) -> Void)?
+    /// Escape ends a drag with the mouse button still down.
+    var isMouseDown: () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
     // Keep the source view owned until `endedAt`; AppKit owns the session and
     // retains this source while its native drag is active.
     // AppKit's drag manager may outlive the SwiftUI tab view that initiated the
@@ -57,6 +62,13 @@ final class TabDragSessionSource: NSObject, NSDraggingSource {
         // until another drag replaces it, which keeps host drop-capture
         // hit-testing armed forever and blocks the next tab drag from starting.
         transferRegistration.clearResidualCapability(from: session.draggingPasteboard)
+        ended(at: screenPoint, operation: operation)
+    }
+
+    func ended(at screenPoint: NSPoint, operation: NSDragOperation) {
+        let callback = onEnd
+        onEnd = nil
+        callback?(operation == [] && !isMouseDown() ? screenPoint : nil)
     }
 
     func finishDrag() {

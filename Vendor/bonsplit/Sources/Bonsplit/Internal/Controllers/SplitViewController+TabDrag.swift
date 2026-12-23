@@ -62,6 +62,7 @@ extension SplitViewController {
             transferRegistry: tabDragTransferRegistry,
             controller: self
         )
+        source.onEnd = { [weak self] point in self?.publicController?.onTabDragEnd?(TabID(id: tab.id), point) }
         nativeTabDragSources[generation] = source
 
         let draggingItem = NSDraggingItem(pasteboardWriter: registration.pasteboardItem)

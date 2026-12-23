@@ -31,7 +31,8 @@ protocol ContentHost: AnyObject {
 @MainActor
 final class ContentViewController: NSViewController {
     private let workspace: Workspace
-    private weak var host: ContentHost?
+    /// The panes it's in; others once it's moved to another window.
+    weak var host: ContentHost?
     /// The controller for the open file. Changes as soon as a file opens,
     /// so saving, titles and search act on the new file straight away.
     private(set) var current: NoteContentController?

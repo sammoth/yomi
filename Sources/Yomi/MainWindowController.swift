@@ -220,6 +220,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     @objc func splitRight(_ sender: Any?) { panes.split(.horizontal) }
     @objc func splitDown(_ sender: Any?) { panes.split(.vertical) }
+    @objc func moveTabToNewWindow(_ sender: Any?) {
+        if let tab = panes.activeTab { windows.moveToNewWindow(tab, from: panes) }
+    }
     @objc func selectNextTab(_ sender: Any?) { panes.selectNextTab() }
     @objc func selectPreviousTab(_ sender: Any?) { panes.selectPreviousTab() }
 
@@ -440,7 +443,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             return content.current is MarkdownEditorController
         case #selector(showSearchResults(_:)):
             return !sidebar.terms.isEmpty
-        case #selector(selectNextTab(_:)), #selector(selectPreviousTab(_:)):
+        case #selector(selectNextTab(_:)), #selector(selectPreviousTab(_:)), #selector(moveTabToNewWindow(_:)):
             return panes.tabCount > 1
         case #selector(focusPaneLeft(_:)), #selector(focusPaneRight(_:)):
             return true

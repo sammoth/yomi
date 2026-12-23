@@ -3,6 +3,7 @@
 "tabContext.moveTab" = "Move Tab";
 "command.moveTabToLeftPane.title" = "Move to Left Pane";
 "command.moveTabToRightPane.title" = "Move to Right Pane";
+"command.moveTabToNewWindow.title" = "Move to New Window";
 "tabContext.renameTab" = "Rename Tab…";
 "tabContext.removeCustomTabName" = "Remove Custom Tab Name";
 "tabContext.closeTab" = "Close Tab";
