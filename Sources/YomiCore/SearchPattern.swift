@@ -74,14 +74,35 @@ public struct SearchPattern: Sendable, Equatable {
         return slowness.isTooSlow ? .tooSlow : nil
     }
 
+    /// Every match with the number of its term, sorted: the longest first of
+    /// those that start together.
+    private func found(in string: String, limit: Int) -> [(range: NSRange, term: Int)] {
+        var found: [(range: NSRange, term: Int)] = []
+        for (term, matcher) in matchers.enumerated() where found.count < limit {
+            find(matcher, in: string) { found.append(($0, term)); return found.count < limit }
+        }
+        if matchers.count > 1 || found.count > 1 {
+            found.sort { ($0.range.location, -$0.range.length, $0.term) < ($1.range.location, -$1.range.length, $1.term) }
+        }
+        return found
+    }
+
+    /// Every match with the number of its term, to give each its own colour.
+    /// Where two overlap, the second has only what's left of it.
+    public func runs(in string: String, limit: Int = 1000) -> [(range: NSRange, term: Int)] {
+        var end = 0
+        return found(in: string, limit: limit).compactMap { range, term in
+            let start = max(range.location, end)
+            guard start < range.upperBound else { return nil }
+            end = range.upperBound
+            return (NSRange(location: start, length: end - start), term)
+        }
+    }
+
     /// Ranges of every match, sorted, not overlapping.
     public func ranges(in string: String, limit: Int = 1000) -> [NSRange] {
-        var found: [NSRange] = []
-        for matcher in matchers where found.count < limit {
-            find(matcher, in: string) { found.append($0); return found.count < limit }
-        }
+        let found = found(in: string, limit: limit).map(\.range)
         guard found.count > 1 else { return found }
-        found.sort { $0.location < $1.location }
         var merged: [NSRange] = []
         for range in found {
             if let last = merged.last, range.location < last.upperBound {

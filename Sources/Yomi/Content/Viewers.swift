@@ -385,8 +385,12 @@ final class PDFController: NSViewController, NoteContentController {
 
     func reveal(line: Int?, pattern: SearchPattern, scroll: Bool) {
         guard let document = pdfView.document else { return }
-        let selections = pattern.literals(in: document.string ?? "").flatMap { document.findString($0, withOptions: [.caseInsensitive, .diacriticInsensitive]) }
-        for selection in selections { selection.color = .findHighlightColor }
+        let selections = pattern.literals(in: document.string ?? "").flatMap { text in
+            let color = SearchHighlight.color(ofTerm: pattern.runs(in: text).first?.term ?? 0).withAlphaComponent(1)
+            let found = document.findString(text, withOptions: [.caseInsensitive, .diacriticInsensitive])
+            for selection in found { selection.color = color }
+            return found
+        }
         pdfView.highlightedSelections = selections.isEmpty ? nil : selections
         if scroll, let first = selections.first { pdfView.go(to: first) }
     }

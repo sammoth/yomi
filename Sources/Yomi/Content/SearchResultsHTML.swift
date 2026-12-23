@@ -30,9 +30,11 @@ struct SearchResultsHTML {
         if let problem = pattern.problem { return "<h1 class=\"summary\">\(problem.message)</h1>" }
         // Said once if it goes for every term.
         let isAllFuzzy = pattern.terms.allSatisfy { $0.kind == .fuzzy }
-        var quoted = pattern.terms.map { term in
-            if term.kind == .regex { return "<code>\(Self.escape(term.text))</code>" }
-            return "\u{201C}\(Self.escape(term.text))\u{201D}" + (term.kind == .fuzzy && !isAllFuzzy ? " (allowing typos)" : "")
+        var quoted = pattern.terms.enumerated().map { i, term in
+            // Several are told apart by their colours.
+            let text = pattern.terms.count > 1 ? "\(Self.markTag(i))\(Self.escape(term.text))</mark>" : Self.escape(term.text)
+            if term.kind == .regex { return "<code>\(text)</code>" }
+            return (pattern.terms.count > 1 ? text : "\u{201C}\(text)\u{201D}") + (term.kind == .fuzzy && !isAllFuzzy ? " (allowing typos)" : "")
         }.joined(separator: " ")
         if isAllFuzzy { quoted += ", allowing typos" }
         let note = query.note.map { SearchQuery.name(ofNote: $0) }
@@ -131,7 +133,7 @@ struct SearchResultsHTML {
             body = inline(line.text, markdown: markdown)
         }
         // The match is in the markers the note's look leaves out.
-        if line.isMatch, pattern.hasRegex, !body.contains("<mark>") { body = highlighted(line.text) }
+        if line.isMatch, pattern.hasRegex, !body.contains("<mark") { body = highlighted(line.text) }
         if line.trimmedStart { body = "… " + body }
         if line.trimmedEnd { body += " …" }
         return "<a class=\"\(classes.joined(separator: " "))\" data-l=\"\(line.index)\" href=\"\(link(url, line.index))\">"
@@ -154,15 +156,23 @@ struct SearchResultsHTML {
     }
 
     /// Private-use characters mark matches through escaping and markdown.
-    nonisolated private static let markStart = "\u{E000}", markEnd = "\u{E001}"
+    /// There's a start for each colour.
+    nonisolated private static let markStarts = (0..<colorCount).map { String(UnicodeScalar(0xE010 + $0)!) }, markEnd = "\u{E001}"
+    nonisolated private static let colorCount = 6
 
-    private func marked(_ text: String) -> String { Self.marked(text, pattern.ranges(in: text)) }
+    /// The first colour is the usual one.
+    nonisolated private static func markTag(_ term: Int) -> String {
+        let color = term % colorCount
+        return color == 0 ? "<mark>" : "<mark class=\"t\(color)\">"
+    }
 
-    nonisolated private static func marked(_ text: String, _ ranges: [NSRange]) -> String {
+    private func marked(_ text: String) -> String { Self.marked(text, pattern.runs(in: text)) }
+
+    nonisolated private static func marked(_ text: String, _ runs: [(range: NSRange, term: Int)]) -> String {
         let ns = NSMutableString(string: text)
-        for range in ranges.reversed() {
+        for (range, term) in runs.reversed() {
             ns.insert(markEnd, at: range.upperBound)
-            ns.insert(markStart, at: range.location)
+            ns.insert(markStarts[term % colorCount], at: range.location)
         }
         return ns as String
     }
@@ -187,7 +197,7 @@ struct SearchResultsHTML {
     /// The classes and contents of a line of markdown, drawn as in the note,
     /// with `marks` marked. As it's written without a `kind`.
     nonisolated static func line(_ text: String, kind: SearchExcerpt.Kind?, marks: [NSRange]) -> (classes: String, html: String) {
-        let marked = marked(text, marks)
+        let marked = marked(text, marks.map { ($0, 0) })
         func drawn(_ text: String) -> String { unmark(formatted(escape(text))) }
         switch kind {
         case nil: return ("", unmark(escape(marked)))
@@ -220,7 +230,8 @@ struct SearchResultsHTML {
     }
 
     nonisolated private static func unmark(_ s: String) -> String {
-        s.replacingOccurrences(of: markStart, with: "<mark>").replacingOccurrences(of: markEnd, with: "</mark>")
+        markStarts.enumerated().reduce(s) { $0.replacingOccurrences(of: $1.element, with: markTag($1.offset)) }
+            .replacingOccurrences(of: markEnd, with: "</mark>")
     }
 
     /// Headings and quotes without their `#` / `>` markers.
@@ -263,20 +274,20 @@ struct SearchResultsHTML {
 
     /// CSS variables that follow settings: the note font and the highlight.
     static var variables: [String: String] {
-        let rgba = highlightCSS
-        switch Settings.fontStyle {
-        case .serif:
-            return ["--prose": "'Iowan Old Style', Palatino, Georgia, serif", "--prose-weight": "400", "--hl": rgba]
-        case .sans:
-            return ["--prose": "'Helvetica Neue', Helvetica, sans-serif", "--prose-weight": "300", "--hl": rgba]
+        let font = switch Settings.fontStyle {
+        case .serif: ["--prose": "'Iowan Old Style', Palatino, Georgia, serif", "--prose-weight": "400"]
+        case .sans: ["--prose": "'Helvetica Neue', Helvetica, sans-serif", "--prose-weight": "300"]
         }
+        return font.merging(highlights) { $1 }
     }
 
     /// The highlight as the text views show it on the black background,
     /// opaque: they blend the translucent colour in linear light, WebKit in
     /// sRGB (much darker).
-    private static let highlightCSS: String = {
-        guard let color = SearchHighlight.color.usingColorSpace(.sRGB) else { return "rgb(212,210,83)" }
+    private static let highlights = Dictionary(uniqueKeysWithValues: (0..<colorCount).map { ($0 == 0 ? "--hl" : "--hl\($0)", css(SearchHighlight.color(ofTerm: $0))) })
+
+    private static func css(_ color: NSColor) -> String {
+        guard let color = color.usingColorSpace(.sRGB) else { return "rgb(212,210,83)" }
         let alpha = color.alphaComponent
         func channel(_ c: CGFloat) -> Int {
             let linear = c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
@@ -285,7 +296,7 @@ struct SearchResultsHTML {
             return Int((srgb * 255).rounded())
         }
         return "rgb(\(channel(color.redComponent)),\(channel(color.greenComponent)),\(channel(color.blueComponent)))"
-    }()
+    }
 
     /// How notes look in a page, for the history's differences too.
     static let baseCSS = """
@@ -294,6 +305,8 @@ struct SearchResultsHTML {
     html, body { margin: 0; background: #000; color: var(--text); font: 13px -apple-system, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
     a { color: inherit; text-decoration: none; cursor: pointer; }
     mark { background: var(--hl); color: #000; border-radius: 2px; padding: 0 1px; }
+    \((1..<colorCount).map { "mark.t\($0) { background: var(--hl\($0)); }" }.joined(separator: " "))
+    .summary mark { padding: 1px 4px; }
     .summary { margin: 0; padding: 18px 24px 14px; font-size: 13px; font-weight: 600; color: var(--muted); }
     .more { padding: 16px 24px; color: var(--muted); }
     .hdr { display: flex; align-items: center; gap: 10px; }

@@ -381,6 +381,16 @@ final class NoteCellView: NSTableCellView {
         return pin
     }()
 
+    /// The file's icon, in line with the title.
+    private static func icon(for entry: NoteEntry) -> NSAttributedString {
+        let attachment = NSTextAttachment()
+        attachment.image = FileIcon(kind: entry.kind, name: entry.url.lastPathComponent).image(size: 11)
+        let icon = NSMutableAttributedString(attachment: attachment)
+        icon.append(NSAttributedString(string: "  "))
+        icon.addAttributes([.font: metaFont], range: NSRange(location: 0, length: icon.length))
+        return icon
+    }
+
     /// Title and preview, with search terms highlighted; the preview is
     /// brighter on a selected row.
     private func applyText() {
@@ -388,6 +398,7 @@ final class NoteCellView: NSTableCellView {
         let selected = backgroundStyle == .emphasized
         let name = NSMutableAttributedString(attributedString: Self.highlighted(shown.entry.title, pattern: shown.pattern, font: Self.titleFont,
                                                                                 color: Theme.text))
+        name.insert(Self.icon(for: shown.entry), at: 0)
         if shown.isPinned { name.insert(Self.pin, at: 0) }
         title.attributedStringValue = name
         preview.attributedStringValue = Self.highlighted(Self.previewText(shown.entry, snippet: shown.snippet), pattern: shown.pattern,
@@ -411,8 +422,8 @@ final class NoteCellView: NSTableCellView {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = wraps ? .byWordWrapping : .byTruncatingTail
         let out = NSMutableAttributedString(string: text, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: paragraph])
-        for range in pattern.ranges(in: text) {
-            out.addAttributes([.backgroundColor: SearchHighlight.color, .foregroundColor: NSColor.black], range: range)
+        for (range, term) in pattern.runs(in: text) {
+            out.addAttributes([.backgroundColor: SearchHighlight.color(ofTerm: term), .foregroundColor: NSColor.black], range: range)
         }
         return out
     }

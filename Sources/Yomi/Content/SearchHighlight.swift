@@ -8,6 +8,14 @@ import YomiCore
 enum SearchHighlight {
     static let color = NSColor.findHighlightColor.withAlphaComponent(0.55)
 
+    /// One for each term of a search, then the same again. The first is the
+    /// usual one.
+    static let colors = [color] + [(0.36, 0.86, 0.45), (1.0, 0.50, 0.74), (0.42, 0.68, 1.0), (1.0, 0.62, 0.25), (0.75, 0.58, 1.0)].map {
+        NSColor(srgbRed: $0.0, green: $0.1, blue: $0.2, alpha: 0.55)
+    }
+
+    static func color(ofTerm term: Int) -> NSColor { colors[term % colors.count] }
+
     /// Highlights every match of `pattern` (none clears). With `scroll`,
     /// shows `line` (zero-based) or else the first match. Returns the number
     /// of matches. No find-indicator pulse: it covered the highlights until
@@ -15,20 +23,20 @@ enum SearchHighlight {
     @discardableResult
     static func apply(_ pattern: SearchPattern, in textView: NSTextView, line: Int? = nil, scroll: Bool) -> Int {
         let string = textView.string
-        let ranges = pattern.ranges(in: string, limit: 2000)
+        let runs = pattern.runs(in: string, limit: 2000), ranges = runs.map(\.range)
         let full = NSRange(location: 0, length: (string as NSString).length)
 
         if let layout = textView.textLayoutManager, let content = layout.textContentManager {
             layout.removeRenderingAttribute(.backgroundColor, for: layout.documentRange)
-            for range in ranges {
+            for (range, term) in runs {
                 if let textRange = textRange(range, in: content) {
-                    layout.addRenderingAttribute(.backgroundColor, value: color, for: textRange)
+                    layout.addRenderingAttribute(.backgroundColor, value: color(ofTerm: term), for: textRange)
                 }
             }
         } else if let layout = textView.layoutManager {
             layout.removeTemporaryAttribute(.backgroundColor, forCharacterRange: full)
-            for range in ranges {
-                layout.addTemporaryAttribute(.backgroundColor, value: color, forCharacterRange: range)
+            for (range, term) in runs {
+                layout.addTemporaryAttribute(.backgroundColor, value: color(ofTerm: term), forCharacterRange: range)
             }
         }
         redraw(textView)

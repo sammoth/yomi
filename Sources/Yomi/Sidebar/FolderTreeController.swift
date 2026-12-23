@@ -438,7 +438,7 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         var marks: [TreeCellView.Mark] = []
         if node.isFolder, workspace.isForNewNotes(node.url) { marks.append(.newNotes) }
         if workspace.isPinnedInFolder(node.url) { marks.append(.pinned) }
-        cell.configure(with: node, marks: marks, pattern: pattern)
+        cell.configure(with: node, folderColor: node.isFolder ? workspace.color(of: node.url) : nil, marks: marks, pattern: pattern)
         return cell
     }
 
@@ -571,15 +571,12 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
 final class TreeCellView: NSTableCellView {
     static let identifier = NSUserInterfaceItemIdentifier("TreeCell")
     static let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize + 1)
-    private static let iconConfiguration = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
-        .applying(.init(paletteColors: [NSColor(white: 1, alpha: 0.75)]))
 
     init() {
         super.init(frame: .zero)
         identifier = Self.identifier
         let icon = NSImageView()
         icon.translatesAutoresizingMaskIntoConstraints = false
-        icon.symbolConfiguration = Self.iconConfiguration
         let label = NSTextField(labelWithString: "")
         label.font = Self.font
         label.textColor = Theme.text
@@ -641,12 +638,11 @@ final class TreeCellView: NSTableCellView {
         }, in: .trailing)
     }
 
-    func configure(with node: TreeNode, marks: [Mark] = [], pattern: SearchPattern = .none) {
+    func configure(with node: TreeNode, folderColor: FolderColor?, marks: [Mark] = [], pattern: SearchPattern = .none) {
         shown = (node.displayName, pattern, node.notesFolder?.isMissing ?? false)
         applyText()
         show(marks)
-        imageView?.image = Self.icon(for: node)
-        imageView?.symbolConfiguration = node.notesFolder?.color.map { Self.iconConfiguration.applying(.init(paletteColors: [$0.color])) } ?? Self.iconConfiguration
+        imageView?.image = Self.icon(for: node, folderColor: folderColor).image(size: 12)
         toolTip = node.notesFolder.map { $0.isMissing ? "\($0.url.path) isn\u{2019}t available now" : $0.url.path } ?? node.url.lastPathComponent
         imageView?.alphaValue = node.notesFolder?.isMissing == true ? 0.4 : 1
     }
@@ -668,23 +664,8 @@ final class TreeCellView: NSTableCellView {
         didSet { if backgroundStyle != oldValue { applyText() } }
     }
 
-    static func icon(for node: TreeNode) -> NSImage? {
-        let symbol: String
-        if node.notesFolder != nil {
-            symbol = "books.vertical"
-        } else if node.isFolder {
-            symbol = "folder"
-        } else {
-            switch node.kind ?? .other {
-            case .markdown: symbol = "doc.text"
-            case .plainText: symbol = "doc.plaintext"
-            case .richText: symbol = "doc.richtext"
-            case .html: symbol = "globe"
-            case .image: symbol = "photo"
-            case .pdf: symbol = "doc.on.doc"
-            case .other: symbol = "doc"
-            }
-        }
-        return NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+    static func icon(for node: TreeNode, folderColor: FolderColor?) -> FileIcon {
+        if let folder = node.notesFolder { return .notesFolder(folder.color) }
+        return node.isFolder ? .folder(folderColor) : FileIcon(kind: node.kind ?? .other, name: node.url.lastPathComponent)
     }
 }

@@ -67,6 +67,13 @@ import Testing
     }
 
     @Test func rangesMergeOverlapsAndSort() {
+        let runs = SearchPattern("sea seaside side").runs(in: "the seaside sea side")
+        #expect(runs.map(\.range) == [NSRange(location: 4, length: 7), NSRange(location: 12, length: 3), NSRange(location: 16, length: 4)])
+        #expect(runs.map(\.term) == [1, 0, 2])
+        // The second has what's left.
+        let overlapping = SearchPattern("abc cde").runs(in: "abcde")
+        #expect(overlapping.map(\.range) == [NSRange(location: 0, length: 3), NSRange(location: 3, length: 2)])
+        #expect(overlapping.map(\.term) == [0, 1])
         let ranges = SearchPattern("sea seaside").ranges(in: "the seaside sea")
         #expect(ranges == [NSRange(location: 4, length: 7), NSRange(location: 12, length: 3)])
     }
