@@ -26,10 +26,16 @@ enum Theme {
 /// optional hairline along the bottom to divide stacked rows.
 final class FlatRowView: NSTableRowView {
     var drawsSeparator = false
+    /// In faint blue, besides what's selected.
+    var isMarked = false { didSet { if isMarked != oldValue { needsDisplay = true } } }
 
     override func drawBackground(in dirtyRect: NSRect) {
         Theme.background.setFill()
         bounds.fill()
+        if isMarked {
+            NSColor.controlAccentColor.withAlphaComponent(0.28).setFill()
+            bounds.fill(using: .sourceOver)
+        }
         if drawsSeparator {
             Theme.separator.setFill()
             NSRect(x: bounds.minX, y: bounds.maxY - 1, width: bounds.width, height: 1).fill()

@@ -109,11 +109,38 @@ final class BacklinksController: NSViewController, NSOutlineViewDataSource, NSOu
         didSet { if isShown, !oldValue { reload() } }
     }
 
-    func show(_ file: URL?) {
-        guard file?.path != self.file?.path else { return }
+    /// `origin` is the link that was followed to get to the file.
+    func show(_ file: URL?, from origin: PanesController.LinkOrigin?) {
+        let isNew = file?.path != self.file?.path
+        guard isNew || origin != self.origin else { return }
+        self.origin = origin
         self.file = file
-        reload()
+        if isNew { reload() } else { updateMark(scrolls: true) }
     }
+
+    private var origin: PanesController.LinkOrigin?
+    /// The line with that link, or its note if the line isn't known.
+    private var marked: String?
+
+    private func updateMark(scrolls: Bool) {
+        marked = nil
+        if let origin, let linked = rows.first(where: \.isLinked) {
+            let path = NotesFolder.resolved(origin.note).path
+            let candidates = linked.children.filter { $0.url?.path == path }
+            marked = (candidates.first { if case .mention = $0.kind { $0.line == origin.line } else { false } } ?? candidates.first)?.id
+        }
+        guard isViewLoaded else { return }
+        outlineView.enumerateAvailableRowViews { view, index in
+            (view as? FlatRowView)?.isMarked = isMarked(outlineView.item(atRow: index))
+        }
+        if scrolls, marked != nil, let row = (0..<outlineView.numberOfRows).first(where: { isMarked(outlineView.item(atRow: $0)) }) {
+            // With its note's name.
+            outlineView.scrollRowToVisible(max(0, row - 1))
+            outlineView.scrollRowToVisible(row)
+        }
+    }
+
+    private func isMarked(_ item: Any?) -> Bool { marked != nil && (item as? Row)?.id == marked }
 
     /// Once for many changes together.
     @objc private func workspaceDidChange() {
@@ -168,6 +195,7 @@ final class BacklinksController: NSViewController, NSOutlineViewDataSource, NSOu
             outlineView.deselectAll(nil)
         }
         outlineView.scroll(isSame ? top : .zero)
+        updateMark(scrolls: !isSame)
     }
 
     private static func rows(_ shown: (file: String, links: Backlinks, places: [String])) -> [Row] {
@@ -192,7 +220,11 @@ final class BacklinksController: NSViewController, NSOutlineViewDataSource, NSOu
     func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any { ((item as? Row)?.children ?? rows)[index] }
     func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool { (item as? Row)?.isSection == true }
     func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool { (item as? Row)?.isSection == false }
-    func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { FlatRowView() }
+    func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
+        let view = FlatRowView()
+        view.isMarked = isMarked(item)
+        return view
+    }
 
     func outlineViewItemDidExpand(_ notification: Notification) { sectionToggled(notification, isOpen: true) }
     func outlineViewItemDidCollapse(_ notification: Notification) { sectionToggled(notification, isOpen: false) }
@@ -306,6 +338,6 @@ final class BacklinksController: NSViewController, NSOutlineViewDataSource, NSOu
 
     /// For tests.
     var summary: String {
-        "\(nameLabel.stringValue) \(messageLabel.stringValue) \((0..<outlineView.numberOfRows).map { (outlineView.item(atRow: $0) as? Row).map { "\($0.title)\($0.line.map { ":\($0)" } ?? "")" } ?? "" })"
+        "\(nameLabel.stringValue) \(messageLabel.stringValue) marked=\(marked ?? "none") \((0..<outlineView.numberOfRows).map { (outlineView.item(atRow: $0) as? Row).map { "\($0.title)\($0.line.map { ":\($0)" } ?? "")" } ?? "" })"
     }
 }

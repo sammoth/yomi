@@ -144,6 +144,38 @@ enum SearchHighlight {
         return .init(line: line, column: 0, fraction: 0.02)
     }
 
+    /// Exactly how a note was left: what's selected, the character at the top
+    /// of the view, and how far its line is from the edge.
+    struct Spot {
+        var selection: NSRange
+        var top: Int
+        var offset: CGFloat
+    }
+
+    static func spot(in textView: NSTextView) -> Spot? {
+        guard let clip = textView.enclosingScrollView?.contentView, let document = clip.documentView, clip.bounds.height > 0 else { return nil }
+        let y = textView.convert(clip.bounds.origin, from: document).y
+        let top = textView.characterIndexForInsertion(at: NSPoint(x: textView.textContainerOrigin.x + 1, y: y + 1))
+        let line = lineRect(NSRange(location: top, length: 0), in: textView).map { textView.convert($0, to: document).minY } ?? clip.bounds.minY
+        return Spot(selection: textView.selectedRange(), top: top, offset: line - clip.bounds.minY)
+    }
+
+    static func go(to spot: Spot, in textView: NSTextView) {
+        let length = (textView.string as NSString).length
+        let start = min(spot.selection.location, length)
+        textView.setSelectedRange(NSRange(location: start, length: min(spot.selection.length, length - start)))
+        // As in `place`.
+        redraw(textView)
+        guard let scrollView = textView.enclosingScrollView, let document = scrollView.documentView,
+              let rect = lineRect(NSRange(location: min(spot.top, length), length: 0), in: textView) else { return }
+        let clip = scrollView.contentView
+        if document === textView, rect.maxY + clip.bounds.height > textView.frame.height { textView.sizeToFit() }
+        let insets = scrollView.contentInsets
+        let y = textView.convert(rect, to: document).minY - spot.offset
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: max(-insets.top, min(y, document.frame.height - clip.bounds.height))))
+        scrollView.reflectScrolledClipView(clip)
+    }
+
     /// Where a range's first line is in the text view, once everything up to
     /// it is laid out. (In TextKit 2, the paragraph it's in; `roughly` leaves
     /// out what's before it, which is fast, and puts it where that's guessed

@@ -655,7 +655,10 @@ struct PaneScript {
             if done { view?.concludeDragOperation(drag) } else { view?.draggingExited(drag) }
             if view?.responds(to: #selector(NSDraggingDestination.draggingEnded(_:))) == true { view?.draggingEnded(drag) }
             NSLog("Yomi do: over \(view.map { String(describing: type(of: $0)) } ?? "nothing") operation=\(operation.rawValue) done=\(done)")
-        case "undo": NSLog("Yomi do: undo \(textView?.undoManager?.canUndo ?? false) \(textView?.undoManager?.undoActionName ?? "")"); textView?.undoManager?.undo()
+        case "back": controller.goBack(nil)
+        case "forward": controller.goForward(nil)
+        case "where":
+            NSLog("%@", "Yomi do: at \(controller.content.fileURL?.lastPathComponent ?? controller.content.search.map { "search \($0.searchTitle)" } ?? "nothing") y=\(Int(textView?.enclosingScrollView?.contentView.bounds.minY ?? -1)) selected=\(textView?.selectedRange().description ?? "-") tabs=\(controller.panes.tabCount) back=\(controller.panes.canGoBack) forward=\(controller.panes.canGoForward)")
         case "flash": NSLog("Yomi do: marked=\(textView.map { SearchHighlight.countHighlights(in: $0) } ?? -1) y=\(textView?.enclosingScrollView?.contentView.bounds.minY ?? -1)")
         case "text": NSLog("%@", "Yomi do: text \(textView?.string.debugDescription ?? "none")")
         case "follow": (controller.content.current as? MarkdownEditorController)?.model.onOpenLink?(argument)

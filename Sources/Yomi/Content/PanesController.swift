@@ -131,7 +131,14 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
     /// the focused pane already has a tab on it.
     @discardableResult
     func open(_ url: URL, line: Int? = nil, at place: NotePlace? = nil, in destination: Destination = .currentTab,
-              from search: SearchResultsController? = nil) -> ContentViewController {
+              from search: SearchResultsController? = nil, link: LinkOrigin? = nil, returningTo spot: SearchHighlight.Spot? = nil) -> ContentViewController {
+        leavePlace()
+        let wasMoving = isMoving
+        isMoving = true
+        defer {
+            isMoving = wasMoving
+            arrive(line != nil || place != nil || link != nil ? .jumped : .opened, link: link)
+        }
         keepingKeyboardFocus {
             switch destination {
             case .currentTab:
@@ -147,7 +154,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
                     bonsplit.selectTab(tab)
                 } else if active.isShowingNeovim, !active.isShowing(url) {
                     let content = active
-                    takeNeovim(to: content, for: url) { content.open(url, line: line, at: place, from: search) }
+                    takeNeovim(to: content, for: url) { content.open(url, line: line, at: place, returningTo: spot, from: search) }
                     return
                 }
             case .newTab:
@@ -155,9 +162,116 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
             case .rightPane:
                 split(.horizontal, showing: nil)
             }
-            active.open(url, line: line, at: place, from: search)
+            active.open(url, line: line, at: place, returningTo: spot, from: search)
         }
         return active
+    }
+
+    // MARK: Back and forward
+
+    /// The note with the link that was followed, and its line if known.
+    struct LinkOrigin: Equatable {
+        var note: URL
+        var line: Int?
+    }
+
+    /// Something that was the active tab's.
+    private struct Step {
+        weak var content: ContentViewController?
+        /// Nil for a search or a difference, which only its tab has.
+        var url: URL?
+        var link: LinkOrigin?
+        var spot: SearchHighlight.Spot?
+        let cause: Cause
+        let date = Date()
+
+        func isSame(as other: Step) -> Bool { content === other.content && url == other.url }
+    }
+
+    private enum Cause {
+        /// Another tab or pane was selected.
+        case switched
+        case opened
+        /// To a place in a note: a link, a search result.
+        case jumped
+    }
+
+    private var trail = Trail<Step>()
+    /// While a note opens, the tabs go through states that aren't steps.
+    private var isMoving = false
+    /// Where one can go changed, or the link that led to the active note.
+    var onTrailChange: (() -> Void)?
+
+    var canGoBack: Bool { trail.neighbour(-1) != nil }
+    var canGoForward: Bool { trail.neighbour(1) != nil }
+
+    /// The link the active note was reached by.
+    var linkOrigin: LinkOrigin? {
+        guard let step = trail.current, step.content === active, step.url == active.fileURL else { return nil }
+        return step.link
+    }
+
+    /// A note shown for less than this was on the way to another.
+    private static let passing: TimeInterval = 1
+
+    /// Remembers how the current step's note looks, for coming back to it.
+    private func leavePlace() {
+        guard !isMoving, let step = trail.current, let content = step.content, step.url != nil, content.fileURL == step.url,
+              let spot = content.spot else { return }
+        trail.current?.spot = spot
+    }
+
+    private func arrive(_ cause: Cause, link: LinkOrigin? = nil) {
+        let active = active
+        guard !isMoving, !isRestoring, active.fileURL != nil || active.search != nil || active.diff != nil else { return }
+        let step = Step(content: active, url: active.fileURL, link: link, cause: cause)
+        if let current = trail.current {
+            if step.isSame(as: current), cause != .jumped { return }
+            if cause == .switched {
+                leavePlace()
+                // To and fro between two tabs is no trail.
+                for offset in [-1, 1] where trail.neighbour(offset)?.isSame(as: step) == true {
+                    trail.move(by: offset)
+                    onTrailChange?()
+                    return
+                }
+            }
+            let isPassing = cause != .jumped && current.cause != .jumped && Date().timeIntervalSince(current.date) < Self.passing
+            trail.add(step, replacing: isPassing) { $0.isSame(as: $1) }
+        } else {
+            trail.add(step)
+        }
+        onTrailChange?()
+    }
+
+    func goBack() { go(-1) }
+    func goForward() { go(1) }
+
+    private func go(_ offset: Int) {
+        leavePlace()
+        defer { onTrailChange?() }
+        while let step = trail.neighbour(offset) {
+            let tab = step.content.flatMap { content in
+                // It may be a search's by now.
+                (content.fileURL == nil) == (step.url == nil) && !content.isEmpty ? tab(of: content) : nil
+            }
+            // Closed searches, and files that are gone, are left out.
+            let isThere = step.url.map { FileManager.default.fileExists(atPath: $0.path) && workspace.folder(of: $0) != nil } ?? (tab != nil)
+            guard isThere else { trail.removeNeighbour(offset); continue }
+            trail.move(by: offset)
+            isMoving = true
+            defer { isMoving = false }
+            if let tab { bonsplit.selectTab(tab) }
+            if let url = step.url {
+                if tab != nil, active.isShowing(url) {
+                    if let spot = step.spot { active.go(to: spot, in: url) }
+                } else {
+                    open(url, returningTo: step.spot)
+                }
+            }
+            trail.current?.content = active
+            return
+        }
     }
 
     func toggleNeovim() {
@@ -262,6 +376,8 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
             for tab in bonsplit.allTabIds.dropFirst() { bonsplit.closeTab(tab) }
             active.clear()
         }
+        trail.removeAll()
+        onTrailChange?()
     }
 
     func selectNextTab() { bonsplit.selectNextTab() }
@@ -357,6 +473,10 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
     func flush() { workspace.flushDocuments() }
 
     func followMove(from old: URL, to new: URL) {
+        trail.updateAll { step in
+            if let url = step.url { step.url = ContentViewController.moved(url, from: old, to: new) ?? url }
+            if let note = step.link?.note { step.link?.note = ContentViewController.moved(note, from: old, to: new) ?? note }
+        }
         all.forEach { $0.followMove(from: old, to: new) }
     }
 
@@ -541,9 +661,9 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
         if tab(of: content) != nil { sync() }
     }
 
-    func content(_ content: ContentViewController, open url: URL, at place: NotePlace?) {
+    func content(_ content: ContentViewController, open url: URL, at place: NotePlace?, from line: Int?) {
         if let tab = tab(of: content), content !== active { bonsplit.selectTab(tab) }
-        open(url, at: place)
+        open(url, at: place, link: content.fileURL.map { LinkOrigin(note: $0, line: line) })
     }
 
     // MARK: Keeping up with Bonsplit
@@ -570,6 +690,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
         updateTabBar()
 
         let active = active
+        arrive(.switched)
         if active !== reportedActive {
             reportedActive = active
             // Always when another tab had it, which may be out of sight now.
@@ -867,9 +988,19 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
         }
         // Clicks in panes that take no keyboard focus: images, PDFs, nothing.
         mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
-            MainActor.assumeIsolated { self?.clicked(event) }
-            return event
+            MainActor.assumeIsolated { self?.takesButton(event) == true ? nil : event }
         }
+    }
+
+    /// A mouse's own back and forward buttons go there. Others only focus.
+    private func takesButton(_ event: NSEvent) -> Bool {
+        if event.type == .otherMouseDown, event.buttonNumber == 3 || event.buttonNumber == 4 {
+            guard event.window === viewIfLoaded?.window else { return false }
+            if event.buttonNumber == 3 { goBack() } else { goForward() }
+            return true
+        }
+        clicked(event)
+        return false
     }
 
     private func clicked(_ event: NSEvent) {

@@ -120,6 +120,10 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         sidebar.tree.onStateChange = { [weak self] in self?.windows.layoutChanged() }
         sidebar.limitChanged = { [weak self] in self?.windows.layoutChanged() }
         panes.onChange = { [weak self] in self?.activeTabChanged() }
+        panes.onTrailChange = { [weak self] in
+            self?.updateNavigationButtons()
+            self?.showInPanel()
+        }
         panes.onLayoutChange = { [weak self] in self?.windows.layoutChanged() }
         panes.onLeftNote = { [weak self] in self?.git.commitNow() }
         NotificationCenter.default.addObserver(self, selector: #selector(workspaceDidChange),
@@ -155,6 +159,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         panes.open(url, line: line, in: destination)
     }
 
+    @objc func goBack(_ sender: Any?) { panes.goBack() }
+    @objc func goForward(_ sender: Any?) { panes.goForward() }
+
     /// Another tab is active, or it shows another file: the sidebar's
     /// selection and the title follow.
     private func activeTabChanged() {
@@ -175,10 +182,10 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     private func showInPanel() {
         if let diff = content.diff, let comparison = diff.comparison {
             history.show(comparison, in: diff)
-            panel.backlinks.show(comparison.origin.note)
+            panel.backlinks.show(comparison.origin.note, from: nil)
         } else {
             history.show(content.fileURL)
-            panel.backlinks.show(content.fileURL)
+            panel.backlinks.show(content.fileURL, from: panes.linkOrigin)
         }
     }
 
@@ -643,6 +650,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             item.state = sidebar.mode == .list ? .on : .off
         case #selector(showAsFolders(_:)):
             item.state = sidebar.mode == .tree ? .on : .off
+        case #selector(goBack(_:)): return panes.canGoBack
+        case #selector(goForward(_:)): return panes.canGoForward
         case #selector(toggleRawSource(_:)):
             item.state = MarkdownDisplay.shared.rawSource ? .on : .off
             return content.current is MarkdownEditorController
@@ -794,6 +803,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     private static let sidebarToggleItem = NSToolbarItem.Identifier("sidebarToggle")
     private static let titleItem = NSToolbarItem.Identifier("title")
     private static let dividerItem = NSToolbarItem.Identifier("sidebarDivider")
+    private static let navigationItem = NSToolbarItem.Identifier("navigation")
+    private lazy var backButton = navigationButton("chevron.left", "Back", "Back (⌘[)", #selector(goBack(_:)))
+    private lazy var forwardButton = navigationButton("chevron.right", "Forward", "Forward (⌘])", #selector(goForward(_:)))
     private static let neovimItem = NSToolbarItem.Identifier("neovim")
     private static let panelItemID = NSToolbarItem.Identifier("panel")
     private weak var neovimToolbarItem: NSToolbarItem?
@@ -806,7 +818,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         // The divider item tracks the sidebar's split divider, so what follows
         // it (the title, then the note buttons) sits over the content pane.
-        [Self.sidebarModeItem, Self.sidebarToggleItem, Self.dividerItem, Self.titleItem, .flexibleSpace, Self.neovimItem, Self.newNoteItem, Self.panelItemID]
+        [Self.sidebarModeItem, Self.sidebarToggleItem, Self.dividerItem, Self.navigationItem, Self.titleItem, .flexibleSpace, Self.neovimItem, Self.newNoteItem, Self.panelItemID]
     }
 
     /// On while Neovim mode is; the tooltip says what a click does.
@@ -820,6 +832,18 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         item.label = title
         item.menuFormRepresentation?.title = title
         item.toolTip = "\(title) (⌘E)"
+    }
+
+    private func navigationButton(_ symbol: String, _ label: String, _ toolTip: String, _ action: Selector) -> ToolbarButton {
+        let button = ToolbarButton(symbol: symbol, label: label, size: NSSize(width: 26, height: 26), target: self, action: action)
+        button.toolTip = toolTip
+        button.isEnabled = false
+        return button
+    }
+
+    private func updateNavigationButtons() {
+        backButton.isEnabled = panes.canGoBack
+        forwardButton.isEnabled = panes.canGoForward
     }
 
     private func updatePanelSwitch() {
@@ -856,6 +880,22 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         }
         if id == Self.dividerItem {
             return NSTrackingSeparatorToolbarItem(identifier: id, splitView: split.splitView, dividerIndex: 0)
+        }
+        if id == Self.navigationItem {
+            let item = NSToolbarItem(itemIdentifier: id)
+            let stack = NSStackView(views: [backButton, forwardButton])
+            stack.spacing = 0
+            item.view = ToolbarItemView(stack)
+            item.isBordered = false
+            item.label = "Back and Forward"
+            let menu = NSMenu()
+            for (title, action) in [("Back", #selector(goBack(_:))), ("Forward", #selector(goForward(_:)))] {
+                menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
+            }
+            let menuItem = NSMenuItem(title: item.label, action: nil, keyEquivalent: "")
+            menuItem.submenu = menu
+            item.menuFormRepresentation = menuItem
+            return item
         }
         if id == Self.titleItem {
             let item = NSToolbarItem(itemIdentifier: id)

@@ -11,6 +11,7 @@ final class ToolbarButton: NSButton {
             updateHighlight()
         }
     }
+    override var isEnabled: Bool { didSet { updateHighlight() } }
     private var isHovering = false { didSet { updateHighlight() } }
     private var isPressing = false { didSet { updateHighlight() } }
     private var hoverArea: NSTrackingArea?
@@ -84,12 +85,12 @@ final class ToolbarButton: NSButton {
     }
 
     private func updateHighlight() {
-        contentTintColor = isOn ? .white : .labelColor
+        contentTintColor = isOn ? .white : isEnabled ? .labelColor : .tertiaryLabelColor
         let isActive = window.map { $0.isKeyWindow || $0.isMainWindow } ?? false
         effectiveAppearance.performAsCurrentDrawingAppearance {
             let color: NSColor = isOn
                 ? (isActive ? .controlAccentColor : NSColor(white: 0.2, alpha: 1)).withAlphaComponent(isPressing ? 0.6 : isHovering ? 0.85 : 1)
-                : .labelColor.withAlphaComponent(isPressing ? 0.2 : isHovering ? 0.1 : 0)
+                : .labelColor.withAlphaComponent(!isEnabled ? 0 : isPressing ? 0.2 : isHovering ? 0.1 : 0)
             layer?.backgroundColor = color.cgColor
         }
     }
