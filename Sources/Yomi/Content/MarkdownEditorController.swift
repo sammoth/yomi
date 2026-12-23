@@ -515,7 +515,7 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
 
     private var revealGeneration = 0
     /// Terms currently highlighted, re-applied whenever the text changes.
-    private var highlightTerms: [String] = []
+    private var highlighted = SearchPattern.none
     private weak var observedStorage: NSTextStorage?
     private var rehighlightPending = false
     /// The last jump, repeated if the engine replaces the text (and resets
@@ -527,11 +527,11 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
     /// The engine applies new text on its next SwiftUI update, so wait (up
     /// to a second) until the text view holds this note before highlighting.
     /// A highlight-only refresh (the search updating) keeps a pending scroll.
-    func reveal(line: Int?, terms: [String], scroll: Bool) {
-        highlightTerms = terms
+    func reveal(line: Int?, pattern: SearchPattern, scroll: Bool) {
+        highlighted = pattern
         if scroll { pendingScroll = (line, true) }
         revealGeneration += 1
-        attemptReveal(terms: terms, generation: revealGeneration, tries: 0)
+        attemptReveal(pattern, generation: revealGeneration, tries: 0)
     }
 
     /// The engine can replace the whole text after a switch (coming back from
@@ -549,7 +549,7 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
 
     @objc private func storageEdited(_ notification: Notification) {
         guard let storage = notification.object as? NSTextStorage, storage.editedMask.contains(.editedCharacters),
-              !highlightTerms.isEmpty, !rehighlightPending else { return }
+              !highlighted.isEmpty, !rehighlightPending else { return }
         rehighlightPending = true
         // After the edit (and the engine's restyle) has finished.
         DispatchQueue.main.async { [weak self] in
@@ -558,15 +558,15 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
             guard let textView = SearchHighlight.findTextView(in: self.view) else { return }
             if ProcessInfo.processInfo.environment["YOMI_DEBUG"] != nil { NSLog("Yomi: re-highlighting after an edit") }
             if let jump = self.lastJump, Date().timeIntervalSince(jump.at) < 1.5 {
-                SearchHighlight.apply(self.highlightTerms, in: textView, line: jump.line, scroll: true)
+                SearchHighlight.apply(self.highlighted, in: textView, line: jump.line, scroll: true)
             } else {
                 self.lastJump = nil
-                SearchHighlight.apply(self.highlightTerms, in: textView, scroll: false)
+                SearchHighlight.apply(self.highlighted, in: textView, scroll: false)
             }
         }
     }
 
-    private func attemptReveal(terms: [String], generation: Int, tries: Int) {
+    private func attemptReveal(_ pattern: SearchPattern, generation: Int, tries: Int) {
         guard generation == revealGeneration else { return }
         if let textView = SearchHighlight.findTextView(in: view) {
             // Wiki-links display shorter than they're stored, but never span
@@ -577,12 +577,12 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
                 pendingScroll = (nil, false)
                 observeEdits(of: textView)
                 if scroll.active { lastJump = (scroll.line, Date()) }
-                SearchHighlight.apply(terms, in: textView, line: scroll.line, scroll: scroll.active)
+                SearchHighlight.apply(pattern, in: textView, line: scroll.line, scroll: scroll.active)
                 return
             }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-            self?.attemptReveal(terms: terms, generation: generation, tries: tries + 1)
+            self?.attemptReveal(pattern, generation: generation, tries: tries + 1)
         }
     }
 }

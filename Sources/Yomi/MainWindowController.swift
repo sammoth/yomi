@@ -75,7 +75,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
         sidebar.onSelect = { [weak self] url in self?.panes.open(url) }
         sidebar.actions = self
-        sidebar.onSearch = { [weak self] terms in self?.panes.searchChanged(terms: terms) }
+        sidebar.onSearch = { [weak self] pattern in self?.panes.searchChanged(pattern) }
         sidebar.onShowAllResults = { [weak self] in self?.showSearchResults(nil) }
         panes.onChange = { [weak self] in self?.activeTabChanged() }
         panes.onLayoutChange = { [weak self] in self?.windows.layoutChanged() }
@@ -128,11 +128,31 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
 
     /// The sidebar's search, in a tab that keeps it.
     @objc func showSearchResults(_ sender: Any?) {
-        let query = sidebar.searchField.stringValue.trimmingCharacters(in: .whitespaces)
-        if query.isEmpty { sidebar.focusSearch() } else { panes.openSearch(query) }
+        let query = sidebar.query
+        if query.pattern.isEmpty { sidebar.focusSearch() } else { panes.openSearch(query) }
     }
 
-    @objc func newSearchTab(_ sender: Any?) { panes.openSearch("") }
+    @objc func newSearchTab(_ sender: Any?) { panes.openSearch(.init("")) }
+
+    /// Every match in the active tab's note, in a tab. A few words selected
+    /// in the note are what to look for.
+    @objc func searchInNote(_ sender: Any?) {
+        guard let note = searchableNote else { return }
+        var text = ""
+        if !content.isShowingNeovim, let textView = content.current.flatMap({ SearchHighlight.findTextView(in: $0.view) }) {
+            let selected = (textView.string as NSString).substring(with: textView.selectedRange()).trimmingCharacters(in: .whitespaces)
+            if selected.count <= 100, !selected.contains(where: { $0.isNewline || $0 == "\"" }) {
+                text = selected.contains(where: \.isWhitespace) ? "\"\(selected)\"" : selected
+            }
+        }
+        panes.openSearch(.init(text, note: note))
+    }
+
+    /// The active tab's note, if its text can be searched.
+    private var searchableNote: String? {
+        guard let path = content.fileURL.flatMap({ workspace.entry(for: $0)?.relativePath }), workspace.snapshot?.texts[path] != nil else { return nil }
+        return path
+    }
 
     @objc func searchAllNotes(_ sender: Any?) {
         sidebar.focusSearch()
@@ -264,7 +284,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         guard let window else { return }
         let rootName = workspace.root?.lastPathComponent ?? "Yomi"
         if let search = content.search {
-            window.title = search.terms.isEmpty ? "Search" : "Search: \(search.query)"
+            window.title = search.pattern.isEmpty ? search.query.title : "Search: \(search.query.title)"
             window.subtitle = rootName
         } else if let url = content.current?.fileURL {
             window.title = url.lastPathComponent
@@ -437,7 +457,9 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             item.state = MarkdownDisplay.shared.rawSource ? .on : .off
             return content.current is MarkdownEditorController
         case #selector(showSearchResults(_:)):
-            return !sidebar.terms.isEmpty
+            return !sidebar.pattern.isEmpty
+        case #selector(searchInNote(_:)):
+            return searchableNote != nil
         case #selector(selectNextTab(_:)), #selector(selectPreviousTab(_:)), #selector(moveTabToNewWindow(_:)):
             return panes.tabCount > 1
         case #selector(focusPaneLeft(_:)), #selector(focusPaneRight(_:)):

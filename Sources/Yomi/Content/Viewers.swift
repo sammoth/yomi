@@ -96,8 +96,8 @@ final class RichTextController: NSViewController, NoteContentController, NSTextV
         SearchHighlight.place(caret, in: textView, atFraction: fraction)
     }
 
-    func reveal(line: Int?, terms: [String], scroll: Bool) {
-        SearchHighlight.apply(terms, in: textView, line: line, scroll: scroll)
+    func reveal(line: Int?, pattern: SearchPattern, scroll: Bool) {
+        SearchHighlight.apply(pattern, in: textView, line: line, scroll: scroll)
     }
 
     func focusEditor() {
@@ -189,10 +189,11 @@ final class WebController: NSViewController, NoteContentController, WKNavigation
         webView.reload()
     }
 
-    /// WebKit's find shows the first match of the first term; lines don't
+    /// WebKit's find shows the first match of one term; lines don't
     /// map onto a rendered page.
-    func reveal(line: Int?, terms: [String], scroll: Bool) {
-        guard scroll, let term = terms.first else { return }
+    func reveal(line: Int?, pattern: SearchPattern, scroll: Bool) {
+        guard scroll, let fileURL,
+              let term = pattern.literals(in: workspace.entry(for: fileURL).flatMap { workspace.snapshot?.texts[$0.relativePath] } ?? "").first else { return }
         if webView.isLoading { pendingFind = term } else { find(term) }
     }
 
@@ -376,9 +377,9 @@ final class PDFController: NSViewController, NoteContentController {
         if let page, let restored = pdfView.document?.page(at: page) { pdfView.go(to: restored) }
     }
 
-    func reveal(line: Int?, terms: [String], scroll: Bool) {
+    func reveal(line: Int?, pattern: SearchPattern, scroll: Bool) {
         guard let document = pdfView.document else { return }
-        let selections = terms.flatMap { document.findString($0, withOptions: [.caseInsensitive, .diacriticInsensitive]) }
+        let selections = pattern.literals(in: document.string ?? "").flatMap { document.findString($0, withOptions: [.caseInsensitive, .diacriticInsensitive]) }
         for selection in selections { selection.color = .findHighlightColor }
         pdfView.highlightedSelections = selections.isEmpty ? nil : selections
         if scroll, let first = selections.first { pdfView.go(to: first) }

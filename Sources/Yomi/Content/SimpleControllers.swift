@@ -50,8 +50,8 @@ final class PlainTextController: NSViewController, NoteContentController, NSText
         textView?.show(nil)
     }
 
-    func reveal(line: Int?, terms: [String], scroll: Bool) {
-        SearchHighlight.apply(terms, in: textView, line: line, scroll: scroll)
+    func reveal(line: Int?, pattern: SearchPattern, scroll: Bool) {
+        SearchHighlight.apply(pattern, in: textView, line: line, scroll: scroll)
     }
 
     var caret: TextCaret? { TextCaret.of(textView) }

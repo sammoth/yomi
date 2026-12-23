@@ -68,7 +68,9 @@ final class NeovimController: NSViewController, NoteContentController {
     func flush() {}
     func fileMayHaveChanged() {}
 
-    func reveal(line: Int?, terms: [String], scroll: Bool) {
-        session.reveal(line: line, terms: terms, scroll: scroll)
+    func reveal(line: Int?, pattern: SearchPattern, scroll: Bool) {
+        // Vim's own patterns are another language: it gets what was found.
+        let text = { [fileURL] in fileURL.flatMap { try? String(contentsOf: Self.editableFile(for: $0), encoding: .utf8) } ?? "" }
+        session.reveal(line: line, terms: pattern.literals(in: text()), scroll: scroll)
     }
 }

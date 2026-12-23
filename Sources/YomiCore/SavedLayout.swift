@@ -37,6 +37,9 @@ public indirect enum SavedLayout: Codable, Equatable, Sendable {
         public var path: String
         /// What a search tab searches for.
         public var search: String?
+        /// How, unless it's for words, and in which note, if only one.
+        public var searchMode: SearchQuery.Mode?
+        public var searchNote: String?
         public var isNeovim: Bool
         public var place: Place?
 
@@ -46,10 +49,15 @@ public indirect enum SavedLayout: Codable, Equatable, Sendable {
             self.place = place
         }
 
-        public init(search: String) {
+        public init(search: SearchQuery) {
             self.init(path: "")
-            self.search = search
+            self.search = search.text
+            searchMode = search.mode == .words ? nil : search.mode
+            searchNote = search.note
         }
+
+        /// The search, in a search tab.
+        public var query: SearchQuery? { search.map { .init($0, mode: searchMode ?? .words, note: searchNote) } }
     }
 
     /// Where in a note: a line and byte column, and how far down the view.

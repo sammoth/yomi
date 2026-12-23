@@ -19,7 +19,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
     private unowned let windows: AppWindows
     var neovims: NeovimPool { windows.neovims }
 
-    var searchTerms: [String] = []
+    var searchPattern = SearchPattern.none
     /// The active tab changed, or what it shows did.
     var onChange: (() -> Void)?
     var onLeftNote: (() -> Void)?
@@ -305,7 +305,10 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
 
     /// Opens the panes and tabs of `layout` in place of a single empty tab.
     func restore(_ layout: SavedLayout, in root: URL) {
-        let existing = { (tab: SavedLayout.Tab) in tab.search != nil || FileManager.default.fileExists(atPath: root.appendingPathComponent(tab.path).path) }
+        let existing = { (tab: SavedLayout.Tab) in
+            guard let path = tab.search == nil ? tab.path : tab.searchNote else { return true }
+            return FileManager.default.fileExists(atPath: root.appendingPathComponent(path).path)
+        }
         guard tabCount == 1, active.isEmpty, let layout = layout.filtered(existing) else { return }
         isRestoring = true
         var focused: PaneID?
@@ -447,23 +450,30 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
     // MARK: Search
 
     /// The sidebar's search changed. It takes over the highlights.
-    func searchChanged(terms: [String]) {
-        // Also called with the same terms, when notes have changed.
-        let isNew = terms != searchTerms
-        searchTerms = terms
+    func searchChanged(_ pattern: SearchPattern) {
+        // Also called with the same search, when notes have changed.
+        let isNew = pattern != searchPattern
+        searchPattern = pattern
         for content in all {
-            if isNew { content.prefersSidebarSearch = !terms.isEmpty }
+            if isNew { content.prefersSidebarSearch = !pattern.isEmpty }
             content.updateHighlights()
         }
     }
 
-    /// Opens a search in a tab of its own, or goes to the one there is.
-    func openSearch(_ query: String) {
-        if !query.isEmpty, let same = all.first(where: { $0.search?.query == query }), let tab = tab(of: same) {
+    /// Opens a search in a tab of its own, or goes to the one there is. For
+    /// the active note, without text, that's any search in it.
+    func openSearch(_ query: SearchQuery) {
+        let note = query.note == nil ? nil : active
+        let same = all.first {
+            guard let other = $0.search?.query else { return false }
+            return query.text.isEmpty ? query.note != nil && other.note == query.note : other == query
+        }
+        if let same, let tab = tab(of: same) {
             bonsplit.selectTab(tab)
         } else {
             if !active.isEmpty { newTab() }
             active.showSearch(query)
+            active.search?.noteTab = note
         }
         focusActiveTab()
     }
@@ -550,7 +560,7 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
     }
 
     private static func label(for content: ContentViewController) -> (String, String?) {
-        if let search = content.search { return (search.terms.isEmpty ? "Search" : search.query, "magnifyingglass") }
+        if let search = content.search { return (search.query.title, "magnifyingglass") }
         guard let url = content.fileURL else { return (content.isShowingNeovim ? "Neovim" : "No note", content.isShowingNeovim ? "terminal" : nil) }
         let kind = NoteKind(url: url)
         let title = kind == .markdown ? url.deletingPathExtension().lastPathComponent : url.lastPathComponent

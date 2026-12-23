@@ -29,16 +29,21 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
     /// Notes list / folder tree switch; the window puts it in the toolbar.
     let modeControl = NSSegmentedControl()
     private let container = NSView()
-    let searchField = NSSearchField()
+    let searchField = SearchField()
+    /// Under the search field: what's wrong with a regular expression.
+    private let problemLabel = NSTextField(labelWithString: "")
     /// Git status at the foot of the sidebar; hidden outside a repository.
     let statusButton = NSButton(title: "", target: nil, action: nil)
     private let workspace: Workspace
     private let runner = SearchRunner()
 
-    /// Current search; empty when not searching.
-    private(set) var terms: [String] = []
-    /// After every search (and when it's cleared, with empty terms).
-    var onSearch: (([String]) -> Void)?
+    /// Current search; empty when not searching. A regular expression that's
+    /// no good yet leaves the one before.
+    private(set) var pattern = SearchPattern.none
+    /// What's in the search field.
+    var query: SearchQuery { .init(searchField.stringValue.trimmingCharacters(in: searchField.mode == .regex ? [] : .whitespaces), mode: searchField.mode) }
+    /// After every search (and when it's cleared, with an empty one).
+    var onSearch: ((SearchPattern) -> Void)?
     /// Return in the search field.
     var onShowAllResults: (() -> Void)?
 
@@ -83,8 +88,19 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
         searchField.target = self
         searchField.action = #selector(searchChanged)
         searchField.delegate = self
-        searchField.translatesAutoresizingMaskIntoConstraints = false
-        root.addSubview(searchField)
+        searchField.onModeChange = { [weak self] in self?.searchChanged() }
+        problemLabel.font = .systemFont(ofSize: 11)
+        problemLabel.textColor = .secondaryLabelColor
+        problemLabel.lineBreakMode = .byTruncatingTail
+        problemLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        problemLabel.isHidden = true
+        // Gives the label's room back while it's hidden.
+        let search = NSStackView(views: [searchField, problemLabel])
+        search.orientation = .vertical
+        search.alignment = .leading
+        search.spacing = 4
+        search.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(search)
 
         container.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(container)
@@ -98,10 +114,11 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
         statusButton.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(statusButton)
         NSLayoutConstraint.activate([
-            searchField.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: 6),
-            searchField.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
-            searchField.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
-            container.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 6),
+            search.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor, constant: 6),
+            search.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
+            search.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
+            searchField.widthAnchor.constraint(equalTo: search.widthAnchor),
+            container.topAnchor.constraint(equalTo: search.bottomAnchor, constant: 6),
             container.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             container.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             container.bottomAnchor.constraint(equalTo: statusButton.topAnchor, constant: -4),
@@ -175,37 +192,50 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
     /// ⌘F while the sidebar has focus searches notes.
     @objc func performFindPanelAction(_ sender: Any?) { focusSearch() }
 
-    func setSearch(_ text: String) {
+    func setSearch(_ text: String, mode: SearchQuery.Mode? = nil) {
         _ = view
+        if let mode { searchField.mode = mode }
         searchField.stringValue = text
         searchChanged()
     }
 
     @objc private func searchChanged() {
-        runSearch(NoteSearch.terms(searchField.stringValue))
+        runSearch(query.pattern)
     }
 
     @objc private func workspaceDidChange() {
-        if !terms.isEmpty { runSearch(terms) }
+        guard !pattern.isEmpty else { return }
+        let typed = query.pattern
+        runSearch(typed.problem == nil ? typed : pattern)
+        show(typed.problem)
     }
 
-    private func runSearch(_ newTerms: [String]) {
-        guard !newTerms.isEmpty, let snapshot = workspace.snapshot else {
+    private func runSearch(_ new: SearchPattern) {
+        show(new.problem)
+        guard !new.isEmpty, let snapshot = workspace.snapshot else {
             runner.cancel()
-            let wasSearching = !terms.isEmpty
-            terms = []
-            list.applySearch(nil, terms: [])
-            tree.applySearch(nil, terms: [])
-            if wasSearching { onSearch?([]) }
+            let wasSearching = !pattern.isEmpty
+            pattern = .none
+            list.applySearch(nil, pattern: .none)
+            tree.applySearch(nil, pattern: .none)
+            if wasSearching { onSearch?(.none) }
             return
         }
-        runner.run(newTerms, in: snapshot) { [weak self] found in
+        guard new.problem == nil else { runner.cancel(); return }
+        runner.run(new, in: snapshot) { [weak self] found in
             guard let self else { return }
-            terms = newTerms
-            list.applySearch(found, terms: newTerms)
-            tree.applySearch(Set(found.map(\.relativePath)), terms: newTerms)
-            onSearch?(newTerms)
+            show(new.problem)
+            guard new.problem == nil else { return }
+            pattern = new
+            list.applySearch(found, pattern: new)
+            tree.applySearch(Set(found.map(\.relativePath)), pattern: new)
+            onSearch?(new)
         }
+    }
+
+    private func show(_ problem: SearchPattern.Problem?) {
+        problemLabel.stringValue = problem?.message ?? ""
+        problemLabel.isHidden = problem == nil
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -214,7 +244,7 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
             if mode == .list { list.focusFirstRow() } else { tree.focusFirstFile() }
             return true
         case #selector(NSResponder.insertNewline(_:)):
-            if !NoteSearch.terms(searchField.stringValue).isEmpty { onShowAllResults?() }
+            if !query.pattern.isEmpty { onShowAllResults?() }
             return true
         case #selector(NSResponder.cancelOperation(_:)):
             setSearch("")

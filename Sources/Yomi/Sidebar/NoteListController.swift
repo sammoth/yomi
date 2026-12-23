@@ -12,9 +12,9 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
     weak var actions: FileActions?
     private(set) var selectedURL: URL?
     private var isSelectingProgrammatically = false
-    /// While searching: the matching notes by path, and the terms.
+    /// While searching: the matching notes by path, and what they match.
     private var searchHits: [String: NoteSearch.Hit]?
-    private var terms: [String] = []
+    private var pattern = SearchPattern.none
 
     init(workspace: Workspace) {
         self.workspace = workspace
@@ -89,9 +89,9 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
     }
 
     /// Filter to search hits and highlight the terms; nil shows every note.
-    func applySearch(_ hits: [NoteSearch.Hit]?, terms: [String]) {
+    func applySearch(_ hits: [NoteSearch.Hit]?, pattern: SearchPattern) {
         searchHits = hits.map { Dictionary($0.map { ($0.relativePath, $0) }, uniquingKeysWith: { a, _ in a }) }
-        self.terms = terms
+        self.pattern = pattern
         reload()
     }
 
@@ -137,7 +137,7 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let cell = tableView.makeView(withIdentifier: NoteCellView.identifier, owner: nil) as? NoteCellView ?? NoteCellView()
         let entry = notes[row]
-        cell.configure(with: entry, snippet: searchHits?[entry.relativePath]?.snippet, terms: terms)
+        cell.configure(with: entry, snippet: searchHits?[entry.relativePath]?.snippet, pattern: pattern)
         return cell
     }
 
@@ -347,9 +347,9 @@ final class NoteCellView: NSTableCellView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    /// While searching, `snippet` replaces the preview and `terms` are highlighted.
-    func configure(with entry: NoteEntry, snippet: String? = nil, terms: [String] = []) {
-        shown = (entry, snippet, terms)
+    /// While searching, `snippet` replaces the preview and matches are highlighted.
+    func configure(with entry: NoteEntry, snippet: String? = nil, pattern: SearchPattern = .none) {
+        shown = (entry, snippet, pattern)
         applyText()
         let folder = entry.folderPath
         let date = Self.format(entry.modified)
@@ -357,16 +357,16 @@ final class NoteCellView: NSTableCellView {
         toolTip = entry.relativePath
     }
 
-    private var shown: (entry: NoteEntry, snippet: String?, terms: [String])?
+    private var shown: (entry: NoteEntry, snippet: String?, pattern: SearchPattern)?
 
     /// Title and preview, with search terms highlighted; the preview is
     /// brighter on a selected row.
     private func applyText() {
         guard let shown else { return }
         let selected = backgroundStyle == .emphasized
-        title.attributedStringValue = Self.highlighted(shown.entry.title, terms: shown.terms, font: Self.titleFont,
+        title.attributedStringValue = Self.highlighted(shown.entry.title, pattern: shown.pattern, font: Self.titleFont,
                                                        color: Theme.text)
-        preview.attributedStringValue = Self.highlighted(Self.previewText(shown.entry, snippet: shown.snippet), terms: shown.terms,
+        preview.attributedStringValue = Self.highlighted(Self.previewText(shown.entry, snippet: shown.snippet), pattern: shown.pattern,
                                                          font: Self.previewFont,
                                                          color: selected ? NSColor.white.withAlphaComponent(0.85) : .secondaryLabelColor,
                                                          wraps: true)
@@ -383,11 +383,11 @@ final class NoteCellView: NSTableCellView {
 
     /// Search terms on a find-highlight background, dark text so they stay
     /// readable on a selected (blue) row.
-    static func highlighted(_ text: String, terms: [String], font: NSFont, color: NSColor, wraps: Bool = false) -> NSAttributedString {
+    static func highlighted(_ text: String, pattern: SearchPattern, font: NSFont, color: NSColor, wraps: Bool = false) -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = wraps ? .byWordWrapping : .byTruncatingTail
         let out = NSMutableAttributedString(string: text, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: paragraph])
-        for range in NoteSearch.ranges(of: terms, in: text) {
+        for range in pattern.ranges(in: text) {
             out.addAttributes([.backgroundColor: SearchHighlight.color, .foregroundColor: NSColor.black], range: range)
         }
         return out

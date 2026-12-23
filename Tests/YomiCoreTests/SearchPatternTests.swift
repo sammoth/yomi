@@ -1,0 +1,84 @@
+import Foundation
+import Testing
+@testable import YomiCore
+
+@Suite struct SearchPatternTests {
+    private func found(_ text: String, _ mode: SearchQuery.Mode, in string: String) -> [String] {
+        SearchPattern(text, mode: mode).ranges(in: string).map { (string as NSString).substring(with: $0) }
+    }
+
+    private func entry(_ path: String, title: String = "Untitled") -> NoteEntry {
+        NoteEntry(url: URL(fileURLWithPath: "/notes/" + path), relativePath: path, kind: .markdown, modified: .now, size: 0, title: title, preview: "")
+    }
+
+    @Test func regexMatchesLineByLine() {
+        #expect(found("^- .*milk$", .regex, in: "- oat milk\n- milk jug\r\n- Milk\nmilk") == ["- oat milk", "- Milk"])
+        #expect(found("a\\s+b", .regex, in: "a\nb a  b") == ["a  b"])
+        #expect(found("[^x]+", .regex, in: "ab\ncd") == ["ab", "cd"])
+        // Spaces are part of it, and empty matches are nothing.
+        #expect(found("b c", .regex, in: "ab cd b  c") == ["b c"])
+        #expect(found("z*", .regex, in: "azz b") == ["zz"])
+        // Emoji take two UTF-16 units.
+        #expect(found("\\d+", .regex, in: "🧄 12\n🧄🧄 345") == ["12", "345"])
+    }
+
+    @Test func invalidRegexIsAProblemNotAMiss() {
+        let pattern = SearchPattern("(a", mode: .regex)
+        #expect(pattern.problem == .invalid)
+        #expect(!pattern.isEmpty)
+        #expect(pattern.ranges(in: "(a").isEmpty)
+        #expect(NoteSearch.search(pattern, entries: [entry("(a.md")], texts: [:]).isEmpty)
+        #expect(SearchPattern("(a)", mode: .regex).problem == nil)
+        #expect(SearchPattern("", mode: .regex).problem == nil)
+        #expect(SearchPattern("(a").problem == nil)
+    }
+
+    @Test func slowRegexGivesUpOnce() {
+        let pattern = SearchPattern("(a|aa)+$", mode: .regex)
+        let line = String(repeating: "a", count: 60) + "b"
+        let start = Date()
+        _ = pattern.ranges(in: Array(repeating: line, count: 50).joined(separator: "\n"))
+        #expect(pattern.problem == .tooSlow)
+        #expect(Date().timeIntervalSince(start) < 3)
+    }
+
+    @Test func fuzzyAllowsTyposInLongerWords() {
+        #expect(found("garlc", .fuzzy, in: "Garlic, garlics and gravel") == ["Garlic"])
+        #expect(found("lihgthouse", .fuzzy, in: "two lighthouses by the light") == ["lighthouses"])
+        #expect(found("harbor", .fuzzy, in: "harbour Harbours harbor arbour") == ["harbour", "Harbours", "harbor"])
+        #expect(found("cafes", .fuzzy, in: "CAFÉ") == ["CAFÉ"])
+        // As typed, it's found inside words too.
+        #expect(found("light", .fuzzy, in: "moonlight") == ["light"])
+    }
+
+    @Test func fuzzyLeavesShortWordsNumbersAndPhrasesAlone() {
+        #expect(found("sea", .fuzzy, in: "see set seat") == ["sea"])
+        #expect(found("2026", .fuzzy, in: "2025 2026") == ["2026"])
+        #expect(found("\"low tide\"", .fuzzy, in: "low tides, low side") == ["low tide"])
+        #expect(found("tide", .fuzzy, in: "side tides toad") == ["tides"])
+    }
+
+    @Test func fuzzyPutsExactMatchesFirst() {
+        let texts = ["a.md": "garlick", "b.md": "garlci", "c.md": "garlic"]
+        let entries = ["b.md", "a.md", "c.md"].map { entry($0) }
+        let hits = NoteSearch.search(.init("garlic", mode: .fuzzy), entries: entries, texts: texts)
+        #expect(hits.map(\.relativePath) == ["a.md", "c.md", "b.md"])
+    }
+
+    @Test func literalsAreWhatMatched() {
+        #expect(SearchPattern("low tide").literals(in: "") == ["low", "tide"])
+        #expect(SearchPattern("wav\\w*", mode: .regex).literals(in: "Wave waves wave waving") == ["waving", "waves", "Wave"])
+    }
+
+    @Test func oneNoteGivesEveryLineButNotItsName() {
+        let text = (0..<500).map { "tide \($0)" }.joined(separator: "\n")
+        #expect(NoteSearch.search(.init("tide"), in: entry("a.md"), text: text)?.lines.count == 500)
+        #expect(NoteSearch.search(.init("tide"), in: entry("tide.md", title: "Tide"), text: "sea") == nil)
+    }
+
+    @Test func markupMatchesShowTheLineAsWritten() {
+        let hits = NoteSearch.search(.init("^- \\[x\\]", mode: .regex), entries: [entry("a.md")], texts: ["a.md": "One\n- [x] eggs"])
+        #expect(hits.first?.snippet?.contains("eggs") == true)
+        #expect(hits.first?.lines == [1])
+    }
+}

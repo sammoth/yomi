@@ -18,20 +18,20 @@ import Testing
     @Test func everyTermMustMatchIgnoringCaseAndAccents() {
         let entries = [entry("a.md", title: "A"), entry("b.md", title: "B")]
         let texts = ["a.md": "Coffee at the CAFÉ by the Lighthouse", "b.md": "A lighthouse, no coffee shop"]
-        #expect(NoteSearch.search(["cafe"], entries: entries, texts: texts).map(\.relativePath) == ["a.md"])
-        #expect(NoteSearch.search(["LIGHTHOUSE"], entries: entries, texts: texts).map(\.relativePath) == ["a.md", "b.md"])
-        #expect(NoteSearch.search(["lighthouse", "café"], entries: entries, texts: texts).map(\.relativePath) == ["a.md"])
-        #expect(NoteSearch.search(["lighthouse", "missing"], entries: entries, texts: texts).isEmpty)
+        #expect(NoteSearch.search(.init("cafe"), entries: entries, texts: texts).map(\.relativePath) == ["a.md"])
+        #expect(NoteSearch.search(.init("LIGHTHOUSE"), entries: entries, texts: texts).map(\.relativePath) == ["a.md", "b.md"])
+        #expect(NoteSearch.search(.init("lighthouse café"), entries: entries, texts: texts).map(\.relativePath) == ["a.md"])
+        #expect(NoteSearch.search(.init("lighthouse missing"), entries: entries, texts: texts).isEmpty)
     }
 
     @Test func fileNamesMatchEvenWithoutText() {
         let entries = [entry("Reference/harbour.jpg", title: "harbour")]
-        #expect(NoteSearch.search(["harbour"], entries: entries, texts: [:]).count == 1)
+        #expect(NoteSearch.search(.init("harbour"), entries: entries, texts: [:]).count == 1)
     }
 
     @Test func linesAndSnippetSkipTheTitle() {
         let text = "# Lighthouse keepers\n\nNotes.\nThe last generation of lighthouse keepers worked in rotations.\nNothing here."
-        let hit = NoteSearch.search(["lighthouse"], entries: [entry("k.md", title: "Lighthouse keepers")], texts: ["k.md": text])[0]
+        let hit = NoteSearch.search(.init("lighthouse"), entries: [entry("k.md", title: "Lighthouse keepers")], texts: ["k.md": text])[0]
         #expect(hit.lines == [0, 3])
         #expect(hit.matchCount == 2)
         #expect(hit.snippet == "The last generation of lighthouse keepers worked in rotations.")
@@ -39,14 +39,14 @@ import Testing
 
     @Test func longSnippetsStartNearTheMatch() {
         let line = String(repeating: "filler words here ", count: 10) + "the lighthouse at the end"
-        let hit = NoteSearch.search(["lighthouse"], entries: [entry("x.md", title: "X")], texts: ["x.md": "X\n" + line])[0]
+        let hit = NoteSearch.search(.init("lighthouse"), entries: [entry("x.md", title: "X")], texts: ["x.md": "X\n" + line])[0]
         #expect(hit.snippet!.hasPrefix("…"))
         #expect(hit.snippet!.contains("the lighthouse at the end"))
         #expect(hit.snippet!.count < 70)
     }
 
     @Test func rangesMergeOverlapsAndSort() {
-        let ranges = NoteSearch.ranges(of: ["sea", "seaside"], in: "the seaside sea")
+        let ranges = SearchPattern("sea seaside").ranges(in: "the seaside sea")
         #expect(ranges == [NSRange(location: 4, length: 7), NSRange(location: 12, length: 3)])
     }
 }

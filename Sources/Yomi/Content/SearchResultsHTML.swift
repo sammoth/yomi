@@ -7,25 +7,31 @@ import YomiCore
 /// (`Settings.ResultsStyle`) share the markup; CSS tells them apart.
 @MainActor
 struct SearchResultsHTML {
-    let terms: [String]
+    let query: SearchQuery
+    let pattern: SearchPattern
     /// Click targets: `yomi-result:<index>` → (file, zero-based line).
     private(set) var targets: [(URL, Int)] = []
 
     static let maxFiles = 200
     static let maxLines = 3000
 
-    init(terms: [String]) {
-        self.terms = terms
+    init(query: SearchQuery, pattern: SearchPattern) {
+        self.query = query
+        self.pattern = pattern
     }
 
     /// The page body for `hits`.
     mutating func body(hits: [NoteSearch.Hit], snapshot: FolderSnapshot?) -> String {
         let entries = Dictionary((snapshot?.entries ?? []).map { ($0.relativePath, $0) }, uniquingKeysWith: { a, _ in a })
-        let quoted = terms.map { "\u{201C}\(Self.escape($0))\u{201D}" }.joined(separator: " ")
+        if let problem = pattern.problem { return "<h1 class=\"summary\">\(problem.message)</h1>" }
+        var quoted = pattern.mode == .regex ? "<code>\(Self.escape(query.text))</code>"
+            : pattern.terms.map { "\u{201C}\(Self.escape($0))\u{201D}" }.joined(separator: " ")
+        if pattern.mode == .fuzzy { quoted += ", allowing typos" }
+        let place = query.note.map { Self.escape(SearchQuery.name(ofNote: $0)) }
         let total = hits.reduce(0) { $0 + $1.matchCount }
         var out = hits.isEmpty
-            ? "<h1 class=\"summary\">No matches for \(quoted)</h1>"
-            : "<h1 class=\"summary\">\(total) \(total == 1 ? "match" : "matches") in \(hits.count) \(hits.count == 1 ? "note" : "notes") for \(quoted)</h1>"
+            ? "<h1 class=\"summary\">No matches\(place.map { " in \($0)" } ?? "") for \(quoted)</h1>"
+            : "<h1 class=\"summary\">\(total) \(total == 1 ? "match" : "matches") in \(place ?? "\(hits.count) \(hits.count == 1 ? "note" : "notes")") for \(quoted)</h1>"
 
         var linesShown = 0
         for hit in hits.prefix(Self.maxFiles) {
@@ -33,7 +39,7 @@ struct SearchResultsHTML {
             let text = snapshot?.texts[hit.relativePath] ?? ""
             let markdown = entry.kind == .markdown
             let numbered = entry.kind == .markdown || entry.kind == .plainText
-            let excerpt = SearchExcerpt.make(text: text, matchLines: hit.lines, terms: terms, markdown: markdown)
+            let excerpt = SearchExcerpt.make(text: text, matchLines: hit.lines, pattern: pattern, markdown: markdown)
             out += section(entry: entry, hit: hit, excerpt: excerpt, numbered: numbered)
             linesShown += excerpt.groups.reduce(0) { $0 + $1.lines.count }
         }
@@ -53,13 +59,13 @@ struct SearchResultsHTML {
         var chips = ""
         if numbered {
             for line in hit.lines.prefix(8) {
-                chips += "<a class=\"chip\" href=\"\(link(entry.url, line))\">\(line + 1)</a>"
+                chips += "<a class=\"chip\" data-l=\"\(line)\" href=\"\(link(entry.url, line))\">\(line + 1)</a>"
             }
             if hit.lines.count > 8 { chips += "<span class=\"chip more\">+\(hit.lines.count - 8)</span>" }
         }
         let folder = (entry.relativePath as NSString).deletingLastPathComponent
         var out = """
-        <section class="note">
+        <section class="note\(hit.lines.isEmpty ? " bare" : "")" data-p="\(Self.escape(entry.relativePath))">
         <div class="hdr"><a class="open" href="\(link(entry.url, first))">\(Self.icon(entry.kind))\
         <span class="title">\(highlighted(entry.title))</span>\
         <span class="path"><span class="full">\(Self.escape(entry.relativePath))</span><span class="folder">\(Self.escape(folder))</span></span>\
@@ -111,9 +117,11 @@ struct SearchResultsHTML {
         case .text:
             body = inline(line.text, markdown: markdown)
         }
+        // The match is in the markers the note's look leaves out.
+        if line.isMatch, pattern.mode == .regex, !body.contains("<mark>") { body = highlighted(line.text) }
         if line.trimmedStart { body = "… " + body }
         if line.trimmedEnd { body += " …" }
-        return "<a class=\"\(classes.joined(separator: " "))\" href=\"\(link(url, line.index))\">"
+        return "<a class=\"\(classes.joined(separator: " "))\" data-l=\"\(line.index)\" href=\"\(link(url, line.index))\">"
             + "<span class=\"ln\">\(numbered ? String(line.index + 1) : "")</span><div class=\"t\">\(body)</div></a>"
     }
 
@@ -137,7 +145,7 @@ struct SearchResultsHTML {
 
     private func marked(_ text: String) -> String {
         let ns = NSMutableString(string: text)
-        for range in NoteSearch.ranges(of: terms, in: text).reversed() {
+        for range in pattern.ranges(in: text).reversed() {
             ns.insert(Self.markEnd, at: range.upperBound)
             ns.insert(Self.markStart, at: range.location)
         }
@@ -316,13 +324,48 @@ struct SearchResultsHTML {
     .cards .group + .group { border-top: 1px solid rgba(255,255,255,.08); margin: 12px -20px 0; padding: 12px 20px 0; }
     .cards .sec .t { font: 600 11px/18px -apple-system, system-ui, sans-serif; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); }
 
+    /* The match Return opens. */
+    #root .row.sel, #root .bare .hdr.sel { background: rgba(255,255,255,.14); }
+    .row, .hdr { scroll-margin: 48px 0 24px; }
+    .cards .bare .hdr { border-bottom: 0; }
+
     /* Boxes and tables stay monospaced at their own size in both layouts. */
     #root .box .t, #root .table .t, #root .plain .t { font: 12.5px/21px var(--mono); }
     </style></head><body class="ruled"><div id="root"></div><script>
+    // What the arrow keys go through: matching lines, and the headers of
+    // notes that match by name only.
+    let sel = null;
+    const items = () => [...document.querySelectorAll('a.row.m, .bare .hdr')];
+    const key = e => e && e.closest('.note').dataset.p + ':' + (e.dataset.l ?? '');
+    function select(e) {
+      sel?.classList.remove('sel');
+      sel = e ?? null;
+      sel?.classList.add('sel');
+    }
+    function move(by) {
+      const all = items(), at = all.indexOf(sel);
+      if (!all.length) return;
+      const to = at < 0 ? 0 : Math.min(Math.max(at + by, 0), all.length - 1);
+      select(all[to]);
+      if (to == 0) window.scrollTo(0, 0); else sel.scrollIntoView({ block: 'nearest' });
+    }
+    function selected() {
+      const link = sel && (sel.matches('a') ? sel : sel.querySelector('a.open'));
+      return link ? +link.getAttribute('href').split(':')[1] : -1;
+    }
+    document.addEventListener('click', event => {
+      const link = event.target.closest('a'), note = link?.closest('.note');
+      if (!note) return;
+      const l = link.dataset.l;
+      select(link.matches('.m') ? link : (l && note.querySelector(`a.m[data-l="${l}"]`)) || note.querySelector('a.m') || note.querySelector('.hdr'));
+    }, true);
     function render(style, vars, html, top) {
+      const was = top ? null : key(sel), at = top ? 0 : items().indexOf(sel);
       document.body.className = style;
       for (const k in vars) document.documentElement.style.setProperty(k, vars[k]);
       document.getElementById('root').innerHTML = html;
+      const all = items();
+      select(all.find(e => key(e) == was) ?? all[Math.min(Math.max(at, 0), all.length - 1)]);
       if (top) window.scrollTo(0, 0);
     }
     </script></body></html>

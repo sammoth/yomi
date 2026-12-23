@@ -14,7 +14,7 @@ protocol NoteContentController: NSViewController {
     func fileMayHaveChanged()
     /// Highlight search terms (none clears them). With `scroll`, show
     /// `line` (zero-based, in the file's text) or the first match.
-    func reveal(line: Int?, terms: [String], scroll: Bool)
+    func reveal(line: Int?, pattern: SearchPattern, scroll: Bool)
     /// Where the caret is, for opening Neovim at the same spot: a zero-based
     /// line and a zero-based UTF-8 byte column (Neovim counts bytes).
     var caret: TextCaret? { get }
@@ -35,7 +35,7 @@ protocol NoteContentController: NSViewController {
 
 extension NoteContentController {
     func load(_ url: URL) {}
-    func reveal(line: Int?, terms: [String], scroll: Bool) {}
+    func reveal(line: Int?, pattern: SearchPattern, scroll: Bool) {}
     var caret: TextCaret? { nil }
     /// Views that load synchronously are ready straight away.
     func whenReady(_ ready: @escaping @MainActor () -> Void) { ready() }

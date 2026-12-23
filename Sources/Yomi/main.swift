@@ -380,7 +380,8 @@ final class OffscreenWindow: NSWindow {
 ///   newwindow [path], window <n> (to the front), closewindow
 ///   detach [x,y]               the tab to a new window, or let go at a point on screen
 ///   movetab <n> <x>,<y>        the tab, dragged to window n and dropped there
-///   query <text>               in the search tab; result <n> [cmd]  click its n-th link
+///   query [/|~]<text>          in the search tab, as a regular expression or allowing typos (search too);
+///   innote, select <at>,<len>  ⌥⌘G, and what's selected for it; result <n> [cmd]  click its n-th link
 ///   press <key>                such as cmd+opt+left, return, cmd+p
 ///   click <x>,<y>              what's at a point (from the top left), and a click there
 ///   finder|side <x>,<y>|<path> a file dropped at a point, from Finder or from the sidebar
@@ -533,9 +534,18 @@ struct PaneScript {
         case "delete": try? FileManager.default.removeItem(at: url(argument)); controller.workspace.rescan()
         case "rename": controller.rename(url(pair[0]), to: pair[1])
         case "trash": controller.trash([url(argument)])
-        case "search": controller.sidebar.setSearch(argument)
+        case "search":
+            let mode: SearchQuery.Mode = argument.hasPrefix("/") ? .regex : argument.hasPrefix("~") ? .fuzzy : .words
+            controller.sidebar.setSearch(mode == .words ? argument : String(argument.dropFirst()), mode: mode)
         case "results": controller.showSearchResults(nil)
-        case "query": controller.content.search?.search(argument)
+        case "query":
+            // query [/ or ~]<text>: a regular expression, or with typos.
+            let mode: SearchQuery.Mode = argument.hasPrefix("/") ? .regex : argument.hasPrefix("~") ? .fuzzy : .words
+            controller.content.search?.search(.init(mode == .words ? argument : String(argument.dropFirst()), mode: mode, note: controller.content.search?.query.note))
+        case "innote": controller.searchInNote(nil)
+        case "select":
+            let numbers = argument.split(separator: ",").compactMap { Int($0) }
+            textView?.setSelectedRange(NSRange(location: numbers[0], length: numbers[1]))
         case "result":
             let words = argument.split(separator: " ")
             if let search = controller.content.search, let n = Int(words[0]), search.targets.indices.contains(n) {
@@ -560,7 +570,7 @@ struct PaneScript {
             let caret = textView.map { "\(TextCaret.of($0))" } ?? "-"
             let y = textView?.enclosingScrollView?.contentView.bounds.origin.y ?? 0
             let focused = (window.firstResponder as? NSView)?.isDescendant(of: content.view) ?? false
-            NSLog("Yomi do:   \(content === panes.active ? "*" : " ") \(content.fileURL?.lastPathComponent ?? content.search.map { "?\($0.query) results=\(Set($0.targets.map(\.0)).count)/\($0.targets.count)" } ?? "empty") [\(content.current.map { String(describing: type(of: $0)) } ?? "none")] shown=\(content.view.window != nil && !content.view.isHiddenOrHasHiddenAncestor) focus=\(focused) length=\(textView?.string.utf16.count ?? -1) caret=\(caret) y=\(Int(y)) of \(Int(textView?.enclosingScrollView?.documentView?.frame.height ?? 0)) wrap=\(Int(textView?.textContainer?.size.width ?? 0)) marks=\(textView.map(SearchHighlight.countHighlights) ?? -1) start=\((textView?.string.prefix(24)).map(String.init(describing:))?.debugDescription ?? "")")
+            NSLog("Yomi do:   \(content === panes.active ? "*" : " ") \(content.fileURL?.lastPathComponent ?? content.search.map { "?\($0.query.title) \($0.query.mode) results=\(Set($0.targets.map(\.0)).count)/\($0.targets.count)" } ?? "empty") [\(content.current.map { String(describing: type(of: $0)) } ?? "none")] shown=\(content.view.window != nil && !content.view.isHiddenOrHasHiddenAncestor) focus=\(focused) length=\(textView?.string.utf16.count ?? -1) caret=\(caret) y=\(Int(y)) of \(Int(textView?.enclosingScrollView?.documentView?.frame.height ?? 0)) wrap=\(Int(textView?.textContainer?.size.width ?? 0)) marks=\(textView.map(SearchHighlight.countHighlights) ?? -1) start=\((textView?.string.prefix(24)).map(String.init(describing:))?.debugDescription ?? "")")
         }
         NSLog("Yomi do:   keyboard=\(window.firstResponder.map { String(describing: type(of: $0)) } ?? "none") border=\(panes.all.filter(\.showsFocus).compactMap { $0.fileURL?.lastPathComponent })")
         NSLog("Yomi do:   panes=\(panes.paneCount) tabs=\(panes.tabCount) title=\(window.title) sidebar=\(controller.sidebar.list.selectedEntry?.relativePath ?? "none") nvims idle=\(panes.neovims.idle.count)")

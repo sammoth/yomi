@@ -139,6 +139,7 @@ enum MainMenu {
         find.addItem(.separator())
         find.addItem(item("Search All Notes", #selector(MainWindowController.searchAllNotes(_:)), "f", [.command, .option]))
         find.addItem(item("New Search Tab", #selector(MainWindowController.newSearchTab(_:)), "f", [.command, .option, .shift]))
+        find.addItem(item("Search in This Note", #selector(MainWindowController.searchInNote(_:)), "g", [.command, .option]))
         // No shortcut: Return in the search field does this.
         find.addItem(withTitle: "Show All Matches in Tab", action: #selector(MainWindowController.showSearchResults(_:)), keyEquivalent: "")
         // The text view handles these and shows their state; the toggles are

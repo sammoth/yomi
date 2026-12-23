@@ -11,7 +11,7 @@ import Testing
 
     @Test func contextSkipsBlanksAndStopsAtHeadings() {
         let text = "# Title\n\nIntro.\n\n## Part\n\nAlpha line.\n\nBeta sidebar.\n\nGamma.\n\n## Next\nDelta."
-        let excerpt = SearchExcerpt.make(text: text, matchLines: [8], terms: ["sidebar"], markdown: true)
+        let excerpt = SearchExcerpt.make(text: text, matchLines: [8], pattern: .init("sidebar"), markdown: true)
         #expect(excerpt.groups.count == 1)
         let group = excerpt.groups[0]
         #expect(group.lines.map(\.index) == [6, 8, 10])
@@ -22,13 +22,13 @@ import Testing
     @Test func nearbyMatchesMergeAndDistantOnesSplit() {
         var lines = (0..<30).map { "line \($0)" }
         lines[3] = "hit"; lines[5] = "hit"; lines[20] = "hit"
-        let excerpt = SearchExcerpt.make(text: lines.joined(separator: "\n"), matchLines: [3, 5, 20], terms: ["hit"], markdown: false)
+        let excerpt = SearchExcerpt.make(text: lines.joined(separator: "\n"), matchLines: [3, 5, 20], pattern: .init("hit"), markdown: false)
         #expect(excerpt.groups.map { $0.lines.map(\.index) } == [[2, 3, 4, 5, 6], [19, 20, 21]])
     }
 
     @Test func headingMatchHasNoContextAbove() {
         let text = "Before.\n## Sidebar\nAfter."
-        let excerpt = SearchExcerpt.make(text: text, matchLines: [1], terms: ["sidebar"], markdown: true)
+        let excerpt = SearchExcerpt.make(text: text, matchLines: [1], pattern: .init("sidebar"), markdown: true)
         #expect(excerpt.groups.map { $0.lines.map(\.index) } == [[1, 2]])
         #expect(excerpt.groups[0].section == nil)
     }
@@ -37,7 +37,7 @@ import Testing
         let words = (0..<200).map { "word\($0)" }
         var withMatch = words
         withMatch[150] = "needle"
-        let excerpt = SearchExcerpt.make(text: withMatch.joined(separator: " "), matchLines: [0], terms: ["needle"], markdown: false)
+        let excerpt = SearchExcerpt.make(text: withMatch.joined(separator: " "), matchLines: [0], pattern: .init("needle"), markdown: false)
         let line = excerpt.groups[0].lines[0]
         #expect(line.text.contains("needle"))
         #expect(line.trimmedStart && line.trimmedEnd)
@@ -48,14 +48,14 @@ import Testing
     @Test func everyMatchInALongLineIsKept() {
         var words = (0..<300).map { "word\($0)" }
         words[20] = "needle"; words[250] = "needle"
-        let line = SearchExcerpt.make(text: words.joined(separator: " "), matchLines: [0], terms: ["needle"], markdown: false).groups[0].lines[0]
+        let line = SearchExcerpt.make(text: words.joined(separator: " "), matchLines: [0], pattern: .init("needle"), markdown: false).groups[0].lines[0]
         #expect(line.text.components(separatedBy: "needle").count == 3)
         #expect(line.text.contains(" … "))
     }
 
     @Test func longContextLinesAreCutToTheirStart() {
         let long = (0..<100).map { "ctx\($0)" }.joined(separator: " ")
-        let excerpt = SearchExcerpt.make(text: "\(long)\nneedle", matchLines: [1], terms: ["needle"], markdown: false)
+        let excerpt = SearchExcerpt.make(text: "\(long)\nneedle", matchLines: [1], pattern: .init("needle"), markdown: false)
         let context = excerpt.groups[0].lines[0]
         #expect(context.text.hasPrefix("ctx0 ctx1"))
         #expect(context.trimmedEnd && !context.trimmedStart)

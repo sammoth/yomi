@@ -8,14 +8,14 @@ import YomiCore
 enum SearchHighlight {
     static let color = NSColor.findHighlightColor.withAlphaComponent(0.55)
 
-    /// Highlights every occurrence of `terms` (none clears). With `scroll`,
+    /// Highlights every match of `pattern` (none clears). With `scroll`,
     /// shows `line` (zero-based) or else the first match. Returns the number
     /// of matches. No find-indicator pulse: it covered the highlights until
     /// it faded.
     @discardableResult
-    static func apply(_ terms: [String], in textView: NSTextView, line: Int? = nil, scroll: Bool) -> Int {
+    static func apply(_ pattern: SearchPattern, in textView: NSTextView, line: Int? = nil, scroll: Bool) -> Int {
         let string = textView.string
-        let ranges = terms.isEmpty ? [] : NoteSearch.ranges(of: terms, in: string, limit: 2000)
+        let ranges = pattern.ranges(in: string, limit: 2000)
         let full = NSRange(location: 0, length: (string as NSString).length)
 
         if let layout = textView.textLayoutManager, let content = layout.textContentManager {

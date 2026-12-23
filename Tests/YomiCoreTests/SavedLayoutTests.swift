@@ -18,7 +18,7 @@ import Testing
     }
 
     @Test func searchTabsSurviveSaving() throws {
-        let layout = SavedLayout.pane(.init(tabs: [.init(search: "\"two words\" garlic"), .init(path: "a.md")], selected: 0, isFocused: true))
+        let layout = SavedLayout.pane(.init(tabs: [.init(search: .init("\"two words\" garlic")), .init(search: .init("^- ", mode: .regex, note: "b.md")), .init(path: "a.md")], selected: 0, isFocused: true))
         #expect(try JSONDecoder().decode(SavedLayout.self, from: JSONEncoder().encode(layout)) == layout)
         // Saved before there were any.
         let old = Data(#"{"pane":{"_0":{"tabs":[{"path":"a.md","isNeovim":false}],"selected":0,"isFocused":true}}}"#.utf8)

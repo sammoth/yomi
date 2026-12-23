@@ -42,7 +42,7 @@ public struct SearchExcerpt: Sendable, Equatable {
 
     /// The excerpt of `text` around `matchLines` (zero-based). Markdown lines
     /// are classified; other kinds are plain text.
-    public static func make(text: String, matchLines: [Int], terms: [String], markdown: Bool) -> SearchExcerpt {
+    public static func make(text: String, matchLines: [Int], pattern: SearchPattern, markdown: Bool) -> SearchExcerpt {
         let lines = text.components(separatedBy: "\n")
         let kinds = markdown ? classify(lines) : Array(repeating: Kind.text, count: lines.count)
         let shown = { (i: Int) -> Bool in
@@ -85,7 +85,7 @@ public struct SearchExcerpt: Sendable, Equatable {
 
         let groups = windows.map { window -> Group in
             let shownLines = window.map { i in
-                trimmed(Line(index: i, text: lines[i], kind: kinds[i], isMatch: matches.contains(i)), terms: terms)
+                trimmed(Line(index: i, text: lines[i], kind: kinds[i], isMatch: matches.contains(i)), pattern: pattern)
             }
             var section: Line?
             if markdown, let first = window.first, !isHeading(kinds[first]) {
@@ -163,11 +163,11 @@ public struct SearchExcerpt: Sendable, Equatable {
     /// A long line cut down: a matching line to the text around each of its
     /// matches (joined with " … "), a context line to its start. Cuts fall
     /// on word boundaries.
-    static func trimmed(_ line: Line, terms: [String]) -> Line {
+    static func trimmed(_ line: Line, pattern: SearchPattern) -> Line {
         let ns = line.text as NSString
         guard ns.length > (line.isMatch ? maxLength : contextLength + 40) else { return line }
         var out = line
-        let matches = line.isMatch ? NoteSearch.ranges(of: terms, in: line.text, limit: 20) : []
+        let matches = line.isMatch ? pattern.ranges(in: line.text, limit: 20) : []
         guard !matches.isEmpty else {
             var end = contextLength
             while end < ns.length, !isSpace(ns.character(at: end)) { end += 1 }

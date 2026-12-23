@@ -43,7 +43,7 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
     private var isSelectingProgrammatically = false
     /// While searching: the matching files; folders show if they hold one.
     private var searchPaths: Set<String>?
-    private var terms: [String] = []
+    private var pattern = SearchPattern.none
     /// Folders that were open before the search expanded everything.
     private var expandedBeforeSearch: [String]?
 
@@ -175,7 +175,7 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
 
     /// Show only matching files (and the folders above them), expanded.
     /// nil ends the search and restores the folders that were open.
-    func applySearch(_ paths: Set<String>?, terms: [String]) {
+    func applySearch(_ paths: Set<String>?, pattern: SearchPattern) {
         _ = view
         if paths != nil, expandedBeforeSearch == nil {
             expandedBeforeSearch = (0..<outlineView.numberOfRows).compactMap {
@@ -184,7 +184,7 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
             }
         }
         searchPaths = paths
-        self.terms = terms
+        self.pattern = pattern
         reload()
         if paths == nil, let expanded = expandedBeforeSearch {
             expandedBeforeSearch = nil
@@ -298,7 +298,7 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
     func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
         guard let node = item as? TreeNode else { return nil }
         let cell = outlineView.makeView(withIdentifier: TreeCellView.identifier, owner: nil) as? TreeCellView ?? TreeCellView()
-        cell.configure(with: node, terms: terms)
+        cell.configure(with: node, pattern: pattern)
         return cell
     }
 
@@ -433,10 +433,10 @@ final class TreeCellView: NSTableCellView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    private var shown: (name: String, terms: [String])?
+    private var shown: (name: String, pattern: SearchPattern)?
 
-    func configure(with node: TreeNode, terms: [String] = []) {
-        shown = (node.displayName, terms)
+    func configure(with node: TreeNode, pattern: SearchPattern = .none) {
+        shown = (node.displayName, pattern)
         applyText()
         imageView?.image = Self.icon(for: node)
         toolTip = node.relativePath
@@ -445,11 +445,11 @@ final class TreeCellView: NSTableCellView {
     /// The name, with search terms highlighted while searching.
     private func applyText() {
         guard let shown else { return }
-        if shown.terms.isEmpty {
+        if shown.pattern.isEmpty {
             textField?.stringValue = shown.name
         } else {
             textField?.attributedStringValue = NoteCellView.highlighted(
-                shown.name, terms: shown.terms, font: Self.font,
+                shown.name, pattern: shown.pattern, font: Self.font,
                 color: Theme.text)
         }
     }

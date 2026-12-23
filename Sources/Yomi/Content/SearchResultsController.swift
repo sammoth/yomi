@@ -17,12 +17,14 @@ final class SearchResultsController: NSViewController, NoteContentController, WK
 
     private let workspace: Workspace
     private let runner = SearchRunner()
-    private let searchField = NSSearchField()
+    private let searchField = SearchField()
+    /// Says which note a search is limited to; pressing it lifts that.
+    private let noteButton = NSButton(title: "", target: nil, action: nil)
     private var webView: WKWebView!
     private(set) var targets: [(URL, Int)] = []
     /// The results on the page or on their way, to draw again when settings
     /// change.
-    private var last: (hits: [NoteSearch.Hit], terms: [String], snapshot: FolderSnapshot)?
+    private var last: (hits: [NoteSearch.Hit], query: SearchQuery, pattern: SearchPattern, snapshot: FolderSnapshot)?
     private var shellLoaded = false
     /// Rendered but not yet on the page (the shell is still loading).
     private var pendingBody: String?
@@ -31,6 +33,9 @@ final class SearchResultsController: NSViewController, NoteContentController, WK
     /// Go back to the top: it's another search, not the same one again.
     private var startsAtTop = true
     private var rendering = false
+    private var searching = false
+    /// Return was pressed before the results were up, with ⌘ or not.
+    private var opensNewTab: Bool?
     /// The notes changed while the tab was out of sight.
     private var isStale = false
     private var readyCallbacks: [@MainActor () -> Void] = []
@@ -50,21 +55,40 @@ final class SearchResultsController: NSViewController, NoteContentController, WK
         webView.setValue(false, forKey: "drawsBackground")
         webView.loadHTMLString(SearchResultsHTML.shell, baseURL: nil)
 
-        searchField.placeholderString = "Search all notes"
         searchField.sendsSearchStringImmediately = true
         searchField.target = self
         searchField.action = #selector(fieldChanged)
         searchField.delegate = self
+        searchField.onModeChange = { [weak self] in self?.fieldChanged() }
+        searchField.onCommandReturn = { [weak self] in self?.openSelected(inNewTab: true) }
+        noteButton.bezelStyle = .accessoryBar
+        noteButton.controlSize = .small
+        noteButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 8, weight: .bold))
+        noteButton.imagePosition = .imageTrailing
+        noteButton.imageHugsTitle = true
+        noteButton.lineBreakMode = .byTruncatingMiddle
+        noteButton.toolTip = "Search all notes instead"
+        noteButton.refusesFirstResponder = true
+        noteButton.target = self
+        noteButton.action = #selector(searchEverywhere)
+        noteButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        noteButton.setContentHuggingPriority(.required, for: .horizontal)
+        searchField.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        searchField.widthAnchor.constraint(greaterThanOrEqualToConstant: 160).isActive = true
+        let bar = NSStackView(views: [searchField, noteButton])
+        bar.spacing = 8
+        updateNote()
         let root = NSView()
-        for view in [searchField, webView!] {
+        for view in [bar, webView!] {
             view.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(view)
         }
         NSLayoutConstraint.activate([
-            searchField.topAnchor.constraint(equalTo: root.topAnchor, constant: 10),
-            searchField.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24),
-            searchField.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -24),
-            webView.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 2),
+            bar.topAnchor.constraint(equalTo: root.topAnchor, constant: 10),
+            bar.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 24),
+            bar.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -24),
+            webView.topAnchor.constraint(equalTo: bar.bottomAnchor, constant: 2),
             webView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             webView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             webView.bottomAnchor.constraint(equalTo: root.bottomAnchor),
@@ -76,28 +100,51 @@ final class SearchResultsController: NSViewController, NoteContentController, WK
 
     // MARK: Searching
 
-    /// What's in the search field.
-    private(set) var query = ""
-    var terms: [String] { NoteSearch.terms(query) }
+    /// What's in the search field, and the note it's limited to.
+    private(set) var query = SearchQuery("")
+    private(set) var pattern = SearchPattern.none
 
-    func search(_ query: String) {
+    func search(_ query: SearchQuery) {
         _ = view
-        if searchField.stringValue != query { searchField.stringValue = query }
+        if searchField.stringValue != query.text { searchField.stringValue = query.text }
+        searchField.mode = query.mode
         guard query != self.query else { return }
-        let old = terms
+        let (oldNote, oldPattern) = (self.query.note, pattern)
         self.query = query
-        if terms != old {
+        pattern = query.pattern
+        if query.note != oldNote { updateNote() }
+        if pattern != oldPattern || query.note != oldNote {
             startsAtTop = true
+            opensNewTab = nil
             run()
         }
         onChange?()
     }
 
-    @objc private func fieldChanged() { search(searchField.stringValue) }
+    @objc private func fieldChanged() { search(.init(searchField.stringValue, mode: searchField.mode, note: query.note)) }
+
+    @objc private func searchEverywhere() {
+        search(.init(query.text, mode: query.mode))
+        focusEditor()
+    }
+
+    /// The note it's limited to was moved or renamed.
+    func follow(note: String) {
+        query.note = note
+        updateNote()
+        run()
+        onChange?()
+    }
+
+    private func updateNote() {
+        noteButton.isHidden = query.note == nil
+        noteButton.title = query.note.map { "In \(SearchQuery.name(ofNote: $0))" } ?? ""
+        searchField.placeholderString = query.note == nil ? "Search all notes" : "Search this note"
+    }
 
     private func run() {
         isStale = false
-        guard !terms.isEmpty, let snapshot = workspace.snapshot else {
+        guard !pattern.isEmpty, let snapshot = workspace.snapshot else {
             // Without a snapshot, the folder is still being read.
             runner.cancel()
             last = nil
@@ -106,8 +153,11 @@ final class SearchResultsController: NSViewController, NoteContentController, WK
             return
         }
         rendering = true
-        let terms = terms
-        runner.run(terms, in: snapshot) { [weak self] hits in self?.show(hits, terms: terms, snapshot: snapshot) }
+        searching = true
+        let (query, pattern) = (query, pattern)
+        runner.run(pattern, note: query.note, in: snapshot) { [weak self] hits in
+            self?.show(hits, query: query, pattern: pattern, snapshot: snapshot)
+        }
     }
 
     @objc private func workspaceDidChange() {
@@ -118,10 +168,36 @@ final class SearchResultsController: NSViewController, NoteContentController, WK
         if visible, isStale { run() }
     }
 
-    /// Return: the results are up already, so nothing more. Escape mustn't
-    /// clear a search that's meant to stay.
+    /// The arrows go through the matches and Return opens one, with the
+    /// keyboard still in the field. Escape mustn't clear a search that's
+    /// meant to stay.
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-        selector == #selector(NSResponder.cancelOperation(_:)) || selector == #selector(NSResponder.insertNewline(_:))
+        switch selector {
+        case #selector(moveDown(_:)): move(1)
+        case #selector(moveUp(_:)): move(-1)
+        case #selector(scrollPageDown(_:)), #selector(pageDown(_:)): move(10)
+        case #selector(scrollPageUp(_:)), #selector(pageUp(_:)): move(-10)
+        case #selector(insertNewline(_:)): openSelected(inNewTab: false)
+        case #selector(cancelOperation(_:)): break
+        default: return false
+        }
+        return true
+    }
+
+    private func move(_ by: Int) {
+        webView.evaluateJavaScript("move(\(by))") { _, _ in }
+    }
+
+    /// Opens the selected match, once the results are up.
+    private func openSelected(inNewTab: Bool) {
+        guard !rendering else { opensNewTab = inNewTab; return }
+        opensNewTab = nil
+        webView.evaluateJavaScript("selected()") { [weak self] index, _ in
+            MainActor.assumeIsolated {
+                guard let self, let index = index as? Int, self.targets.indices.contains(index) else { return }
+                self.onOpen?(self.targets[index].0, self.targets[index].1, inNewTab)
+            }
+        }
     }
 
     /// ⌘F.
@@ -133,28 +209,29 @@ final class SearchResultsController: NSViewController, NoteContentController, WK
     func fileMayHaveChanged() {}
 
     func close() {
-        search("")
+        search(.init(""))
         runner.cancel()
     }
 
     // MARK: Showing
 
-    private func show(_ hits: [NoteSearch.Hit], terms: [String], snapshot: FolderSnapshot) {
-        last = (hits, terms, snapshot)
-        var page = SearchResultsHTML(terms: terms)
+    private func show(_ hits: [NoteSearch.Hit], query: SearchQuery, pattern: SearchPattern, snapshot: FolderSnapshot) {
+        last = (hits, query, pattern, snapshot)
+        var page = SearchResultsHTML(query: query, pattern: pattern)
         let body = page.body(hits: hits, snapshot: snapshot)
         targets = page.targets
         put(body)
     }
 
     private func put(_ body: String) {
+        searching = false
         pendingBody = body
         rendering = true
         renderPending()
     }
 
     @objc private func settingsChanged() {
-        if let last { show(last.hits, terms: last.terms, snapshot: last.snapshot) }
+        if let last { show(last.hits, query: last.query, pattern: last.pattern, snapshot: last.snapshot) }
     }
 
     private func renderPending() {
@@ -178,7 +255,10 @@ final class SearchResultsController: NSViewController, NoteContentController, WK
 
     private func rendered() {
         guard pendingBody == nil else { renderPending(); return }
+        // Those were the results before.
+        if searching { return }
         rendering = false
+        if let inNewTab = opensNewTab { openSelected(inNewTab: inNewTab) }
         let callbacks = readyCallbacks
         readyCallbacks = []
         callbacks.forEach { $0() }
