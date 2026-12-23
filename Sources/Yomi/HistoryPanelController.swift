@@ -405,7 +405,7 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
         stack.spacing = 1
         stack.translatesAutoresizingMaskIntoConstraints = false
         labels.forEach { $0.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
-        let cell = NSTableCellView()
+        let cell = Cell()
         cell.addSubview(stack)
         cell.toolTip = row.title
         NSLayoutConstraint.activate([
@@ -414,6 +414,12 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
             row.isDay ? stack.bottomAnchor.constraint(equalTo: cell.bottomAnchor, constant: -4) : stack.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
         ])
         return cell
+    }
+
+    /// Its labels don't get clicks, so that they're the list's wherever in the
+    /// row they are.
+    private final class Cell: NSTableCellView {
+        override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
     }
 
     // MARK: Opening
@@ -466,4 +472,5 @@ final class HistoryPanelController: NSViewController, NSOutlineViewDataSource, N
     func pick(_ index: Int) { outlineView.selectRowIndexes([index], byExtendingSelection: false) }
     func expand(_ index: Int) { if rows.indices.contains(index) { outlineView.expandItem(rows[index]) } }
     var message: String { messageLabel.stringValue }
+    var selectedTitle: String { (outlineView.item(atRow: outlineView.selectedRow) as? Row).map { $0.title + " " + $0.detail } ?? "none" }
 }

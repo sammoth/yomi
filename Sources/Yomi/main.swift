@@ -513,7 +513,8 @@ struct PaneScript {
         case "redo": (window.firstResponder as? NSTextView)?.undoManager?.redo()
         case "keys": controller.content.neovim?.session.sendText(argument.replacingOccurrences(of: "\\e", with: "\u{1b}").replacingOccurrences(of: "\\r", with: "\r"))
         case "click":
-            let numbers = argument.split(separator: ",").compactMap { Double($0) }
+            // <x>,<y>, and for a slower one |<points it moves meanwhile>.
+            let numbers = pair[0].split(separator: ",").compactMap { Double($0) }
             let content = window.contentView!
             let point = NSPoint(x: numbers[0], y: content.bounds.height - numbers[1])
             let hit = (content.superview ?? content).hitTest(point)
@@ -523,7 +524,15 @@ struct PaneScript {
                 guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                      windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { continue }
                 // The mouse up is queued, where a view tracking the mouse looks.
-                if type == .leftMouseUp { NSApp.postEvent(event, atStart: true) } else { down = event }
+                if type == .leftMouseDown { down = event }
+                else if pair.count > 1, let moved = Double(pair[1]) {
+                    let to = NSPoint(x: point.x + moved, y: point.y)
+                    for (type, delay) in [(NSEvent.EventType.leftMouseDragged, 0.05), (.leftMouseUp, 0.12)] where type == .leftMouseUp || moved != 0 {
+                        guard let event = NSEvent.mouseEvent(with: type, location: to, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime + delay,
+                                                             windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { continue }
+                        DispatchQueue.global().asyncAfter(deadline: .now() + delay) { NSApp.postEvent(event, atStart: false) }
+                    }
+                } else { NSApp.postEvent(event, atStart: true) }
             }
             if let down { NSApp.sendEvent(down) }
         case "finder", "side":
@@ -606,7 +615,7 @@ struct PaneScript {
         }
         NSLog("Yomi do:   keyboard=\(window.firstResponder.map { String(describing: type(of: $0)) } ?? "none") border=\(panes.all.filter(\.showsFocus).compactMap { $0.fileURL?.lastPathComponent })")
         if controller.history.isShown {
-            NSLog("Yomi do:   history [\(controller.history.remoteText)] alert=\((window.attachedSheet?.contentView).map { FindText.all(in: $0) } ?? "") \(controller.history.message) \(controller.history.rows.map { "\($0.title) (\($0.detail)) \($0.children.count)" })")
+            NSLog("Yomi do:   history [\(controller.history.remoteText)] alert=\((window.attachedSheet?.contentView).map { FindText.all(in: $0) } ?? "") selected=\(controller.history.selectedTitle) \(controller.history.message) \(controller.history.rows.map { "\($0.title) (\($0.detail)) \($0.children.count)" })")
         }
         NSLog("Yomi do:   panes=\(panes.paneCount) tabs=\(panes.tabCount) title=\(window.title) folders=\(controller.workspace.folders.map { $0.name + ($0.isMissing ? "?" : "") }) colors=\(controller.workspace.folders.map { $0.color?.rawValue ?? "-" }) listed=\(controller.sidebar.list.numberOfRows(in: controller.sidebar.list.tableView))\(controller.sidebar.listedFolder.map { " in \($0.name)" } ?? "") git=\(controller.sidebar.statusButton.isHidden ? "" : controller.sidebar.statusButton.title) sidebar=\(controller.sidebar.list.selectedEntry.map { controller.workspace.place(of: $0) + "/" + $0.url.lastPathComponent } ?? "none") nvims idle=\(panes.neovims.idle.count)")
     }
