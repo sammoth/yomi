@@ -28,8 +28,17 @@ cp "$products/Yomi" "$products/yomi-cli" "$contents/MacOS/"
 for bundle in Bonsplit_Bonsplit MarkdownEngine_MarkdownEngineCodeBlocks SwiftMath_SwiftMath Yomi_DiagramEditor Yomi_GhosttyUI; do
   cp -R "$products/$bundle.bundle" "$contents/Resources/"
 done
-# The terminal's themes, shell integration and terminfo.
-cp -R Vendor/ghostty/zig-out/share/ghostty Vendor/ghostty/zig-out/share/terminfo "$contents/Resources/"
+# The terminal's themes and terminfo. Not its shell integration: Yomi runs
+# only Neovim in it, and parts of that are under the GPL.
+mkdir "$contents/Resources/ghostty"
+cp -R Vendor/ghostty/zig-out/share/ghostty/themes "$contents/Resources/ghostty/"
+cp -R Vendor/ghostty/zig-out/share/terminfo "$contents/Resources/"
+
+# Theirs, and those of all that's linked in. Credits.html is in About Yomi.
+scripts/collect-licenses.py "$contents/Resources/Licenses"
+cat > "$contents/Resources/Credits.html" <<'HTML'
+<div style="font: 11px -apple-system, sans-serif; text-align: center">With Ghostty, Archyne, Mermaid, swift-markdown-engine, Bonsplit, SwiftMath and others.<br>Their licences are in Yomi.app/Contents/Resources/Licenses.</div>
+HTML
 
 # Only what comes with macOS may be linked to; anything else would be missing
 # on another Mac.
@@ -64,6 +73,7 @@ cat > "$contents/Info.plist" <<PLIST
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSHumanReadableCopyright</key><string>© 2026 sammoth. MIT License.</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict>
 </plist>

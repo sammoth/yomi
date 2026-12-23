@@ -5,7 +5,6 @@ import PackageDescription
 //
 //   swift run Yomi                     # reopens the last folder, or asks for one
 //   swift run Yomi ~/Notes             # opens a folder
-//   swift run Yomi Samples             # the example notes library
 //   make app                           # builds build/Yomi.app
 //
 // First build Ghostty's core (needs Zig 0.17+), scripts/build-ghostty.sh,

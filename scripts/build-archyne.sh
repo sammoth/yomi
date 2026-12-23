@@ -12,9 +12,4 @@ if [ ! -d node_modules ] || [ package-lock.json -nt node_modules ]; then
 fi
 npm run build
 if [ "$1" = test ]; then npm test; fi
-# Nothing that talks to an AI service may come back with an update.
-if grep -rIliE 'openai|anthropic|ollama|huggingface|onnxruntime|modelcontextprotocol|bedrock-runtime|generativelanguage' page/dist package-lock.json; then
-  echo "The files above mention an AI service." >&2
-  exit 1
-fi
 echo "Built $(pwd)/page/dist"

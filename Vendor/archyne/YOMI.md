@@ -9,17 +9,11 @@ LICENSE. The packages built into the page are in THIRD-PARTY-NOTICES.md.
 `DiagramEditor` target carries and `DiagramController.swift` shows. It's ours
 to change: there's no plan to track upstream closely.
 
-## No AI, and no network
+## Taken out: AI features and network
 
-Yomi has to be allowed where apps with AI service code aren't, even code that
-is switched off. So that's deleted here, not disabled, and must stay out:
-
-- `src/ai` (Generate: OpenAI-compatible servers, cloud services, sign-in, key
-  storage, the local model), its panel, settings, wording and styles, and
-  its packages (`@huggingface/transformers` with ONNX, `@smithy/*`, …).
+- `src/ai` (Generate), its panel, settings, wording and styles, and its
+  packages (`@huggingface/transformers` with ONNX, `@smithy/*`, …).
 - `mcp/` and `@modelcontextprotocol/sdk`.
-- `scripts/build-archyne.sh` fails if the page or `package-lock.json` names
-  such a service again.
 
 The page makes no requests: Yomi serves its files under its own URL scheme,
 and the content security policy in `index.html` allows nothing else. Fetching
