@@ -313,9 +313,10 @@ final class ImageController: NSViewController, NoteContentController {
         marks.marks = []
         // Pixel size, so a 2x screenshot shows at its real size.
         let rep = image.representations.first
-        let size = (rep.map { NSSize(width: $0.pixelsWide, height: $0.pixelsHigh) }).flatMap { $0.width > 0 ? $0 : nil } ?? image.size
         let scale = view.window?.backingScaleFactor ?? 2
-        imageView.frame = NSRect(origin: .zero, size: NSSize(width: size.width / scale, height: size.height / scale))
+        // A drawing (SVG) has no pixels, only a size.
+        let size = rep.flatMap { $0.pixelsWide > 0 ? NSSize(width: CGFloat($0.pixelsWide) / scale, height: CGFloat($0.pixelsHigh) / scale) : nil } ?? image.size
+        imageView.frame = NSRect(origin: .zero, size: size)
         fitsWindow = true
         fit()
     }
