@@ -1,5 +1,14 @@
 import Foundation
 
+extension String {
+    /// Whether a file with one is the same as with the other. `==` also takes
+    /// an é for an e with an accent after it.
+    public func isExactly(_ other: String) -> Bool {
+        var (a, b) = (self, other)
+        return a.withUTF8 { a in b.withUTF8 { b in a.count == b.count && (a.isEmpty || memcmp(a.baseAddress!, b.baseAddress!, a.count) == 0) } }
+    }
+}
+
 /// A text file's text, and how it's written, so that it can be saved the
 /// same way.
 public struct TextFile: Equatable, Sendable {

@@ -58,7 +58,7 @@ final class HiddenLinkEnds {
 final class MarkdownEditorModel: ObservableObject, TextDocumentObserver {
     @Published var text: String = "" {
         didSet {
-            guard text != oldValue else { return }
+            guard !text.isExactly(oldValue) else { return }
             linkEnds.remember(text)
             if !isTakingDocumentText { document?.edit(text, from: self) }
         }
@@ -155,7 +155,7 @@ final class MarkdownEditorModel: ObservableObject, TextDocumentObserver {
     }
 
     private func takeDocumentText() {
-        guard let document, document.text != text else { return }
+        guard let document, !document.text.isExactly(text) else { return }
         isTakingDocumentText = true
         text = document.text
         isTakingDocumentText = false

@@ -183,7 +183,7 @@ final class StorageDocument: OpenDocument {
     private var changedOnDisk: Bool {
         guard let date = modificationDate(url), date != loadedDate else { return false }
         // Only its date, perhaps.
-        if !isRich, case .text(let file) = TextFile.read(url) { return file.text != savedText && file.text != storage.string }
+        if !isRich, case .text(let file) = TextFile.read(url) { return !file.text.isExactly(savedText) && !file.text.isExactly(storage.string) }
         return true
     }
 

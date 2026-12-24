@@ -62,7 +62,7 @@ public final class TextDocument: OpenDocument {
         }
     }
 
-    public var isDirty: Bool { text != savedText }
+    public var isDirty: Bool { !text.isExactly(savedText) }
 
     // MARK: Editors
 
@@ -84,7 +84,7 @@ public final class TextDocument: OpenDocument {
 
     /// An editor changed the text: tell the others and save shortly.
     public func edit(_ newText: String, from editor: TextDocumentObserver?) {
-        guard newText != text, problem?.preventsEditing != true else { return }
+        guard !newText.isExactly(text), problem?.preventsEditing != true else { return }
         let old = text
         text = newText
         autosaver.schedule()
@@ -108,7 +108,7 @@ public final class TextDocument: OpenDocument {
             return
         }
         switch read(url) {
-        case .text(let disk) where disk.text != savedText && disk.text != text:
+        case .text(let disk) where !disk.text.isExactly(savedText) && !disk.text.isExactly(text):
             problem = .changedOnDisk
             return
         case .unreadable:
@@ -156,8 +156,8 @@ public final class TextDocument: OpenDocument {
             if !isDirty { problem = .unreadable }
             return
         }
-        if isDirty, disk.text != text {
-            if disk.text != savedText { problem = .changedOnDisk }
+        if isDirty, !disk.text.isExactly(text) {
+            if !disk.text.isExactly(savedText) { problem = .changedOnDisk }
             // It was changed back.
             else if problem?.isChoice == true { save() }
             return

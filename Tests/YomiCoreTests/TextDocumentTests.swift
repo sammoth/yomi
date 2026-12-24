@@ -323,6 +323,22 @@ final class TextDocumentTests: XCTestCase {
         XCTAssertTrue(document.isDirty)
     }
 
+    /// Swift has these two for equal.
+    func testAccentsWrittenAnotherWayAreAChange() {
+        let (one, two) = ("caf\u{e9}", "cafe\u{301}")
+        disk.files[url.path] = one
+        let document = store.document(for: url), editor = Editor(document)
+        document.edit(two, from: nil)
+        XCTAssertTrue(document.isDirty)
+        document.flush()
+        XCTAssertEqual(disk.files[url.path].map { Array($0.utf8) }, Array(two.utf8))
+        disk.files[url.path] = one
+        document.fileMayHaveChanged()
+        XCTAssertEqual(Array(editor.text.utf8), Array(one.utf8))
+        XCTAssertFalse(document.isDirty)
+        XCTAssertTrue("".isExactly("") && !"a".isExactly(""))
+    }
+
     func testDocumentsGoAwayWithTheirEditors() {
         disk.files[url.path] = "one"
         var document: TextDocument? = store.document(for: url)
