@@ -408,6 +408,7 @@ final class OffscreenWindow: NSWindow {
 ///   transfer <path>|<folder>, newnote, link <path>|<link text>; `Name:path` is in that notes folder
 ///   write <path>|<text>, rename <path>|<name>, trash or delete <path>, search <query>, results
 ///   newdiagram, insertdiagram, doubleclick <x>,<y>, pageawake (so a diagram's page draws), pagejs <JavaScript without semicolons>, pagetyping
+///   sidebar list|tree, tree [open|close|closeall <path>, scroll <y>]  the rows of the folder tree
 ///   wait, log
 @MainActor
 struct PaneScript {
@@ -840,6 +841,7 @@ struct PaneScript {
             if let search = controller.content.search, let n = Int(words[0]), search.targets.indices.contains(n) {
                 search.onOpen?(search.targets[n].0, search.targets[n].1, words.count > 1 ? .newTab : .currentTab)
             } else { NSLog("Yomi do: no result \(argument)") }
+        case "sidebar": controller.sidebar.show(argument == "tree" ? .tree : .list, remember: false)
         case "tree":
             // open|close|closeall <path>, scroll <y>, or nothing: logs the rows.
             let tree = controller.sidebar.tree, view = tree.outlineView!

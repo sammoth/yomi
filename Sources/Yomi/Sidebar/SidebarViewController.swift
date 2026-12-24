@@ -149,6 +149,8 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
         if remember, ProcessInfo.processInfo.environment["YOMI_SNAPSHOT"] == nil { UserDefaults.standard.set(newMode.rawValue, forKey: "sidebarMode") }
         modeControl.selected = newMode.rawValue
         let (visible, hidden): (NSViewController, NSViewController) = newMode == .list ? (list, tree) : (tree, list)
+        // The hidden one doesn't follow changes.
+        if newMode == .list { list.catchUp() } else { tree.catchUp() }
         hidden.view.removeFromSuperview()
         if visible.view.superview == nil { pin(visible.view, to: container) }
         updateLimit()

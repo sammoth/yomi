@@ -95,19 +95,36 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
         reload()
     }
 
-    func reload() {
+    /// Something changed while the folders were shown instead.
+    private var isStale = true
+
+    /// Before it's shown.
+    func catchUp() { if isStale { reload(evenIfHidden: true) } }
+
+    func reload() { reload(evenIfHidden: false) }
+
+    private func reload(evenIfHidden: Bool) {
         _ = view
-        let pinned = workspace.snapshot?.pinnedInList ?? []
-        notes = (workspace.snapshot?.entries(in: folder) ?? [])
-            .filter { searchHits == nil ? $0.kind.isNote : $0.kind != .other && searchHits?[$0.id] != nil }
-            .sorted {
-                if searchHits != nil { return searchRanks[$0.id] ?? .max < searchRanks[$1.id] ?? .max }
-                let isPinned = pinned.contains($0.id)
-                if isPinned != pinned.contains($1.id) { return isPinned }
+        isStale = view.superview == nil && !evenIfHidden
+        if isStale { return }
+        let entries = workspace.snapshot?.entries(in: folder) ?? []
+        // An entry's `id` takes a moment to get: once for each, not for each
+        // comparison.
+        if let searchHits {
+            notes = entries.compactMap { entry -> (entry: NoteEntry, rank: Int)? in
+                guard entry.kind != .other, case let id = entry.id, searchHits[id] != nil else { return nil }
+                return (entry, searchRanks[id] ?? .max)
+            }.sorted { $0.rank < $1.rank }.map(\.entry)
+        } else {
+            let pinned = workspace.snapshot?.pinnedInList ?? []
+            let sorted = entries.filter(\.kind.isNote).sorted {
                 if $0.modified != $1.modified { return $0.modified > $1.modified }
                 // Committed together.
                 return $0.title.localizedStandardCompare($1.title) == .orderedAscending
             }
+            let isPinned = pinned.isEmpty ? [] : sorted.map { pinned.contains($0.id) }
+            notes = pinned.isEmpty ? sorted : zip(sorted, isPinned).filter(\.1).map(\.0) + zip(sorted, isPinned).filter { !$0.1 }.map(\.0)
+        }
         // Keeps the open note in sight as it moves up, but doesn't go back to
         // it when the user has scrolled away.
         let row = tableView.selectedRow
@@ -180,9 +197,18 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
 
     /// Rows fit their preview: one or two lines at the current width.
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-        let entry = notes[row]
-        return NoteCellView.height(for: entry, snippet: searchHits?[entry.id]?.snippet, width: tableView.bounds.width)
+        let entry = notes[row], width = tableView.bounds.width
+        let preview = NoteCellView.previewText(entry, snippet: searchHits.flatMap { $0[entry.id]?.snippet })
+        if width != heights.width || heights.known.count > 50_000 { heights = (width, [:]) }
+        if let known = heights.known[preview] { return known }
+        let height = NoteCellView.height(forPreview: preview, width: width)
+        heights.known[preview] = height
+        return height
     }
+
+    /// Of rows by their preview, at one width. The table asks for all of them
+    /// each time it's reloaded.
+    private var heights: (width: CGFloat, known: [String: CGFloat]) = (0, [:])
 
     @objc private func widthChanged() {
         guard !notes.isEmpty else { return }
@@ -436,12 +462,12 @@ final class NoteCellView: NSTableCellView {
         return out
     }
 
-    /// Row height for an entry at a given row width: the preview takes one
+    /// Row height at a given row width: the preview takes one
     /// line or two, whichever it needs.
-    static func height(for entry: NoteEntry, snippet: String? = nil, width: CGFloat) -> CGFloat {
+    static func height(forPreview preview: String, width: CGFloat) -> CGFloat {
         let textWidth = max(40, width - insets.left - insets.right)
         let previewLine = ceil(previewFont.ascender - previewFont.descender + previewFont.leading) + 1
-        let measured = (previewText(entry, snippet: snippet) as NSString).boundingRect(
+        let measured = (preview as NSString).boundingRect(
             with: NSSize(width: textWidth, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
             attributes: [.font: previewFont]).height

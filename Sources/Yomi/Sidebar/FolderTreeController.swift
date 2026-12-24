@@ -139,10 +139,53 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         reload()
     }
 
+    /// Something changed while the list was shown instead, and whether what's
+    /// open is to be as it was before a search.
+    private var isStale = true
+    private var staleClosesOthers = false
+
+    /// Before it's shown.
+    func catchUp() { if isStale { reload(closingOthers: staleClosesOthers, evenIfHidden: true) } }
+
     func reload() { reload(closingOthers: false) }
 
-    private func reload(closingOthers closesOthers: Bool) {
+    /// What decides which rows there are, and their order.
+    private struct Shape {
+        var folders: [(folder: NotesFolder, name: String)]
+        var contents: [FolderSnapshot]
+        var pinned: Set<String>
+        var searchPaths: Set<String>?
+
+        func isSame(as other: Shape) -> Bool {
+            searchPaths == other.searchPaths && pinned == other.pinned
+                && folders.elementsEqual(other.folders) { $0.folder === $1.folder && $0.name == $1.name }
+                && contents.elementsEqual(other.contents) { a, b in
+                    a.root == b.root && a.folders == b.folders
+                        && a.entries.elementsEqual(b.entries) { $0.relativePath == $1.relativePath && $0.kind == $1.kind }
+                }
+        }
+    }
+    private var shape: Shape?
+
+    private func reload(closingOthers closesOthers: Bool, evenIfHidden: Bool = false) {
         _ = view
+        isStale = view.superview == nil && !evenIfHidden
+        staleClosesOthers = isStale && (staleClosesOthers || closesOthers)
+        if isStale { return }
+        let old = shape
+        shape = workspace.snapshot.map { snapshot in
+            Shape(folders: workspace.folders.map { ($0, $0.name) }, contents: snapshot.folders.map(\.content), pinned: snapshot.pinnedInFolders, searchPaths: searchPaths)
+        }
+        // Mostly it's only what's in a note that changed.
+        if !closesOthers, let old, let shape, shape.isSame(as: old) {
+            // Colours and marks can have. Rows without a view get them later.
+            var rows = IndexSet()
+            outlineView.enumerateAvailableRowViews { _, row in if row >= 0 { rows.insert(row) } }
+            outlineView.reloadData(forRowIndexes: rows, columnIndexes: [0])
+            applyScroll()
+            restoreSelection()
+            return
+        }
         guard let snapshot = workspace.snapshot else {
             nodes = [:]
             rootChildren = []
@@ -249,7 +292,9 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         guard isRestored || !nodes.isEmpty else { return nil }
         // Without the ones that are gone, unless their notes folder may be back.
         let read = workspace.snapshot?.folders.map(\.content).filter { !$0.folders.isEmpty }.map(\.root.path) ?? []
-        let open = openFolders.filter { path in nodes[path] != nil || workspace.folders.contains { path == $0.url.path || path.hasPrefix($0.url.path + "/") } && !read.contains { path.hasPrefix($0 + "/") } }
+        // While it's hidden, `nodes` can be from before.
+        let added = isStale && workspace.folders.count > 1 ? Set(workspace.folders.map(\.url.path)).subtracting(nodes.keys).subtracting(restoredRows) : []
+        let open = isStale ? openFolders.union(added) : openFolders.filter { path in nodes[path] != nil || workspace.folders.contains { path == $0.url.path || path.hasPrefix($0.url.path + "/") } && !read.contains { path.hasPrefix($0 + "/") } }
         return .init(open: open.sorted(), scroll: Double(pendingScroll ?? (view as! NSScrollView).contentView.bounds.minY))
     }
     private var isRestored = false
