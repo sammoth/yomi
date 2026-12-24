@@ -490,7 +490,9 @@ final class ContentViewController: NSViewController {
         } else if let search {
             if let target = search.query.note.flatMap({ moved(URL(fileURLWithPath: $0)) }) { search.follow(note: target.standardizedFileURL.resolvingSymlinksInPath().path) }
         } else if noteDiagram != nil {
-            // Its note's document has moved.
+            // Its note's document has moved. Only Markdown has diagrams in it:
+            // as another kind, the note itself is shown.
+            if let url = current?.fileURL, NoteKind(url: url) != .markdown { change(to: url) }
         } else if let current {
             // Text notes know: their shared document moved, taking its views
             // along. The others would load again, losing the page and zoom.
