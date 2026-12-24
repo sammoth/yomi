@@ -63,6 +63,24 @@ enum NeovimSetup {
       return json_encode(l:left)
     endfunction
 
+    " The first line with something on it of each buffer that has no name, so that
+    " nothing can save it.
+    function! YomiUnnamed() abort
+      let l:lines = []
+      for l:info in getbufinfo({'bufmodified': 1})
+        if !empty(l:info.name) || !empty(getbufvar(l:info.bufnr, '&buftype')) | continue | endif
+        let l:line = matchstr(getbufline(l:info.bufnr, 1, '$'), '\S')
+        if !empty(l:line) | call add(l:lines, l:line) | endif
+      endfor
+      return l:lines
+    endfunction
+
+    " Quitting: both.
+    function! YomiLast() abort
+      let l:files = YomiSave()
+      return '{"files": ' . l:files . ', "unnamed": ' . json_encode(YomiUnnamed()) . '}'
+    endfunction
+
     " The user chose: this version of a file, or the one on disk.
     function! YomiChoose(path, keep) abort
       for l:b in filter(range(1, bufnr('$')), {_, n -> bufloaded(n) && s:Path(n) ==# a:path})

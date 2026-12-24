@@ -131,13 +131,30 @@ final class AppWindows {
         restoreLayout()
     }
 
+    func mayQuit() -> Bool { mayLose(workspace.unsavedDocuments.map { .note($0.url) } + neovims.unsavedNow(), by: "quit") }
+
     /// Asks before unsaved edits are lost.
-    func mayLose(_ paths: [String], by doing: String) -> Bool {
-        let names = Set(paths).map { "\u{201C}\(NeovimController.note(for: URL(fileURLWithPath: $0)).lastPathComponent)\u{201D}" }.sorted()
+    private func mayLose(_ unsaved: [NeovimPool.Unsaved], by doing: String) -> Bool {
+        var paths: Set<String> = [], unnamed: [String] = []
+        for one in unsaved {
+            switch one {
+            case .note(let file): paths.insert(NeovimController.note(for: file).path)
+            case .unnamed(nil): unnamed.append("A Neovim that doesn\u{2019}t answer")
+            case .unnamed(let line?):
+                let line = line.trimmingCharacters(in: .whitespaces)
+                unnamed.append("A new note in Neovim (\u{201C}\(line.count > 40 ? line.prefix(40) + "…" : line)\u{201D})")
+            }
+        }
+        let names = paths.map { "\u{201C}\(URL(fileURLWithPath: $0).lastPathComponent)\u{201D}" }.sorted() + unnamed
         guard !names.isEmpty else { return true }
+        guard ProcessInfo.processInfo.environment["YOMI_SNAPSHOT"] == nil else {
+            NSLog("Yomi do: asks before losing \(names)")
+            return false
+        }
         let alert = NSAlert()
         alert.messageText = names.count == 1 ? "\(names[0]) has changes that aren\u{2019}t saved" : "\(names.count) notes have changes that aren\u{2019}t saved"
         alert.informativeText = "They\u{2019}re lost if you \(doing) now." + (names.count == 1 ? "" : "\n\n" + names.prefix(10).joined(separator: "\n"))
+            + (unnamed.isEmpty ? "" : "\n\nIn Neovim, \u{201C}:w name.md\u{201D} saves what has no name yet.")
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Lose Changes").hasDestructiveAction = true
         NSApp.activate()

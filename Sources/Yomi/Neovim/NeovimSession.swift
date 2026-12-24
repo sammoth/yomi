@@ -178,17 +178,25 @@ final class NeovimSession: NSObject {
         send("YomiSave()", then: { completion(Self.unsaved($0)) })
     }
 
+    /// What would be lost if Neovim quit.
+    struct Left: Decodable {
+        var files: [Unsaved] = []
+        /// Buffers without a name, by their first line.
+        var unnamed: [String] = []
+    }
+
     /// The same, waiting for it (quitting).
-    func saveAllNow() -> [Unsaved]? {
-        guard isRunning else { return [] }
+    func saveAllNow() -> Left? {
+        guard isRunning else { return Left() }
         let (socket, rpc) = (socketPath, rpc)
         let done = DispatchSemaphore(value: 0)
         nonisolated(unsafe) var output: String?
         queue.async {
-            output = Self.evaluate("YomiSave()", rpc: rpc, socket: socket)
+            output = Self.evaluate("YomiLast()", rpc: rpc, socket: socket)
             done.signal()
         }
-        return done.wait(timeout: .now() + 2) == .success ? Self.unsaved(output) : nil
+        guard done.wait(timeout: .now() + 2) == .success, let output else { return nil }
+        return try? JSONDecoder().decode(Left.self, from: Data(output.utf8))
     }
 
     /// The user chose Neovim's version of a file, or the one on disk.

@@ -418,6 +418,7 @@ final class OffscreenWindow: NSWindow {
 ///   typeopen <path>|<text>, pagecrash, drawcrash <Mermaid>  a note opened right after typing; the end of the pages' processes
 ///   sidebar list|tree, tree [open|close|closeall <path>, scroll <y>]  the rows of the folder tree
 ///   answer <button>            what's asked in a sheet, and its button (or one in the window) clicked
+///   quit                       what's asked about then, without quitting
 ///   wait, log
 @MainActor
 struct PaneScript {
@@ -882,6 +883,7 @@ struct PaneScript {
             }
             let rows = (0..<view.numberOfRows).compactMap { view.item(atRow: $0) as? TreeNode }
             NSLog("Yomi do:   tree y=\(view.enclosingScrollView!.contentView.bounds.minY) rows=\(rows.count) selected=\(view.selectedRowIndexes.map { rows[$0].name }) open=\(rows.filter(view.isItemExpanded).map(\.name)) saved=\(tree.state.map { "\($0.open.map { ($0 as NSString).lastPathComponent }) \($0.scroll)" } ?? "none")")
+        case "quit": NSLog("Yomi do: may quit=\(windows.mayQuit())")
         case "answer":
             func buttons(_ view: NSView) -> [NSButton] { [view as? NSButton].compactMap { $0 } + view.subviews.flatMap(buttons) }
             let sheet = window.attachedSheet?.contentView

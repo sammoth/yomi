@@ -98,10 +98,21 @@ final class NeovimPool {
     }
 
     /// Saves them, waiting for it, and says what would be lost if they quit.
-    func unsavedNow() -> [String] {
-        all.flatMap { controller -> [String] in
-            controller.session.saveAllNow()?.map(\.path) ?? [controller.fileURL?.path].compactMap { $0 }
+    func unsavedNow() -> [Unsaved] {
+        all.flatMap { controller -> [Unsaved] in
+            if let left = controller.session.saveAllNow() {
+                return left.files.map { .note($0.url) } + left.unnamed.map { .unnamed(firstLine: $0) }
+            }
+            if let file = controller.fileURL { return [.note(file)] }
+            // There's no telling what's in it.
+            return controller.session.hasAnswered ? [.unnamed(firstLine: nil)] : []
         }
+    }
+
+    enum Unsaved {
+        case note(URL)
+        /// Neovim lets one write into a buffer that isn't a file yet.
+        case unnamed(firstLine: String?)
     }
 
     /// A file or folder was moved, or is gone (nil).
