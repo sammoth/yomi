@@ -127,6 +127,7 @@ final class ContentViewController: NSViewController {
         self.workspace = workspace
         self.host = host
         super.init(nibName: nil, bundle: nil)
+        Self.all.add(self)
         NotificationCenter.default.addObserver(self, selector: #selector(workspaceDidChange),
                                                name: Workspace.didChange, object: workspace)
         NotificationCenter.default.addObserver(self, selector: #selector(documentProblemDidChange(_:)), name: DocumentProblem.didChange, object: nil)
@@ -409,6 +410,7 @@ final class ContentViewController: NSViewController {
         // Already showing it (Neovim showing the same file doesn't count).
         if !isShowingNeovim, isShowing(url), next === current { return }
         current?.flush()
+        keepDeletedNote()
 
         // In the tab and laid out at full size before loading, so loading
         // and any jump to a search match happen at the real geometry while
@@ -448,8 +450,19 @@ final class ContentViewController: NSViewController {
         host?.contentChanged(self)
     }
 
+    private static let all = NSHashTable<ContentViewController>.weakObjects()
+
+    /// This tab is leaving a deleted note with unsaved edits. It can't be
+    /// opened again to choose, so nothing is lost, unless another tab asks too.
+    private func keepDeletedNote() {
+        guard let document = current?.openDocument, document.isDirty, document.problem == .deletedOnDisk,
+              !Self.all.allObjects.contains(where: { $0 !== self && !$0.isPreview && $0.current?.openDocument === document }) else { return }
+        document.keepEdits()
+    }
+
     /// The tab closed.
     func close() {
+        keepDeletedNote()
         displayGeneration += 1
         current = nil
         displayed = nil
@@ -505,8 +518,7 @@ final class ContentViewController: NSViewController {
     /// Makes `controller` current, then puts it on screen once its file
     /// has loaded. A controller already on screen updates in place.
     private func show(_ controller: NoteContentController?) {
-        // It can't be opened again to choose, so nothing is lost.
-        if let current, current !== controller, let document = current.openDocument, document.problem == .deletedOnDisk { document.keepEdits() }
+        if current !== controller { keepDeletedNote() }
         current = controller
         focusWhenDisplayed = false
         displayGeneration += 1
