@@ -14,6 +14,11 @@ import Testing
         ("data.csv", "data.json", "data.json"),
         ("data.csv", "data 1.2", "data 1.2.csv"),
         ("Makefile", "Notes 1.2", "Notes 1.2"),
+        ("Report.pdf.md", "Report.pdf", "Report.pdf.md"),
+        ("Report.pdf.md", "Report 2.pdf", "Report 2.pdf.md"),
+        ("Report.pdf.md", "Report.pdf.md", "Report.pdf.md"),
+        ("Report.pdf.md", "Report.txt", "Report.txt"),
+        ("Report.pdf.md", "Report", "Report.md"),
     ])
     func keepsTheExtension(_ old: String, _ new: String, _ expected: String) {
         #expect(NoteKind.fileName(renaming: old, to: new) == expected)

@@ -31,11 +31,13 @@ public enum NoteKind: String, Sendable, CaseIterable {
     /// The file name for a file that's given another name, which needn't have
     /// an extension. "Plan v1.2" has none, so only those of files Yomi knows
     /// count; for other files, those the system knows do too. A package
-    /// (`.rtfd`) always keeps its own.
+    /// (`.rtfd`) always keeps its own. So does `Report.pdf.md`, which goes by
+    /// `Report.pdf`, if it's given another `.pdf`.
     public static func fileName(renaming old: String, to new: String, isPackage: Bool = false) -> String {
         let ext = (old as NSString).pathExtension, newExt = (new as NSString).pathExtension
         if ext.isEmpty || newExt.lowercased() == ext.lowercased() { return new }
-        if !isPackage, !newExt.isEmpty {
+        let shownExt = ((old as NSString).deletingPathExtension as NSString).pathExtension
+        if !isPackage, !newExt.isEmpty, newExt.lowercased() != shownExt.lowercased() {
             if NoteKind(url: URL(fileURLWithPath: new)) != .other { return new }
             if NoteKind(url: URL(fileURLWithPath: old)) == .other, UTType(filenameExtension: newExt)?.isDynamic == false { return new }
         }
