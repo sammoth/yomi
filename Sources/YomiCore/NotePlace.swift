@@ -93,7 +93,8 @@ public enum NotePlace: Equatable, Sendable {
     // MARK: Making one
 
     /// For what's selected in a note, or for the words it touches. Nil if
-    /// there are none, or it wouldn't be found again.
+    /// there are none, or it wouldn't be found again: the same
+    /// is there before it, in the same words.
     public init?(selection: NSRange, in text: String, isMarkdown: Bool) {
         if isMarkdown, let heading = Self.headings(in: text).first(where: {
             $0.line.location <= selection.location && NSMaxRange(selection) <= NSMaxRange($0.line)
@@ -122,8 +123,8 @@ public enum NotePlace: Equatable, Sendable {
                              after: context > 0 && last + 1 < words.count ? written((last + 1)...min(words.count - 1, last + context)) : nil)
             if place?.range(among: words) == whole { break }
         }
-        // Better a link to the note than to nowhere in it.
-        guard let place, place.range(among: words) != nil else { return nil }
+        // Better a link to the note than to nowhere in it, or somewhere else.
+        guard let place, place.range(among: words) == whole else { return nil }
         self = place
     }
 

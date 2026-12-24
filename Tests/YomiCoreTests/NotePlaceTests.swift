@@ -100,6 +100,16 @@ struct NotePlaceTests {
         #expect(!place.fragment.contains(where: { " ()<>[]|*".contains($0) }))
     }
 
+    /// Rather none than one that goes to another place with the same words.
+    @Test func passagesThatAreThereTwice() throws {
+        let paragraph = (1...40).map { "word\($0)" }.joined(separator: " ")
+        let text = [paragraph, paragraph, paragraph].joined(separator: "\n\n") as NSString
+        let first = text.range(of: "word20"), last = text.range(of: "word20", options: .backwards)
+        #expect(NotePlace(selection: last, in: text as String, isMarkdown: true) == nil)
+        let place = try #require(NotePlace(selection: first, in: text as String, isMarkdown: true))
+        #expect(place.range(in: text as String, isMarkdown: true) == first)
+    }
+
     @Test func ofHeadingsAndNothing() {
         let ns = text as NSString
         #expect(NotePlace(selection: ns.range(of: "aims"), in: text, isMarkdown: true) == .heading("Goals & aims"))
