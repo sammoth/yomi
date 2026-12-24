@@ -4,7 +4,9 @@
 //
 //  Changed here: bold and italic by CSS, as Google Docs has them; spaces kept
 //  outside `**`; no bold in headings; empty links dropped; fewer escapes; more
-//  entities; `isFormatted`.
+//  entities; `isFormatted`; line breaks in code, backticks around backticks,
+//  paragraphs and tables in cells, `dt` and `dd`, whatever is in a script,
+//  bold in italics, and a task under an item that isn't one.
 
 import Foundation
 
@@ -51,9 +53,16 @@ public enum HTMLMarkdown {
     /// `**` and such only work right against the text.
     private static func marked(_ inner: String, _ marker: String) -> String {
         let text = inner.htmlTrimmed
-        guard !text.isEmpty, !text.contains("\n\n"), !(text.hasPrefix(marker) && text.hasSuffix(marker)) else { return inner }
+        guard !text.isEmpty, !text.contains("\n\n"), !isMarked(text, marker) else { return inner }
         let start = inner.prefix { $0.isWhitespace }, end = String(inner.reversed().prefix { $0.isWhitespace }.reversed())
         return start + marker + text + marker + end
+    }
+
+    private static func isMarked(_ text: String, _ marker: String) -> Bool {
+        guard marker.first == "*" else { return text.hasPrefix(marker) && text.hasSuffix(marker) }
+        // One is italic, two are bold, and three both.
+        let count = min(text.prefix { $0 == "*" }.count, text.reversed().prefix { $0 == "*" }.count)
+        return marker == "*" ? count % 2 == 1 : count >= 2
     }
 
     public static func markdown(from html: String) -> String? {
@@ -141,7 +150,10 @@ public enum HTMLMarkdown {
                     let name = tagName(body)
                     let node = Node(name: name, attrs: parseAttrs(body, name: name))
                     top().children.append(node)
-                    if !selfClose && !voidElements.contains(name) {
+                    if name == "script" || name == "style" {
+                        // A `<` in it is no tag.
+                        while i < n, !(chars[i] == "<" && isEnd(of: name, chars, at: i)) { i += 1 }
+                    } else if !selfClose && !voidElements.contains(name) {
                         stack.append(node)
                     }
                 }
@@ -153,6 +165,11 @@ public enum HTMLMarkdown {
             }
         }
         return root
+    }
+
+    private static func isEnd(of name: String, _ chars: [Character], at i: Int) -> Bool {
+        let end = i + 2 + name.count
+        return end <= chars.count && chars[i + 1] == "/" && String(chars[(i + 2)..<end]).lowercased() == name
     }
 
     private static func hasPrefix(_ chars: [Character], at i: Int, _ prefix: String) -> Bool {
@@ -267,7 +284,7 @@ public enum HTMLMarkdown {
             return renderPre(node)
         case "table":
             return renderTable(node)
-        case "div":
+        case "div", "dt", "dd":
             return renderBlocks(node.children)
         case "html", "body":
             // Some sources (GPT, CF_HTML exporters) put a full document on the
@@ -289,7 +306,7 @@ public enum HTMLMarkdown {
     /// Elements that open a Markdown block of their own.
     private static let blockElements: Set<String> = [
         "p", "ul", "ol", "li", "h1", "h2", "h3", "h4", "h5", "h6",
-        "table", "blockquote", "pre", "hr"
+        "table", "blockquote", "pre", "hr", "dt", "dd"
     ]
 
     /// True when `node`'s subtree holds a block element, i.e. `node` wraps
@@ -362,7 +379,7 @@ public enum HTMLMarkdown {
                     if !sub.isEmpty { nestedLists.append(sub) }
                 case "div":
                     walk(child.children)
-                case "p", "blockquote", "pre", "table", "hr",
+                case "p", "blockquote", "pre", "table", "hr", "dt", "dd",
                      "h1", "h2", "h3", "h4", "h5", "h6":
                     flushInline()
                     if let block = renderBlock(child), !block.isEmpty { blocks.append(block) }
@@ -430,16 +447,16 @@ public enum HTMLMarkdown {
         var code = rawText(source)
         if code.hasPrefix("\n") { code.removeFirst() }
         if code.hasSuffix("\n") { code.removeLast() }
-        return "```\(language)\n\(code)\n```"
+        let fence = CopiedText.backticks(around: code, atLeast: 3)
+        return "\(fence)\(language)\n\(code)\n\(fence)"
     }
 
     private static func renderTable(_ node: Node) -> String {
-        let trs = descendants(node, named: "tr")
         var rows: [[String]] = []
-        for tr in trs {
+        for tr in Self.rows(of: node) {
             var cells: [String] = []
             for cell in tr.children where cell.name == "td" || cell.name == "th" {
-                let text = renderInlineChildren(cell.children).htmlTrimmed
+                let text = renderCell(cell.children)
                     .replacingOccurrences(of: "|", with: #"\|"#)
                     .replacingOccurrences(of: "\n", with: " ")
                 cells.append(text)
@@ -463,7 +480,43 @@ public enum HTMLMarkdown {
         return lines.joined(separator: "\n")
     }
 
+    /// Not those of a table in one of its cells.
+    private static func rows(of node: Node) -> [Node] {
+        node.children.flatMap { $0.name == "tr" ? [$0] : $0.name == "table" ? [] : rows(of: $0) }
+    }
+
+    /// All in one line, as a cell has to be, with spaces between what were
+    /// lines of their own.
+    private static func renderCell(_ children: [Node]) -> String {
+        var parts: [String] = [], run: [Node] = []
+        func flush() {
+            parts.append(renderInlineChildren(run).htmlTrimmed)
+            run = []
+        }
+        for child in children {
+            if child.name == "pre" {
+                flush()
+                parts.append(inlineCode(rawText(child)))
+            } else if ["div", "tr", "td", "th"].contains(child.name) || blockElements.contains(child.name) || containsBlock(child) {
+                flush()
+                parts.append(renderCell(child.children))
+            } else {
+                run.append(child)
+            }
+        }
+        flush()
+        return parts.filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
     // MARK: - Inline rendering
+
+    private static func inlineCode(_ text: String) -> String {
+        let code = text.replacingOccurrences(of: "\n", with: " ")
+        guard !code.isEmpty else { return "" }
+        let marks = CopiedText.backticks(around: code, atLeast: 1)
+        let space = code.hasPrefix("`") || code.hasSuffix("`") ? " " : ""
+        return marks + space + code + space + marks
+    }
 
     private static func renderInlineChildren(_ children: [Node]) -> String {
         children.map(renderInlineNode).joined()
@@ -477,7 +530,7 @@ public enum HTMLMarkdown {
         case "mark":
             return marked(renderInlineChildren(node.children), "==")
         case "code":
-            return "`" + rawText(node) + "`"
+            return inlineCode(rawText(node))
         case "br":
             return "  \n"   // CommonMark hard break
         case "a":
@@ -579,8 +632,9 @@ public enum HTMLMarkdown {
 
     // MARK: - Tree helpers
 
+    /// Not one of an item under it.
     private static func findCheckbox(_ node: Node) -> Node? {
-        for child in node.children {
+        for child in node.children where child.name != "ul" && child.name != "ol" {
             if child.name == "input", child.attrs["type"]?.lowercased() == "checkbox" {
                 return child
             }
@@ -602,19 +656,11 @@ public enum HTMLMarkdown {
         return nil
     }
 
-    private static func descendants(_ node: Node, named name: String) -> [Node] {
-        var result: [Node] = []
-        for child in node.children {
-            if child.name == name { result.append(child) }
-            result.append(contentsOf: descendants(child, named: name))
-        }
-        return result
-    }
-
     /// Concatenates the raw (un-collapsed) text of a node's subtree — used for
     /// code spans and fenced blocks where whitespace is significant.
     private static func rawText(_ node: Node) -> String {
         if node.isText { return node.text }
+        if node.name == "br" { return "\n" }
         return node.children.map(rawText).joined()
     }
 

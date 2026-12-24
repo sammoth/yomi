@@ -155,4 +155,18 @@ import Testing
             #expect(time < .seconds(5), "\(text.prefix(20)) took \(time)")
         }
     }
+
+    @Test func htmlKeepsAllText() {
+        func markdown(_ html: String) -> String? { HTMLMarkdown.markdown(from: html) }
+        #expect(markdown("<pre>line 1<br>line 2</pre>") == "```\nline 1\nline 2\n```")
+        #expect(markdown("<pre>a\n```\nb</pre>") == "````\na\n```\nb\n````")
+        #expect(markdown("<p><code>a`b</code> <code>`c`</code></p>") == "``a`b`` `` `c` ``")
+        #expect(markdown("<table><tr><td><p>One</p><p>Two</p></td><td><div>a</div><div>b|c</div></td></tr></table>") == "| One Two | a b\\|c |\n|---|---|")
+        #expect(markdown("<table><tr><td>a<table><tr><td>in</td><td>side</td></tr></table></td><td>b</td></tr></table>") == "| a in side | b |\n|---|---|")
+        #expect(markdown("<dl><dt>Term</dt><dd>Definition</dd></dl>") == "Term\n\nDefinition")
+        #expect(markdown("<ul><li>Plain<ul><li><input type=checkbox checked>Done</li></ul></li></ul>") == "- Plain\n\t- [x] Done")
+        #expect(markdown("<p>a</p><script>if (a<b) { x('<p>') }</SCRIPT><style>a<b</style><p>c</p>") == "a\n\nc")
+        #expect(markdown("<p>a</p><script>a<b") == "a")
+        #expect(markdown("<p><em><strong>x</strong></em> <strong><em>y</em></strong> <b><strong>z</strong></b> <i><em>w</em></i></p>") == "***x*** ***y*** **z** *w*")
+    }
 }

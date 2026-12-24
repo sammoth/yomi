@@ -24,13 +24,18 @@ public enum CopiedText {
         var code = text[...]
         while code.last?.isNewline == true { code.removeLast() }
         while let first = code.firstIndex(where: \.isNewline), code[..<first].allSatisfy(\.isWhitespace) { code = code[code.index(after: first)...] }
+        let fence = backticks(around: code, atLeast: 3)
+        return "\(fence)\(language ?? "")\n\(code)\n\(fence)\n"
+    }
+
+    /// More than there are together in the code.
+    static func backticks(around code: some StringProtocol, atLeast count: Int) -> String {
         var longest = 0, run = 0
         for character in code {
             run = character == "`" ? run + 1 : 0
             longest = max(longest, run)
         }
-        let fence = String(repeating: "`", count: max(3, longest + 1))
-        return "\(fence)\(language ?? "")\n\(code)\n\(fence)\n"
+        return String(repeating: "`", count: max(count, longest + 1))
     }
 
     /// A name for a note, from its first heading or line. Nil if there's none
