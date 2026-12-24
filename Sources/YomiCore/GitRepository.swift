@@ -238,6 +238,9 @@ public struct GitRepository: Sendable {
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = ["-C", folder.path] + arguments
         var environment = withoutRepository(ProcessInfo.processInfo.environment)
+        // Should the folder's own repository go away, git would look for one in
+        // the folders above, and commit there.
+        environment["GIT_CEILING_DIRECTORIES"] = folder.deletingLastPathComponent().path
         environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:" + (environment["PATH"] ?? "")
         // Nobody would see a question. Keys and passwords that are stored are
         // still used; this only answers when there'd be something to type.

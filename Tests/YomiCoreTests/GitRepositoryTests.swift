@@ -90,6 +90,20 @@ import Testing
         #expect(GitRepository.find(for: box.repo.appendingPathComponent("Sub")) == nil)
     }
 
+    @Test func neverUsesTheRepositoryAFolderIsIn() throws {
+        let box = try Sandbox()
+        try box.write("outer", "outer.md")
+        box.git("add", "-A")
+        box.git("commit", "-qm", "outer")
+        let notes = box.repo.appendingPathComponent("Notes")
+        try box.write("inner", "Notes/inner.md")
+        Sandbox.initRepo(notes)
+        let repo = try #require(GitRepository.find(for: notes))
+        try FileManager.default.moveItem(at: notes.appendingPathComponent(".git"), to: notes.appendingPathComponent("was-git"))
+        #expect(throws: GitRepository.Failure.self) { try repo.commitChanges() }
+        #expect(box.commitCount == 1 && box.git("diff", "--cached", "--name-only").isEmpty)
+    }
+
     @Test func commitsAddsEditsRenamesAndDeletes() throws {
         let box = try Sandbox()
         let repo = try #require(GitRepository.find(for: box.notes))
