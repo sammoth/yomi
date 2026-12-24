@@ -75,11 +75,18 @@ public struct SearchPattern: Sendable, Equatable {
     }
 
     /// Every match with the number of its term, sorted: the longest first of
-    /// those that start together.
+    /// those that start together. If there are more than `limit`, the common
+    /// terms are cut short before the rarer ones.
     private func found(in string: String, limit: Int) -> [(range: NSRange, term: Int)] {
-        var found: [(range: NSRange, term: Int)] = []
-        for (term, matcher) in matchers.enumerated() where found.count < limit {
+        guard limit > 0 else { return [] }
+        let each = matchers.enumerated().map { term, matcher in
+            var found: [(range: NSRange, term: Int)] = []
             find(matcher, in: string) { found.append(($0, term)); return found.count < limit }
+            return found
+        }
+        var found: [(range: NSRange, term: Int)] = []
+        for (i, matches) in each.sorted(by: { $0.count < $1.count }).enumerated() {
+            found += matches.prefix((limit - found.count) / (each.count - i))
         }
         if matchers.count > 1 || found.count > 1 {
             found.sort { ($0.range.location, -$0.range.length, $0.term) < ($1.range.location, -$1.range.length, $1.term) }

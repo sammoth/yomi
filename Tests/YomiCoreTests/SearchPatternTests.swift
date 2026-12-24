@@ -99,6 +99,19 @@ import Testing
         #expect(hits.map(path) == ["a.md", "c.md", "b.md"])
     }
 
+    @Test func aCommonTermLeavesRoomForTheOthers() {
+        let text = String(repeating: "the ", count: 50) + "tide the tide"
+        func counts(_ query: String, _ limit: Int) -> [Int] {
+            let runs = SearchPattern(query).runs(in: text, limit: limit)
+            return [runs.count { $0.term == 0 }, runs.count { $0.term == 1 }]
+        }
+        #expect(counts("the tide", 10) == [8, 2])
+        #expect(counts("tide the", 10) == [2, 8])
+        #expect(counts("the tide", 100) == [51, 2])
+        #expect(SearchPattern("the tide").runs(in: text, limit: 1).count == 1)
+        #expect(SearchPattern("gone the").ranges(in: text, limit: 5).count == 5)
+    }
+
     @Test func literalsAreWhatMatched() {
         #expect(SearchPattern("low tide").literals(in: "") == ["low", "tide"])
         #expect(SearchPattern("wav\\w*", mode: .regex).literals(in: "Wave waves wave waving") == ["waving", "waves", "Wave"])
