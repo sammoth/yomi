@@ -226,52 +226,32 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
         return row >= 0 && row < notes.count ? notes[row] : nil
     }
 
+    /// The items keep what was clicked: rows can move while the menu is open.
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         guard let entry = clickedEntry else {
-            addNewNoteItems(to: menu, suffix: "")
+            addNewNoteItems(to: menu, in: nil, suffix: "")
             return
         }
         menu.addOpenItems { [weak self] in self?.actions?.open(entry.url, in: $0) }
         menu.addItem(.separator())
-        addNewNoteItems(to: menu, suffix: " in \u{201C}\(workspace.place(of: entry).isEmpty ? workspace.folder(of: entry.url)?.name ?? "Notes" : workspace.place(of: entry))\u{201D}")
+        addNewNoteItems(to: menu, in: entry.url.deletingLastPathComponent(), suffix: " in \u{201C}\(workspace.place(of: entry).isEmpty ? workspace.folder(of: entry.url)?.name ?? "Notes" : workspace.place(of: entry))\u{201D}")
         menu.addItem(.separator())
         if entry.kind.isNote {
             let isPinned = workspace.isPinnedInList(entry)
             menu.addItem(ActionMenuItem("Pin to Top of List", isOn: isPinned) { [weak self] in self?.actions?.setPinnedInList(!isPinned, entry) })
         }
-        menu.addItem(withTitle: "Rename…", action: #selector(renameClicked), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Show in Finder", action: #selector(revealClicked), keyEquivalent: "").target = self
+        menu.addItem(ActionMenuItem("Rename…") { [weak self] in self?.actions?.rename(entry.url) })
+        menu.addItem(ActionMenuItem("Show in Finder") { [weak self] in self?.actions?.reveal(entry.url) })
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Move to Trash", action: #selector(trashClicked), keyEquivalent: "").target = self
+        menu.addItem(ActionMenuItem("Move to Trash") { [weak self] in self?.actions?.trash([entry.url]) })
     }
 
-    private func addNewNoteItems(to menu: NSMenu, suffix: String) {
-        menu.addItem(withTitle: "New Note" + suffix, action: #selector(newNoteClicked), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "New Plain Text Note" + suffix, action: #selector(newPlainTextClicked), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "New Rich Text Note" + suffix, action: #selector(newRichTextClicked), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "New Diagram" + suffix, action: #selector(newDiagramClicked), keyEquivalent: "").target = self
-    }
-
-    @objc private func newNoteClicked() { newNote(.markdown) }
-    @objc private func newPlainTextClicked() { newNote(.plainText) }
-    @objc private func newRichTextClicked() { newNote(.richText) }
-    @objc private func newDiagramClicked() { newNote(.diagram) }
-
-    private func newNote(_ kind: Workspace.NewNoteKind) {
-        actions?.newNote(in: clickedEntry?.url.deletingLastPathComponent(), kind: kind)
-    }
-
-    @objc private func renameClicked() {
-        if let entry = clickedEntry { actions?.rename(entry.url) }
-    }
-
-    @objc private func revealClicked() {
-        if let entry = clickedEntry { actions?.reveal(entry.url) }
-    }
-
-    @objc private func trashClicked() {
-        if let entry = clickedEntry { actions?.trash([entry.url]) }
+    private func addNewNoteItems(to menu: NSMenu, in folder: URL?, suffix: String) {
+        let kinds: [(String, Workspace.NewNoteKind)] = [("New Note", .markdown), ("New Plain Text Note", .plainText), ("New Rich Text Note", .richText), ("New Diagram", .diagram)]
+        for (title, kind) in kinds {
+            menu.addItem(ActionMenuItem(title + suffix) { [weak self] in self?.actions?.newNote(in: folder, kind: kind) })
+        }
     }
 }
 

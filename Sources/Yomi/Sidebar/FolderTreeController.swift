@@ -531,17 +531,19 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         return node.isFolder ? node.url : node.url.deletingLastPathComponent()
     }
 
+    /// The items keep what was clicked: rows can move while the menu is open.
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+        let folder = clickedFolder
         if let node = clickedNode, !node.isFolder {
             menu.addOpenItems { [weak self] in self?.actions?.open(node.url, in: $0) }
             menu.addItem(.separator())
         }
-        menu.addItem(withTitle: "New Note", action: #selector(newNoteClicked), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "New Plain Text Note", action: #selector(newPlainTextClicked), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "New Rich Text Note", action: #selector(newRichTextClicked), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "New Diagram", action: #selector(newDiagramClicked), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "New Folder", action: #selector(newFolderClicked), keyEquivalent: "").target = self
+        menu.addItem(ActionMenuItem("New Note") { [weak self] in self?.actions?.newNote(in: folder, kind: .markdown) })
+        menu.addItem(ActionMenuItem("New Plain Text Note") { [weak self] in self?.actions?.newNote(in: folder, kind: .plainText) })
+        menu.addItem(ActionMenuItem("New Rich Text Note") { [weak self] in self?.actions?.newNote(in: folder, kind: .richText) })
+        menu.addItem(ActionMenuItem("New Diagram") { [weak self] in self?.actions?.newNote(in: folder, kind: .diagram) })
+        menu.addItem(ActionMenuItem("New Folder") { [weak self] in self?.actions?.newFolder(in: folder) })
         guard let node = clickedNode else {
             // One notes folder alone has no row.
             if workspace.folders.count == 1, let folder = workspace.folders.first {
@@ -558,26 +560,13 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         if node.isFolder { menu.addNewNotesItem(for: node.url, in: workspace) }
         let isPinned = workspace.isPinnedInFolder(node.url)
         menu.addItem(ActionMenuItem("Pin to Top of Folder", isOn: isPinned) { [weak self] in self?.actions?.setPinnedInFolder(!isPinned, node.url) })
-        menu.addItem(withTitle: "Rename…", action: #selector(renameClicked), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Show in Finder", action: #selector(revealClicked), keyEquivalent: "").target = self
+        menu.addItem(ActionMenuItem("Rename…") { [weak self] in self?.actions?.rename(node.url) })
+        menu.addItem(ActionMenuItem("Show in Finder") { [weak self] in self?.actions?.reveal(node.url) })
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Move to Trash", action: #selector(trashClicked), keyEquivalent: "").target = self
-    }
-
-    @objc private func newNoteClicked() { actions?.newNote(in: clickedFolder, kind: .markdown) }
-    @objc private func newPlainTextClicked() { actions?.newNote(in: clickedFolder, kind: .plainText) }
-    @objc private func newRichTextClicked() { actions?.newNote(in: clickedFolder, kind: .richText) }
-    @objc private func newDiagramClicked() { actions?.newNote(in: clickedFolder, kind: .diagram) }
-    @objc private func newFolderClicked() { actions?.newFolder(in: clickedFolder) }
-    @objc private func renameClicked() { if let node = clickedNode { actions?.rename(node.url) } }
-    @objc private func revealClicked() { if let node = clickedNode { actions?.reveal(node.url) } }
-
-    @objc private func trashClicked() {
-        guard let node = clickedNode else { return }
         // Right-clicking inside a multiple selection acts on all of it.
         let row = outlineView.clickedRow
-        let rows = outlineView.selectedRowIndexes.contains(row) ? outlineView.selectedRowIndexes : [row]
-        if node.notesFolder == nil { actions?.trash(files(in: rows)) }
+        let urls = files(in: outlineView.selectedRowIndexes.contains(row) ? outlineView.selectedRowIndexes : [row])
+        menu.addItem(ActionMenuItem("Move to Trash") { [weak self] in self?.actions?.trash(urls) })
     }
 
     /// What can be moved to the Trash: not the notes folders.
