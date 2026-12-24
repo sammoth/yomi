@@ -2,7 +2,7 @@ import AppKit
 import YomiCore
 
 /// At the bottom of a note that can't be read or saved, or that changed on
-/// disk while it was edited.
+/// disk, or was deleted, while it was edited.
 @MainActor
 final class DocumentNotice: NSStackView {
     let document: any OpenDocument
@@ -45,6 +45,7 @@ final class DocumentNotice: NSStackView {
         case .unknownEncoding: "This note isn\u{2019}t in UTF-8, so some of it may look wrong. Editing it will make it UTF-8 as it looks here."
         case .unsaved(let reason): "This note couldn\u{2019}t be saved. \(reason)"
         case .changedOnDisk: "This note was also changed on disk. Which version do you want to keep?"
+        case .deletedOnDisk: "This note was deleted or moved by something else, and has changes that aren\u{2019}t saved."
         }
     }
 
@@ -53,6 +54,7 @@ final class DocumentNotice: NSStackView {
         case .unreadable, .unsaved: [button("Try Again", #selector(tryAgain))]
         case .unknownEncoding: [button("Edit Anyway", #selector(editAnyway))]
         case .changedOnDisk: [button("The One Here", #selector(keepEdits)), button("The One on Disk", #selector(takeDisk))]
+        case .deletedOnDisk: [button("Save It Again", #selector(keepEdits)), button("Discard Edits", #selector(takeDisk))]
         }
     }
 

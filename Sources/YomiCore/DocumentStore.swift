@@ -22,7 +22,8 @@ public protocol OpenDocument: AnyObject {
     func tryAgain()
     /// After `unknownEncoding`: edit it, and save it as UTF-8.
     func editAnyway()
-    /// After `changedOnDisk`: which one to keep.
+    /// After `changedOnDisk`: which one to keep. After `deletedOnDisk`: save
+    /// the edits as a new file, or let go of them.
     func keepEdits()
     func takeDisk()
 }
@@ -42,7 +43,12 @@ public enum DocumentProblem: Equatable, Sendable {
     /// Something else changed it since the first unsaved edit. Nothing is
     /// saved until the user has chosen.
     case changedOnDisk
+    /// It's gone, and there are unsaved edits. Saving them would bring back
+    /// what somebody deleted, so that's for the user to say too.
+    case deletedOnDisk
 
+    /// It waits for the user to choose, unless the file is as it was again.
+    public var isChoice: Bool { self == .changedOnDisk || self == .deletedOnDisk }
     public var preventsEditing: Bool { self == .unreadable || self == .unknownEncoding }
 
     /// Posted by a document when its problem changes.

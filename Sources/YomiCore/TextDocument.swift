@@ -23,8 +23,11 @@ public final class TextDocument: OpenDocument {
     private var encoding = TextFile.Encoding.utf8
     /// The user is fine with one that's `unknown`.
     private var editsAnyway = false
+    /// The file was there, so if it isn't now, it was deleted.
+    private var wasOnDisk = false
     private let read: (URL) -> TextFile.Contents
     private let write: (String, TextFile.Encoding, URL) throws -> Void
+    private let isReachable: (URL) -> Bool
     private lazy var autosaver = Autosaver(delay: autosaveDelay) { [weak self] in self?.save() }
     private let autosaveDelay: TimeInterval
     private lazy var retrier = Autosaver(delay: 5) { [weak self] in self?.save() }
@@ -38,17 +41,21 @@ public final class TextDocument: OpenDocument {
     }
     private var kept: TextDocument?
 
+    /// `isReachable` is false for a file whose disk isn't connected.
     public init(url: URL, autosaveDelay: TimeInterval = 1,
                 read: @escaping (URL) -> TextFile.Contents = TextFile.read,
-                write: @escaping (String, TextFile.Encoding, URL) throws -> Void) {
+                write: @escaping (String, TextFile.Encoding, URL) throws -> Void,
+                isReachable: @escaping (URL) -> Bool = { _ in true }) {
         self.url = url
         self.autosaveDelay = autosaveDelay
         self.read = read
         self.write = write
+        self.isReachable = isReachable
         (text, savedText) = ("", "")
         switch read(url) {
         case .text(let file):
             (text, savedText, encoding) = (file.text, file.text, file.encoding)
+            wasOnDisk = true
             if encoding == .unknown { problem = .unknownEncoding }
         case .missing: break
         case .unreadable: problem = .unreadable
@@ -69,7 +76,10 @@ public final class TextDocument: OpenDocument {
     public func removeObserver(_ observer: TextDocumentObserver) {
         let count = observers.count
         observers.removeAll { $0.value == nil || $0.value === observer }
-        if observers.count != count { flush() }
+        guard observers.count != count else { return }
+        flush()
+        // There'd be nowhere left to choose, so nothing is lost.
+        if observers.isEmpty, problem == .deletedOnDisk { keepEdits() }
     }
 
     /// An editor changed the text: tell the others and save shortly.
@@ -104,11 +114,15 @@ public final class TextDocument: OpenDocument {
         case .unreadable:
             failed("The file can\u{2019}t be read.")
             return
+        case .missing where isDeleted:
+            problem = .deletedOnDisk
+            return
         case .text, .missing: break
         }
         do {
             try write(text, encoding, url)
             savedText = text
+            wasOnDisk = true
             if encoding == .unknown { encoding = .utf8 }
             problem = nil
         } catch {
@@ -116,6 +130,9 @@ public final class TextDocument: OpenDocument {
             failed(error.localizedDescription)
         }
     }
+
+    /// Given that it isn't there.
+    private var isDeleted: Bool { wasOnDisk && isReachable(url) }
 
     private func failed(_ reason: String) {
         problem = .unsaved(reason)
@@ -132,7 +149,9 @@ public final class TextDocument: OpenDocument {
         let disk: TextFile
         switch read(url) {
         case .text(let file): disk = file
-        case .missing: return
+        case .missing:
+            if isDirty, isDeleted { problem = .deletedOnDisk }
+            return
         case .unreadable:
             if !isDirty { problem = .unreadable }
             return
@@ -140,7 +159,7 @@ public final class TextDocument: OpenDocument {
         if isDirty, disk.text != text {
             if disk.text != savedText { problem = .changedOnDisk }
             // It was changed back.
-            else if problem == .changedOnDisk { save() }
+            else if problem?.isChoice == true { save() }
             return
         }
         take(disk)
@@ -149,6 +168,7 @@ public final class TextDocument: OpenDocument {
     private func take(_ disk: TextFile) {
         let old = text
         (text, savedText, encoding) = (disk.text, disk.text, disk.encoding)
+        wasOnDisk = true
         problem = encoding == .unknown && !editsAnyway ? .unknownEncoding : nil
         notify(from: old, except: nil)
     }
@@ -163,15 +183,28 @@ public final class TextDocument: OpenDocument {
     }
 
     public func keepEdits() {
-        if case .text(let disk) = read(url) { savedText = disk.text }
+        switch read(url) {
+        case .text(let disk): savedText = disk.text
+        case .missing: wasOnDisk = false
+        case .unreadable: break
+        }
         save()
         // They may be the same by now.
         if !isDirty { problem = nil }
     }
 
     public func takeDisk() {
-        // If it's gone, these edits are all there is.
-        if case .text(let disk) = read(url) { take(disk) } else { save() }
+        switch read(url) {
+        case .text(let disk): take(disk)
+        case .missing where problem == .deletedOnDisk:
+            autosaver.cancel()
+            let old = text
+            text = savedText
+            problem = nil
+            notify(from: old, except: nil)
+        // These edits are all there is.
+        case .missing, .unreadable: save()
+        }
     }
 
     public func move(to newURL: URL) { url = newURL }

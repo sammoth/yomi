@@ -28,7 +28,7 @@ final class Workspace {
 
     /// The notes being edited, shared by every tab and pane showing them.
     private(set) lazy var textDocuments = DocumentStore { [unowned self] url in
-        TextDocument(url: url, write: { try self.write($0, as: $1, to: $2) })
+        TextDocument(url: url, write: { try self.write($0, as: $1, to: $2) }, isReachable: { self.isReachable($0) })
     }
     private(set) lazy var storageDocuments = DocumentStore { [unowned self] url in
         StorageDocument(url: url, workspace: self)
@@ -318,11 +318,24 @@ final class Workspace {
 
     // MARK: Writing
 
+    /// The folder a note was in may have been deleted with it.
+    func makeFolder(for url: URL) throws {
+        let parent = url.deletingLastPathComponent()
+        if folder(of: url).map({ NotesFolder.exists($0.url) }) == true, !NotesFolder.exists(parent) {
+            try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+        }
+    }
+
     /// Atomic write of a note's text. The watcher will report it; views
     /// compare text, so the app's own writes don't cause reloads.
     func write(_ text: String, as encoding: TextFile.Encoding = .utf8, to url: URL) throws {
+        try makeFolder(for: url)
         try TextFile.data(text, as: encoding).write(to: url, options: .atomic)
     }
+
+    /// False when its notes folder isn't there: it's on a disk that was
+    /// disconnected, say.
+    func isReachable(_ url: URL) -> Bool { folder(of: url).map { NotesFolder.exists($0.url) } ?? true }
 
     /// The kinds of note Yomi creates: the editable ones.
     enum NewNoteKind {
@@ -407,8 +420,9 @@ final class Workspace {
     func replace(_ url: URL, withPackage package: FileWrapper) throws {
         let name = url.deletingPathExtension().lastPathComponent + ".rtfd"
         let target = Self.uniqueURL(in: url.deletingLastPathComponent(), name: name)
+        try makeFolder(for: target)
         try package.write(to: target, options: .atomic, originalContentsURL: nil)
-        do { try FileManager.default.removeItem(at: url) } catch {
+        do { if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) } } catch {
             try? FileManager.default.removeItem(at: target)
             throw error
         }

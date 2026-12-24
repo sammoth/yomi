@@ -89,6 +89,26 @@ import YomiCore
         }
     }
 
+    @Test(arguments: ["a.rtf", "a.rtfd", "a.txt"])
+    func editsToADeletedNoteWaitForTheUser(_ name: String) throws {
+        try withNote(name) { document, url in
+            type(" two", in: document)
+            try FileManager.default.removeItem(at: url)
+            document.flush()
+            #expect(document.problem == .deletedOnDisk && !FileManager.default.fileExists(atPath: url.path))
+            document.keepEdits()
+            #expect(document.problem == nil && !document.isDirty)
+            try #expect(onDisk(url) == "One two")
+            type(" three", in: document)
+            try FileManager.default.removeItem(at: url)
+            document.fileMayHaveChanged()
+            #expect(document.problem == .deletedOnDisk)
+            document.takeDisk()
+            document.flush()
+            #expect(document.problem == nil && !document.isDirty && !FileManager.default.fileExists(atPath: url.path))
+        }
+    }
+
     /// Only what's in the package is written, as a terminal's editor does, and
     /// the package keeps its date.
     @Test func changesInAPackageShow() throws {

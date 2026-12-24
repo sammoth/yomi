@@ -241,6 +241,7 @@ final class TextDocumentTests: XCTestCase {
         disk.files["/notes2/b.md"] = "other"
         let document = store.document(for: url)
         let other = store.document(for: URL(fileURLWithPath: "/notes2/b.md"))
+        disk.files["/moved/a.md"] = "one"
         store.moved(from: URL(fileURLWithPath: "/notes"), to: URL(fileURLWithPath: "/moved"))
         XCTAssertEqual(document.url.path, "/moved/a.md")
         XCTAssertEqual(other.url.path, "/notes2/b.md")
@@ -249,6 +250,77 @@ final class TextDocumentTests: XCTestCase {
         XCTAssertEqual(disk.files["/moved/a.md"], "two")
         XCTAssertEqual(disk.files[url.path], "one")
         XCTAssertTrue(store.document(for: URL(fileURLWithPath: "/moved/a.md")) === document)
+    }
+
+    func testEditsToADeletedNoteWaitForTheUser() {
+        func deleted() -> (TextDocument, Editor) {
+            disk.files[url.path] = "one"
+            let document = store.document(for: url), editor = Editor(document)
+            editor.type("two", in: document)
+            disk.files[url.path] = nil
+            document.flush()
+            XCTAssertEqual(document.problem, .deletedOnDisk)
+            XCTAssertNil(disk.files[url.path])
+            return (document, editor)
+        }
+        do {
+            let (document, editor) = deleted()
+            document.keepEdits()
+            XCTAssertEqual(disk.files[url.path], "two")
+            XCTAssertNil(document.problem)
+            // Deleted again, which is noticed at once.
+            editor.type("three", in: document)
+            disk.files[url.path] = nil
+            document.fileMayHaveChanged()
+            XCTAssertEqual(document.problem, .deletedOnDisk)
+            // Then it's back: as it was, or not.
+            disk.files[url.path] = "two"
+            document.fileMayHaveChanged()
+            XCTAssertNil(document.problem)
+            XCTAssertEqual(disk.files[url.path], "three")
+        }
+        do {
+            let (document, _) = deleted()
+            disk.files[url.path] = "other"
+            document.fileMayHaveChanged()
+            XCTAssertEqual(document.problem, .changedOnDisk)
+            document.takeDisk()
+        }
+        do {
+            let (document, editor) = deleted()
+            document.takeDisk()
+            XCTAssertEqual(editor.text, "one")
+            document.flush()
+            XCTAssertNil(document.problem)
+            XCTAssertFalse(document.isDirty)
+            XCTAssertNil(disk.files[url.path])
+        }
+        do {
+            // Nobody is left to ask.
+            let (document, editor) = deleted()
+            document.removeObserver(editor)
+            XCTAssertEqual(disk.files[url.path], "two")
+        }
+        // One that was never there is just saved.
+        disk.files = [:]
+        let new = store.document(for: URL(fileURLWithPath: "/notes/new.md"))
+        new.edit("text", from: nil)
+        new.flush()
+        XCTAssertEqual(disk.files["/notes/new.md"], "text")
+        XCTAssertNil(new.problem)
+    }
+
+    func testNotesOnAMissingDiskArentTakenForDeleted() {
+        var isThere = true
+        disk.files[url.path] = "one"
+        let document = TextDocument(url: url, read: { [disk] in disk.files[$0.path].map { .text(TextFile(text: $0, encoding: .utf8)) } ?? .missing },
+                                    write: { _, _, _ in throw CocoaError(.fileNoSuchFile) }, isReachable: { _ in isThere })
+        document.edit("two", from: nil)
+        disk.files[url.path] = nil
+        isThere = false
+        document.flush()
+        guard case .unsaved = document.problem else { return XCTFail("\(String(describing: document.problem))") }
+        XCTAssertTrue(document.isDirty)
     }
 
     func testDocumentsGoAwayWithTheirEditors() {

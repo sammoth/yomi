@@ -505,6 +505,8 @@ final class ContentViewController: NSViewController {
     /// Makes `controller` current, then puts it on screen once its file
     /// has loaded. A controller already on screen updates in place.
     private func show(_ controller: NoteContentController?) {
+        // It can't be opened again to choose, so nothing is lost.
+        if let current, current !== controller, let document = current.openDocument, document.problem == .deletedOnDisk { document.keepEdits() }
         current = controller
         focusWhenDisplayed = false
         displayGeneration += 1
@@ -567,7 +569,12 @@ final class ContentViewController: NSViewController {
     private var notice: DocumentNotice?
 
     @objc private func documentProblemDidChange(_ notification: Notification) {
-        if let document = current?.openDocument, document === notification.object as AnyObject? { updateNotice() }
+        guard let document = current?.openDocument, document === notification.object as AnyObject? else { return }
+        updateNotice()
+        // The edits to a deleted note were discarded.
+        if document.problem == nil, !document.isDirty, !FileManager.default.fileExists(atPath: document.url.path), workspace.isReachable(document.url) {
+            host?.contentFileVanished(self)
+        }
     }
 
     /// Says what's wrong with the open note, over it, with what can be done.
@@ -606,7 +613,8 @@ final class ContentViewController: NSViewController {
         // Neovim watches its own buffers.
         if isShowingNeovim { return }
         guard let current, let url = current.fileURL else { return }
-        if FileManager.default.fileExists(atPath: url.path) {
+        // One that's gone but has unsaved edits stays, and asks about them.
+        if FileManager.default.fileExists(atPath: url.path) || current.openDocument?.isDirty == true {
             current.fileMayHaveChanged()
         } else if workspace.folder(of: url)?.isAvailable != false {
             host?.contentFileVanished(self)

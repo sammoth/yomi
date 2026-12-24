@@ -106,7 +106,7 @@ final class StorageDocument: OpenDocument {
     /// undo history carry on.
     private func convertToRTFD() {
         guard needsRTFD else { return }
-        if changedOnDisk { return problem = .changedOnDisk }
+        if let choice { return problem = choice }
         do {
             try workspace.replace(url, withPackage: rtfdWrapper())
             saved()
@@ -187,12 +187,20 @@ final class StorageDocument: OpenDocument {
         return true
     }
 
+    /// It was there before, and somebody deleted it.
+    private var isDeleted: Bool { loadedDate != nil && modificationDate(url) == nil && workspace.isReachable(url) }
+
+    /// What the user has to choose about before the edits are saved.
+    private var choice: DocumentProblem? { changedOnDisk ? .changedOnDisk : isDeleted ? .deletedOnDisk : nil }
+
     /// If there are unsaved edits, the user is to choose.
     func fileMayHaveChanged() {
         if isDirty {
-            if changedOnDisk { problem = .changedOnDisk }
+            if let choice { problem = choice }
             // It was changed back.
-            else if problem == .changedOnDisk { save() }
+            else if problem?.isChoice == true { save() }
+        } else if modificationDate(url) == nil, loadedDate != nil {
+            // Gone, with nothing to lose.
         } else if problem == .unreadable || modificationDate(url) != loadedDate { reload() }
     }
 
@@ -202,7 +210,7 @@ final class StorageDocument: OpenDocument {
         autosaver.cancel()
         retrier.cancel()
         guard isDirty else { return }
-        if changedOnDisk { return problem = .changedOnDisk }
+        if let choice { return problem = choice }
         // Replacing a file only takes a folder that can be written to.
         if FileManager.default.fileExists(atPath: url.path), !FileManager.default.isReadableFile(atPath: url.path) {
             return failed("The file can\u{2019}t be read.")
@@ -214,9 +222,11 @@ final class StorageDocument: OpenDocument {
                 savedText = storage.string
                 if encoding == .unknown { encoding = .utf8 }
             } else if url.pathExtension.lowercased() == "rtfd" {
+                try workspace.makeFolder(for: url)
                 try rtfdWrapper().write(to: url, options: .atomic, originalContentsURL: url)
             } else {
                 let data = try storage.data(from: range, documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf])
+                try workspace.makeFolder(for: url)
                 try data.write(to: url, options: .atomic)
             }
             saved()
@@ -254,8 +264,20 @@ final class StorageDocument: OpenDocument {
     }
 
     func takeDisk() {
-        // If it's gone, these edits are all there is.
-        if modificationDate(url) == nil { save() } else { reload() }
+        if modificationDate(url) != nil { reload() }
+        else if problem == .deletedOnDisk {
+            autosaver.cancel()
+            isDirty = false
+            problem = nil
+        // These edits are all there is.
+        } else { save() }
+    }
+
+    /// A text view stopped showing it. If that was the last, there'd be nowhere
+    /// left to choose, so nothing is lost.
+    func leftView() {
+        flush()
+        if problem == .deletedOnDisk, textViews.isEmpty { keepEdits() }
     }
 
     func move(to newURL: URL) { url = newURL }

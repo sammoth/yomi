@@ -190,9 +190,11 @@ final class SpellingTextView: NSTextView {
     func show(_ newDocument: StorageDocument?) {
         guard newDocument !== document else { return }
         breakUndoCoalescing()
-        if let document {
+        let old = document
+        defer { old?.leftView() }
+        if let old {
             setSelectedRange(NSRange(location: 0, length: 0))
-            document.storage.removeLayoutManager(ownLayoutManager)
+            old.storage.removeLayoutManager(ownLayoutManager)
         }
         document = newDocument
         guard let newDocument else { return }
