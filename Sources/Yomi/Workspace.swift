@@ -444,33 +444,48 @@ final class Workspace {
         rescan()
     }
 
-    /// Writes a file as it was in a commit, or before one that deleted it, and
-    /// says which version that is.
-    func restore(_ file: Comparison.File, at commit: String, from repository: GitRepository) throws -> GitRepository.Version {
-        let root = repository.notesRoot
-        let source = repository.contents(of: file.path, at: commit) != nil ? (file.path, commit) : (file.oldPath, file.old ?? commit)
-        func missing() -> Error {
+    /// A file as it was in a commit, read from git and ready to be written.
+    struct OldVersion: Sendable {
+        let version: GitRepository.Version
+        fileprivate enum Contents { case file(Data), package([String: Data]) }
+        fileprivate let contents: Contents
+
+        /// As of a commit, or before one that deleted it. Git takes its time.
+        init(of file: Comparison.File, at commit: String, in repository: GitRepository) throws {
+            let source = repository.contents(of: file.path, at: commit) != nil ? (file.path, commit) : (file.oldPath, file.old ?? commit)
+            func read(_ path: String) throws -> Data {
+                guard let data = repository.contents(of: path, at: source.1) else { throw Self.missing(file) }
+                return data
+            }
+            // A rich text note's package goes back whole, with its pictures.
+            let package = Comparison.shownPath(source.0)
+            version = try repository.version(of: package, at: source.1)
+            if package == source.0 {
+                contents = .file(try read(source.0))
+            } else {
+                var files: [String: Data] = [:]
+                for path in try repository.files(in: package, at: source.1) { files[String(path.dropFirst(package.count + 1))] = try read(path) }
+                guard files["TXT.rtf"] != nil else { throw Self.missing(file) }
+                contents = .package(files)
+            }
+        }
+
+        private static func missing(_ file: Comparison.File) -> Error {
             CocoaError(.fileReadNoSuchFile, userInfo: [NSLocalizedDescriptionKey: "That version of \u{201C}\(Comparison.shownPath(file.path))\u{201D} couldn\u{2019}t be read from git."])
         }
-        // A rich text note's package goes back whole, with its pictures.
-        let package = Comparison.shownPath(source.0)
-        let version = try repository.version(of: package, at: source.1)
-        let target = root.appendingPathComponent(Comparison.shownPath(file.target))
+    }
+
+    /// Writes it in place of what's there.
+    func restore(_ old: OldVersion, to target: URL) throws {
         try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if package != source.0 {
+        switch old.contents {
+        case .file(let data): try data.write(to: target, options: .atomic)
+        case .package(let files):
             let wrapper = FileWrapper(directoryWithFileWrappers: [:])
-            for path in try repository.files(in: package, at: source.1) {
-                guard let data = repository.contents(of: path, at: source.1) else { throw missing() }
-                wrapper.addRegularFile(withContents: data, preferredFilename: String(path.dropFirst(package.count + 1)))
-            }
-            guard wrapper.fileWrappers?["TXT.rtf"] != nil else { throw missing() }
+            for (name, data) in files { wrapper.addRegularFile(withContents: data, preferredFilename: name) }
             try wrapper.write(to: target, options: .atomic, originalContentsURL: nil)
-        } else {
-            guard let data = repository.contents(of: source.0, at: source.1) else { throw missing() }
-            try data.write(to: target, options: .atomic)
         }
         rescan()
-        return version
     }
 
     /// Moves (or copies, for files dragged in from elsewhere) into `folder`,

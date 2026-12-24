@@ -627,6 +627,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         let path = Comparison.shownPath(file.target)
         let target = repository.notesRoot.appendingPathComponent(path)
         performSaved { [weak self] files in
+            // Before looking at what's there now, as this can take a while.
+            let old = try await Task.detached(priority: .userInitiated) { try Workspace.OldVersion(of: file, at: commit, in: repository) }.value
             while true {
                 try await files.save([target])
                 let found = try await committer.commitBeforeReplacing(path)
@@ -639,8 +641,8 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
                 // and nobody was asked about it.
                 self.workspace.flushDocuments()
                 guard committer.isCurrent(found, for: target) else { continue }
-                let version = try self.workspace.restore(file, at: commit, from: repository)
-                return committer.commitRestored(path, to: version) { error in
+                try self.workspace.restore(old, to: target)
+                return committer.commitRestored(path, to: old.version) { error in
                     if let error { self.perform { throw error } }
                 }
             }
