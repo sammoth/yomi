@@ -908,9 +908,12 @@ enum MarkdownASTStyler {
     ) {
         attrs.append((range, [.spellingState: 0]))
         var urlString = ctx.ns.substring(with: urlRange)
-        if !urlString.contains("://") { urlString = "https://\(urlString)" }
+        let isPath = !urlString.contains("://")
+        if isPath { urlString = "https://\(urlString)" }
         let isActive = ctx.isActive(range)
-        if let url = URL(string: urlString) {
+        // `Meeting:%20plan.md` and `Plan%20[1].md` are no address as they are.
+        let escaped = isPath ? ctx.ns.substring(with: urlRange).addingPercentEncoding(withAllowedCharacters: .alphanumerics) : nil
+        if let url = URL(string: urlString) ?? escaped.flatMap({ URL(string: "https://\($0)") }) {
             if isActive {
                 attrs.append((textRange, [
                     .foregroundColor: ctx.theme.link.withAlphaComponent(ctx.config.link.activeLinkAlpha),

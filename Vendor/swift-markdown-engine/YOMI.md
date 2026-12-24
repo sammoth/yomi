@@ -32,6 +32,9 @@ Scroll bars can be the app's own: `ScrollersPolicy.makeScroller` in
 `MarkdownEditorConfiguration.swift`, used in `NativeTextViewWrapper.swift` and
 `WideTableOverlay.swift`.
 
+A link to a path that no URL can start with, such as `Meeting:%20plan.md`, is
+a link too: `MarkdownASTStyler.swift`, `styleLink`.
+
 ## Tests
 
     swift test --package-path Vendor/swift-markdown-engine

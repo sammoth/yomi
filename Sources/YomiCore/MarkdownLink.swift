@@ -74,11 +74,14 @@ public enum MarkdownLink {
     }
 
     /// Escapes only what would end or change the link, so other scripts
-    /// stay readable.
+    /// stay readable. A colon only where what's before it would be taken for
+    /// the start of a web address.
     static func escaped(_ path: String) -> String {
-        path.unicodeScalars.map { scalar in
-            scalar.value < 0x21 || "%()<>#?\\".unicodeScalars.contains(scalar) ? String(format: "%%%02X", scalar.value) : String(scalar)
+        let path = path.unicodeScalars.map { scalar in
+            scalar.value < 0x21 || "%()<>[]#?\\".unicodeScalars.contains(scalar) ? String(format: "%%%02X", scalar.value) : String(scalar)
         }.joined()
+        guard let colon = path.firstIndex(of: ":"), !path[..<colon].contains("/") else { return path }
+        return path.replacingCharacters(in: colon...colon, with: "%3A")
     }
 
     /// Where the link, image or code that `index` is inside ends: text put in

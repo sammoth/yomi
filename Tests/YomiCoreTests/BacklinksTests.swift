@@ -118,6 +118,7 @@ import Testing
         let library = LibrarySnapshot([home, folder("Work", ["Plan.md": "", "Only.md": "", "W.md": "[[Plan]]"])])
         let links = NoteLinks(snapshot: library, root: URL(fileURLWithPath: "/n/Home", isDirectory: true))
         func check(_ file: String, _ link: String) {
+            #expect(links.link(to: URL(fileURLWithPath: file), from: "") == link)
             #expect(links.target(of: String(link.dropFirst(2).dropLast(2)), from: "").flatMap { links.url(forID: $0.id)?.path } == file)
         }
         check("/n/Home/Work/Plan.md", "[[Plan]]")
@@ -132,6 +133,30 @@ import Testing
         }
         #expect(sources("/n/Home/Work/Plan.md") == ["A.md"])
         #expect(sources("/n/Work/Plan.md") == ["B.md", "W.md"])
+    }
+
+    @Test func namesWithColonsAndBrackets() {
+        let names = ["Meeting: plan.md", "Meeting:plan.md", "Plan [1].md", "Sub/A|B.md", "Sub [x]/Plan.md", "Sub/Budget [2].pdf"]
+        let library = LibrarySnapshot([folder(Dictionary(uniqueKeysWithValues: (names + ["Sub/A.md", "Plan.md"]).map { ($0, "") }))])
+        let links = NoteLinks(snapshot: library, root: URL(fileURLWithPath: "/n/Home", isDirectory: true))
+        func written(_ path: String, _ folder: String) -> String { links.link(to: URL(fileURLWithPath: "/n/Home/" + path), from: folder) }
+        #expect(written(names[0], "Sub") == "[[Meeting: plan]]")
+        #expect(written(names[2], "Sub") == "[Plan 1](../Plan%20%5B1%5D.md)")
+        #expect(written(names[2], "") == "[Plan 1](Plan%20%5B1%5D.md)")
+        #expect(written(names[4], "") == "[Plan](Sub%20%5Bx%5D/Plan.md)")
+        for path in names {
+            for folder in ["", "Sub"] {
+                let link = written(path, folder) as NSString
+                let found = link.hasPrefix("[[") ? links.target(of: link.substring(with: NSRange(location: 2, length: link.length - 4)), from: folder).flatMap { links.url(forID: $0.id) }
+                    : MarkdownLink.destination(after: link.range(of: "](").location, in: link).flatMap { links.url(forDestination: $0, from: folder) }
+                #expect(found?.path == "/n/Home/" + path, "\(link) from \(folder)")
+            }
+        }
+        for destination in ["Meeting:%20plan.md", "Meeting%3A%20plan.md#One", "Meeting: plan.md"] {
+            #expect(links.url(forDestination: destination, from: "")?.path == "/n/Home/Meeting: plan.md")
+        }
+        #expect(links.url(forDestination: "https://example.com/Plan.md", from: "") == nil)
+        #expect(links.url(forDestination: "mailto:a@example.com", from: "") == nil)
     }
 
     @Test func otherFilesAndFolders() {

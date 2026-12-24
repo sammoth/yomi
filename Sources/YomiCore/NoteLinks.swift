@@ -100,17 +100,40 @@ public struct NoteLinks: Sendable {
         return nil
     }
 
+    /// What to write for a link to a file, by its full path, in a note in
+    /// `folder`: `[[…]]` by its name if that finds it, else by its path. One
+    /// in another notes folder always has that folder's name.
+    public func link(to file: URL, from folder: String) -> String {
+        // A file just copied in isn't known yet.
+        let known = ids[file.path]
+        let root = rootPath.map { URL(fileURLWithPath: $0, isDirectory: true) }
+        let path = known ?? root.map { MarkdownLink.relativePath(of: file, from: $0) } ?? file.lastPathComponent
+        let isElsewhere = root.map { MarkdownLink.relativePath(of: file, from: $0).hasPrefix("../") } ?? false
+        let full = NoteKind(url: file) == .markdown ? (path as NSString).deletingPathExtension : path
+        let name = (full as NSString).lastPathComponent
+        let fits = (isElsewhere ? [full] : [name, full]).first { text in
+            // These would end the name.
+            guard !text.contains(where: { "[]|".contains($0) }) else { return false }
+            let found = id(for: text, from: folder)
+            return found == known || found == nil
+        }
+        if let fits { return "[[\(fits)]]" }
+        guard let root else { return "[[\(full)]]" }
+        return MarkdownLink.link(name, path: MarkdownLink.relativePath(of: file, from: root.appendingPathComponent(folder, isDirectory: true)), place: nil)
+    }
+
     /// In a table it's `[[name\|text]]`, and the `\` isn't the name's.
     static func withoutEscape(_ name: String) -> String { name.hasSuffix("\\") ? String(name.dropLast()) : name }
 
     /// The file that the path of `[text](path)` or `![text](path)` goes to,
     /// from a note in `folder`. Looked for beside the note, then from the
-    /// notes folder, then from all of them, with or without their name.
+    /// notes folder, then from all of them, with or without their name. A file
+    /// `Meeting: plan.md` is found too, though it starts like `mailto:`.
     public func url(forDestination destination: String, isImage: Bool = false, from folder: String) -> URL? {
-        guard let rootPath, !destination.hasPrefix("#"), !destination.hasPrefix("//"), !MarkdownLink.hasScheme(destination) else { return nil }
+        guard let rootPath, !destination.hasPrefix("#"), !destination.hasPrefix("//") else { return nil }
         let path = String(destination.prefix { $0 != "#" && $0 != "?" })
         let decoded = path.removingPercentEncoding ?? path
-        guard !decoded.isEmpty else { return nil }
+        guard !decoded.isEmpty, !path.contains("://") else { return nil }
         var places = decoded.hasPrefix("/") ? [decoded, rootPath + decoded] : [rootPath + "/" + folder + "/" + decoded, rootPath + "/" + decoded]
         for folder in folders where decoded.hasPrefix(folder.name + "/") { places.append(folder.path + decoded.dropFirst(folder.name.count)) }
         for folder in folders { places.append(folder.path + "/" + decoded) }

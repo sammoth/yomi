@@ -34,18 +34,8 @@ struct WorkspaceWikiLinkResolver: WikiLinkResolver {
     /// The file the path in `[text](path)` goes to.
     func target(ofDestination destination: String) -> URL? { links.url(forDestination: destination, from: noteFolder) }
 
-    /// `[[…]]` for a file, by its name if that finds it, else by its path.
-    /// One in another notes folder always has that folder's name.
-    func link(to file: URL, in root: URL?) -> String {
-        // A file just copied in isn't in the snapshot yet.
-        let path = links.id(forPath: NotesFolder.resolved(file).path) ?? root.map { MarkdownLink.relativePath(of: file, from: $0) } ?? file.lastPathComponent
-        let isElsewhere = root.map { MarkdownLink.relativePath(of: file, from: $0).hasPrefix("../") } ?? false
-        let isMarkdown = NoteKind(url: URL(fileURLWithPath: path)) == .markdown
-        let full = isMarkdown ? (path as NSString).deletingPathExtension : path
-        let name = (full as NSString).lastPathComponent
-        let found = links.id(for: name, from: noteFolder)
-        return !isElsewhere && (found == path || found == nil) ? "[[\(name)]]" : "[[\(full)]]"
-    }
+    /// What to write for a link to a file.
+    func link(to file: URL) -> String { links.link(to: NotesFolder.resolved(file), from: noteFolder) }
 
     /// Only ids this resolver issued map back to a name; anything else after
     /// a `|` (an alias, the width in `![[photo.png|200]]`) stays as typed.

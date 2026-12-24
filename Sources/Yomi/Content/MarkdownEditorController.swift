@@ -236,7 +236,7 @@ final class MarkdownEditorModel: ObservableObject, TextDocumentObserver {
     }
 
     func link(to file: URL) -> String {
-        links.link(to: file, in: root)
+        links.link(to: file)
     }
 
     private func rebuildConfiguration() {

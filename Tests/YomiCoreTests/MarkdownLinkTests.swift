@@ -12,9 +12,15 @@ import Testing
 
     @Test func escapesWhatWouldBreakTheLink() {
         let image = MarkdownLink.image(URL(fileURLWithPath: "/notes/Work/Shot [1] (100%) café.png"), from: folder)
-        #expect(image == "![Shot 1 (100%) café](Shot%20[1]%20%28100%25%29%20café.png)")
+        #expect(image == "![Shot 1 (100%) café](Shot%20%5B1%5D%20%28100%25%29%20café.png)")
         let path = String(image.dropFirst("![Shot 1 (100%) café](".count).dropLast())
         #expect(path.removingPercentEncoding == "Shot [1] (100%) café.png")
+    }
+
+    @Test func colonsArentTakenForAWebAddress() {
+        #expect(MarkdownLink.link("Meeting: plan", path: "Meeting: plan 9:30.md", place: nil) == "[Meeting: plan](Meeting%3A%20plan%209:30.md)")
+        #expect(MarkdownLink.link("Plan", path: "Sub/9:30.md", place: nil) == "[Plan](Sub/9:30.md)")
+        #expect(!MarkdownLink.hasScheme(MarkdownLink.escaped("Meeting:plan.md")))
     }
 
     @Test func findsTheLinkAroundAnIndex() {
