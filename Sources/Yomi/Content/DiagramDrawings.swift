@@ -123,6 +123,9 @@ final class DiagramDrawings {
         DispatchQueue.main.asyncAfter(deadline: .now() + 60, execute: work)
     }
 
+    /// For a test: ends the page's process, as macOS may.
+    func endPageProcess() { page?.endProcess() }
+
     // MARK: Drawing
 
     /// With when to try again, if it may be drawn then.

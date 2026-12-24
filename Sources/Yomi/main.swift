@@ -361,6 +361,13 @@ enum Snapshot {
     }
 }
 
+extension WKWebView {
+    /// As when macOS ends the page's process: WebKit's own way isn't reported.
+    func endProcess() {
+        if let process = value(forKey: "_webProcessIdentifier") as? pid_t, process > 0 { NSLog("Yomi do: ended page process \(process): \(kill(process, SIGKILL) == 0)") }
+    }
+}
+
 /// A titled window that stays where it's put, even off every screen.
 final class OffscreenWindow: NSWindow {
     /// The last one brought to the front.
@@ -400,7 +407,7 @@ final class OffscreenWindow: NSWindow {
 ///   detach [x,y]               the tab to a new window, or let go at a point on screen
 ///   movetab <n> <x>,<y>        the tab, dragged to window n and dropped there
 ///   query [/|~]<text>          in the search tab, as a regular expression or allowing typos (search too);
-///   innote, select <at>,<len>  ⌥⌘G, and what's selected for it; result <n> [cmd]  click its n-th link
+///   innote, select <at>,<len>|<text>  ⌥⌘G, and what's selected for it; result <n> [cmd]  click its n-th link
 ///   press <key>                such as cmd+opt+left, return, cmd+p
 ///   click <x>,<y>              what's at a point (from the top left), and a click there
 ///   finder|side <x>,<y>|<path> a file dropped at a point, from Finder or from the sidebar
@@ -408,6 +415,7 @@ final class OffscreenWindow: NSWindow {
 ///   transfer <path>|<folder>, newnote, link <path>|<link text>; `Name:path` is in that notes folder
 ///   write <path>|<text>, rename <path>|<name>, trash or delete <path>, search <query>, results
 ///   newdiagram, insertdiagram, doubleclick <x>,<y>, pageawake (so a diagram's page draws), pagejs <JavaScript without semicolons>, pagetyping
+///   typeopen <path>|<text>, pagecrash, drawcrash <Mermaid>  a note opened right after typing; the end of the pages' processes
 ///   sidebar list|tree, tree [open|close|closeall <path>, scroll <y>]  the rows of the folder tree
 ///   wait, log
 @MainActor
@@ -541,6 +549,10 @@ struct PaneScript {
             textView.setSelectedRange(NSRange(location: min(Lines.start(of: numbers[0], in: text) + numbers[1], text.length), length: 0))
             textView.scrollRangeToVisible(textView.selectedRange())
         case "type": (window.firstResponder as? NSTextInputClient)?.insertText(argument, replacementRange: NSRange(location: NSNotFound, length: 0))
+        case "typeopen":
+            // <path>|<text>: typed in this note, and that one opened before the editor has passed it on.
+            (window.firstResponder as? NSTextInputClient)?.insertText(pair[1], replacementRange: NSRange(location: NSNotFound, length: 0))
+            controller.open(url(pair[0]))
         case "typeslowly":
             // <text>, a character every 50 ms, each to whatever has the keyboard's focus then.
             for (i, character) in argument.enumerated() {
@@ -767,6 +779,17 @@ struct PaneScript {
                 NSLog("%@", "Yomi do: page \(name) \(item.state == .on)")
             }
         // Runs in the tab's web page, and logs what it returns.
+        case "pagecrash":
+            func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
+            views(controller.panes.view).compactMap { $0 as? WKWebView }.forEach { $0.endProcess() }
+        case "drawcrash":
+            // <Mermaid, with \n for line breaks>: drawn, and the page's process ended while at it.
+            let code = argument.replacingOccurrences(of: "\\n", with: "\n")
+            _ = DiagramDrawings.shared.drawing(of: code)
+            DiagramDrawings.shared.endPageProcess()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+                MainActor.assumeIsolated { NSLog("Yomi do: drew \(DiagramDrawings.shared.drawing(of: code).map { "\($0)" } ?? "nothing yet")") }
+            }
         case "pagejs":
             func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
             guard let page = controller.content.current.flatMap({ views($0.view).lazy.compactMap { $0 as? WKWebView }.first }) else { return }
@@ -790,8 +813,13 @@ struct PaneScript {
             perform("press", "shift+cmd+n")
         case "link": NSLog("Yomi do: \((controller.content.current as? MarkdownEditorController).map { "\($0.model.link(to: url(pair[0]))) → \($0.model.target(ofLink: pair[1])?.url.path ?? "nothing")" } ?? "no note")")
         case "select":
-            // Text, the last place that has it.
-            if let textView { textView.setSelectedRange((textView.string as NSString).range(of: argument, options: .backwards)) }
+            // <at>,<len>, or text: the last place that has it.
+            guard let textView else { break }
+            let numbers = argument.split(separator: ",", omittingEmptySubsequences: false).map { Int($0) }
+            if numbers.count == 2, let at = numbers[0], let length = numbers[1] {
+                let all = NSRange(location: 0, length: (textView.string as NSString).length)
+                textView.setSelectedRange(NSIntersectionRange(NSRange(location: at, length: length), all))
+            } else { textView.setSelectedRange((textView.string as NSString).range(of: argument, options: .backwards)) }
         case "copylink", "copyquote":
             // With its shortcut, but not to the user's clipboard.
             Passage.pasteboard = NSPasteboard(name: .init("yomi-test-copy-\(getpid())"))
@@ -833,9 +861,6 @@ struct PaneScript {
             let mode: SearchQuery.Mode = argument.hasPrefix("/") ? .regex : argument.hasPrefix("~") ? .fuzzy : .words
             controller.content.search?.search(.init(mode == .words ? argument : String(argument.dropFirst()), mode: mode, note: controller.content.search?.query.note, folder: controller.content.search?.query.folder))
         case "innote": controller.searchInNote(nil)
-        case "select":
-            let numbers = argument.split(separator: ",").compactMap { Int($0) }
-            textView?.setSelectedRange(NSRange(location: numbers[0], length: numbers[1]))
         case "result":
             let words = argument.split(separator: " ")
             if let search = controller.content.search, let n = Int(words[0]), search.targets.indices.contains(n) {
