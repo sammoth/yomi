@@ -68,7 +68,8 @@ public enum NoteSearch {
             if !found.isEmpty {
                 count += found.count
                 if lines.count < maxLines { lines.append(index) }
-                let plain = NoteText.plainText(ofLine: line)
+                // Only until there's a snippet: it takes a while.
+                lazy var plain = NoteText.plainText(ofLine: line)
                 if isLooking, pattern.matches([line]) {
                     isTogether = true
                     if plain != entry.title, pattern.matches([plain]) {
@@ -77,10 +78,11 @@ public enum NoteSearch {
                     }
                 }
                 // Prefer a line other than the title, which the row already shows.
-                if snippet == nil, !pattern.ranges(in: plain).isEmpty {
+                if snippet != nil { return count <= 10_000 }
+                if !pattern.ranges(in: plain).isEmpty {
                     if plain == entry.title { fallbackSnippet = fallbackSnippet ?? plain }
                     else { snippet = trimmed(plain, around: pattern) }
-                } else if snippet == nil, fallbackSnippet == nil, pattern.hasRegex {
+                } else if fallbackSnippet == nil, pattern.hasRegex {
                     // It's about the markup, `^- ` say.
                     fallbackSnippet = line.trimmingCharacters(in: .whitespaces)
                 }
@@ -100,16 +102,17 @@ public enum NoteSearch {
     }
 
     /// Cuts the start of a long line so the first match is near the front.
+    /// What's far past it goes too: a line can be an embedded picture.
     static func trimmed(_ line: String, around pattern: SearchPattern, lead: Int = 30) -> String {
-        guard let first = pattern.ranges(in: line, limit: 20).first else { return line }
         let ns = line as NSString
-        guard first.location > lead else { return line }
-        var start = first.location - lead
-        // Start at a word boundary.
-        while start < first.location, let scalar = UnicodeScalar(ns.character(at: start)),
-              !CharacterSet.whitespaces.contains(scalar) {
-            start += 1
-        }
-        return "…" + ns.substring(from: start).trimmingCharacters(in: .whitespaces)
+        guard let first = pattern.ranges(in: line, limit: 20).first else { return ns.length > maxSnippet ? ns.substring(to: SearchExcerpt.end(near: maxSnippet, in: ns)) + "…" : line }
+        let start = first.location > lead ? SearchExcerpt.start(near: first.location - lead, in: ns, forwardTo: first.location) : 0
+        let end = SearchExcerpt.end(near: first.upperBound + maxSnippet, in: ns)
+        if start == 0, end == ns.length { return line }
+        let part = ns.substring(with: NSRange(location: start, length: end - start))
+        return (start > 0 ? "…" + part.trimmingCharacters(in: .whitespaces) : part) + (end < ns.length ? "…" : "")
     }
+
+    /// More than is shown anywhere.
+    private static let maxSnippet = 1000
 }

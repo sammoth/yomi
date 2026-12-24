@@ -161,8 +161,7 @@ public struct SearchExcerpt: Sendable, Equatable {
         var out = line
         let matches = line.isMatch ? pattern.ranges(in: line.text, limit: 20) : []
         guard !matches.isEmpty else {
-            var end = contextLength
-            while end < ns.length, !isSpace(ns.character(at: end)) { end += 1 }
+            let end = end(near: contextLength, in: ns)
             out.text = ns.substring(to: end).trimmingCharacters(in: .whitespaces)
             out.trimmedEnd = end < ns.length
             return out
@@ -171,10 +170,8 @@ public struct SearchExcerpt: Sendable, Equatable {
         // windows merge.
         var windows: [NSRange] = []
         for match in matches {
-            var start = max(0, match.location - window)
-            var end = min(ns.length, match.upperBound + window)
-            while start > 0, !isSpace(ns.character(at: start - 1)) { start -= 1 }
-            while end < ns.length, !isSpace(ns.character(at: end)) { end += 1 }
+            let start = start(near: max(0, match.location - window), in: ns)
+            let end = end(near: match.upperBound + window, in: ns)
             if let last = windows.last, start <= last.upperBound {
                 windows[windows.count - 1] = NSRange(location: last.location, length: max(last.upperBound, end) - last.location)
             } else {
@@ -191,6 +188,34 @@ public struct SearchExcerpt: Sendable, Equatable {
     /// context line.
     static let window = 90
     static let contextLength = 160
+
+    /// The longest rest of a word that's kept whole. Some lines have no spaces
+    /// at all: Japanese, or a picture in the text.
+    private static let longestWord = 40
+
+    /// Where to cut a line's end off: after the word there, if it's not long.
+    static func end(near index: Int, in line: NSString) -> Int {
+        guard index < line.length else { return line.length }
+        var end = index
+        while end < line.length, end - index <= longestWord, !isSpace(line.character(at: end)) { end += 1 }
+        if end == line.length || isSpace(line.character(at: end)) { return end }
+        return line.rangeOfComposedCharacterSequence(at: index).location
+    }
+
+    /// Where to cut its start off: before the word there, or after it if
+    /// that's no further than `limit`.
+    static func start(near index: Int, in line: NSString, forwardTo limit: Int? = nil) -> Int {
+        guard index > 0 else { return 0 }
+        var start = index
+        if let limit {
+            while start < limit, !isSpace(line.character(at: start)) { start += 1 }
+            if start < limit { return start }
+        } else {
+            while start > 0, index - start <= longestWord, !isSpace(line.character(at: start - 1)) { start -= 1 }
+            if start == 0 || isSpace(line.character(at: start - 1)) { return start }
+        }
+        return line.rangeOfComposedCharacterSequence(at: index).location
+    }
 
     private static func isSpace(_ c: unichar) -> Bool {
         c == 32 || c == 9

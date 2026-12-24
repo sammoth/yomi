@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import YomiCore
 
@@ -60,5 +61,17 @@ import Testing
         #expect(context.text.hasPrefix("ctx0 ctx1"))
         #expect(context.trimmedEnd && !context.trimmedStart)
         #expect(context.text.count <= SearchExcerpt.contextLength + 10)
+    }
+
+    @Test func linesWithoutSpacesAreCutToo() {
+        let filler = String(repeating: "\u{732B}\u{1F469}\u{200D}\u{1F4BB}\u{304C}", count: 2_000)
+        let text = filler + "needle" + filler + "\n" + filler
+        let lines = SearchExcerpt.make(text: text, matchLines: [0], pattern: .init("needle"), markdown: false).groups[0].lines
+        #expect(lines[0].text.contains("needle") && lines[0].trimmedStart && lines[0].trimmedEnd)
+        #expect(lines[1].trimmedEnd && filler.hasPrefix(lines[1].text))
+        for line in lines { #expect(line.text.utf16.count < 400 && line.text.utf16.count > 100 && !line.text.contains("\u{FFFD}")) }
+        let entry = NoteEntry(url: URL(filePath: "/n/a.md"), relativePath: "a.md", kind: .markdown, modified: .now, size: 0, title: "a", preview: "")
+        let snippet = NoteSearch.search(.init("needle"), in: entry, text: text)?.snippet ?? ""
+        #expect(snippet.contains("needle") && snippet.hasPrefix("\u{2026}") && snippet.utf16.count < 1_200)
     }
 }
