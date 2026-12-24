@@ -139,4 +139,20 @@ import Testing
         #expect(RichTextMarkdown.markdown(from: read) == "# Title\n\nSome <plain> and **bold** and [link](https://x.y).\n\n- one\n- two")
         #expect(RichTextMarkdown.markdown(from: NSAttributedString(string: "a\nb", attributes: [.font: font(12)])) == nil)
     }
+
+    @Test func longTextIsQuick() {
+        let words = String(repeating: "word and from other ", count: 10_000)
+        let texts: [(String, CopiedText.Kind)] = [
+            (words, .text), ("Select " + words, .text), ("select " + words + ";", .code("sql")),
+            ("let key = \"" + String(repeating: "0f3a", count: 50_000) + "\"\nlet other = f(key)\nreturn other;", .code(nil)),
+            ("<a>" + String(repeating: "<b c=\"d\">e</b>", count: 10_000) + "</a>", .code("html")),
+        ]
+        let clock = ContinuousClock()
+        for (text, kind) in texts {
+            var found: CopiedText.Kind?
+            let time = clock.measure { found = CopiedText.kind(of: text); _ = CopiedText.name(for: CopiedText.markdown(text)) }
+            if case .code(nil) = kind { if case .code = found {} else { Issue.record("\(found as Any)") } } else { #expect(found == kind) }
+            #expect(time < .seconds(5), "\(text.prefix(20)) took \(time)")
+        }
+    }
 }

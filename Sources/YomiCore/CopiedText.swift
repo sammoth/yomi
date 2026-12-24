@@ -62,11 +62,18 @@ public enum CopiedText {
         // It has code blocks: it's markdown.
         if matches(#"(?m)^ {0,3}(```|~~~)"#, trimmed) { return .text }
         // Enough to tell by.
-        let lines = trimmed.split(maxSplits: 400, omittingEmptySubsequences: false, whereSeparator: \.isNewline).prefix(400).map(String.init)
-            .filter { !$0.allSatisfy(\.isWhitespace) }
+        let lines = trimmed.split(maxSplits: 400, omittingEmptySubsequences: false, whereSeparator: \.isNewline).prefix(400)
+            .filter { !$0.allSatisfy(\.isWhitespace) }.map(ends(of:))
         if let language = document(trimmed, lines) { return .code(language) }
         if isLog(lines) { return .log }
         return isCode(lines) ? .code(language(of: lines)) : .text
+    }
+
+    /// A long line without its middle: many of the patterns take four times as
+    /// long for twice the length.
+    private static func ends(of line: Substring) -> String {
+        let start = line.prefix(400), rest = line[start.endIndex...]
+        return String(start) + (rest.utf8.count > 400 ? rest.suffix(100) : rest)
     }
 
     /// The kinds of file that are clear from their start or as a whole.
@@ -79,11 +86,11 @@ public enum CopiedText {
         if matches(#"^(diff --git |Index: \S+\n=+)|(?m)^--- .*\n\+\+\+ .*\n@@ -\d"#, text) || matches(#"^@@ -\d+(,\d+)? \+\d+(,\d+)? @@"#, text) { return "diff" }
         if matches(#"(?i)^<(!doctype html|html[\s>])"#, text) { return "html" }
         if text.hasPrefix("<?xml") { return "xml" }
-        if matches(#"^<[A-Za-z][\w:-]*(\s[^<>]*)?/?>"#, text), matches(#"(</[\w:-]+>|/>)$"#, text), share(lines, #"</?[A-Za-z][^<>]*>"#) >= 0.5 {
+        if matches(#"^<[A-Za-z][\w:-]*(\s[^<>]*)?/?>"#, text), matches(#"(</[\w:-]+>|/>)$"#, String(text.suffix(200))), share(lines, #"</?[A-Za-z][^<>]*>"#) >= 0.5 {
             return matches(#"(?i)</?(div|span|p|a|ul|li|table|td|h[1-6]|head|body|script|style|img|input|button|form|section|nav)[\s>/]"#, text) ? "html" : "xml"
         }
         if matches(#"^(SELECT\s[\s\S]+\sFROM\s|INSERT INTO\s|UPDATE\s\S+\sSET\s|DELETE FROM\s|CREATE (OR REPLACE |UNIQUE |TEMP(ORARY)? )*(TABLE|INDEX|VIEW|FUNCTION)\s|ALTER TABLE\s|DROP TABLE\s|WITH\s+\w+\s+AS\s*\()"#, text)
-            || matches(#"(?i)^(select\s[\s\S]+\sfrom\s|insert into\s|update\s\S+\sset\s|delete from\s|create table\s)[\s\S]*;$"#, text) { return "sql" }
+            || text.hasSuffix(";") && matches(#"(?i)^(select\s[\s\S]+\sfrom\s|insert into\s|update\s\S+\sset\s|delete from\s|create table\s)"#, text) { return "sql" }
         // `key: value` alone could be anything.
         if share(lines, #"^\s*(- )?[a-z_][\w.-]*:(\s|$)|^\s*- \S|^\s*#|^---$"#) == 1, count(lines, #"^\s*[a-z_][\w.-]*:\s*$"#) >= 1,
            count(lines, #"^\s+(- )?[a-z_][\w.-]*:(\s|$)"#) >= 2 { return "yaml" }
