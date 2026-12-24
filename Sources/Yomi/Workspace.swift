@@ -389,11 +389,8 @@ final class Workspace {
         }
         let target = url.deletingLastPathComponent().appendingPathComponent(name)
         if target.path == url.path { return url }
-        // A case-only rename on a case-insensitive volume: go via a temporary name.
         if target.path.lowercased() == url.path.lowercased() {
-            let temp = url.deletingLastPathComponent().appendingPathComponent(".yomi-rename-\(UUID().uuidString)")
-            try FileManager.default.moveItem(at: url, to: temp)
-            try FileManager.default.moveItem(at: temp, to: target)
+            try CaseRename.rename(url, to: target)
         } else {
             guard !FileManager.default.fileExists(atPath: target.path) else {
                 throw CocoaError(.fileWriteFileExists, userInfo: [NSFilePathErrorKey: target.path])
