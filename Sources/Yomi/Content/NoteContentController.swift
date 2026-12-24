@@ -5,6 +5,8 @@ import YomiCore
 @MainActor
 protocol NoteContentController: NSViewController {
     var fileURL: URL? { get }
+    /// The file's document, if it can be edited here.
+    var openDocument: (any OpenDocument)? { get }
     /// Shows `url` (file viewers; the pane has already laid the view out).
     func load(_ url: URL)
     /// Write any pending edits now (switching notes, deactivating, quitting).
@@ -36,6 +38,7 @@ protocol NoteContentController: NSViewController {
 }
 
 extension NoteContentController {
+    var openDocument: (any OpenDocument)? { nil }
     func load(_ url: URL) {}
     func reveal(line: Int?, pattern: SearchPattern, scroll: Bool) {}
     var caret: TextCaret? { nil }
@@ -83,12 +86,6 @@ struct TextCaret: Equatable {
         }
         return start + offset
     }
-}
-
-/// UTF-8 read with a Latin-1 fallback, like the scanner.
-func readText(_ url: URL) -> String? {
-    guard let data = try? Data(contentsOf: url) else { return nil }
-    return String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1)
 }
 
 func pin(_ child: NSView, to parent: NSView) {

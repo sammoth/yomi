@@ -16,6 +16,7 @@ final class RichTextController: NSViewController, NoteContentController, NSTextV
     private let formattingBar = FormattingBar()
 
     var fileURL: URL? { textView?.document?.url }
+    var openDocument: (any OpenDocument)? { textView?.document }
 
     init(workspace: Workspace) {
         self.workspace = workspace
@@ -69,7 +70,6 @@ final class RichTextController: NSViewController, NoteContentController, NSTextV
         let document = workspace.storageDocuments.document(for: url)
         textView.show(document)
         if document.storage.length == 0 { textView.typingAttributes = StorageDocument.emptyRichAttributes }
-        textView.isEditable = document.isEditable
         // Word and other read-only formats get no formatting bar.
         formattingBar.isHidden = !document.isEditable
         formattingBar.refresh()
@@ -82,6 +82,7 @@ final class RichTextController: NSViewController, NoteContentController, NSTextV
 
     func fileMayHaveChanged() {
         textView.document?.fileMayHaveChanged()
+        formattingBar.isHidden = textView.document?.isEditable != true
         formattingBar.refresh()
     }
 

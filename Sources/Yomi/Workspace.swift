@@ -23,7 +23,7 @@ final class Workspace {
 
     /// The notes being edited, shared by every tab and pane showing them.
     private(set) lazy var textDocuments = DocumentStore { [unowned self] url in
-        TextDocument(url: url, read: readText, write: { try self.write($0, to: $1) })
+        TextDocument(url: url, write: { try self.write($0, as: $1, to: $2) })
     }
     private(set) lazy var storageDocuments = DocumentStore { [unowned self] url in
         StorageDocument(url: url, workspace: self)
@@ -33,6 +33,12 @@ final class Workspace {
     func flushDocuments() {
         textDocuments.flushAll()
         storageDocuments.flushAll()
+    }
+
+    /// Notes with edits that couldn't be saved, or wait for the user to choose.
+    var unsavedDocuments: [any OpenDocument] {
+        flushDocuments()
+        return (textDocuments.openDocuments as [any OpenDocument] + storageDocuments.openDocuments).filter(\.isDirty)
     }
 
     /// Shows what's on disk now in every open note without unsaved edits.
@@ -299,8 +305,8 @@ final class Workspace {
 
     /// Atomic write of a note's text. The watcher will report it; views
     /// compare text, so the app's own writes don't cause reloads.
-    func write(_ text: String, to url: URL) throws {
-        try text.write(to: url, atomically: true, encoding: .utf8)
+    func write(_ text: String, as encoding: TextFile.Encoding = .utf8, to url: URL) throws {
+        try TextFile.data(text, as: encoding).write(to: url, options: .atomic)
     }
 
     /// The kinds of note Yomi creates: the editable ones.

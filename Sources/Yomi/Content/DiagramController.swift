@@ -21,6 +21,7 @@ final class DiagramController: NSViewController, NoteContentController, TextDocu
     private var readyCallbacks: [@MainActor () -> Void] = []
 
     var fileURL: URL? { document?.url }
+    var openDocument: (any OpenDocument)? { document }
 
     /// What the page was given to edit: a file, or a diagram in one.
     private final class Shown {
@@ -267,6 +268,11 @@ final class DiagramController: NSViewController, NoteContentController, TextDocu
 
     private func edit(_ shown: Shown, to code: String, isCurrent: Bool) {
         let document = shown.document
+        if document.problem?.preventsEditing == true {
+            // The page can't be told not to edit, only to go back.
+            if isCurrent { send(isAnother: false) }
+            return
+        }
         var text = code
         if let old = shown.block {
             // Nobody kept it up to date if another file is shown by now.

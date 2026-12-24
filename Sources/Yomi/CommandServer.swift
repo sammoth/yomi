@@ -135,7 +135,7 @@ final class CommandServer {
         if place != nil || line != nil {
             guard [.markdown, .plainText, .richText].contains(kind) else { throw CommandProblem("Yomi can\u{2019}t go to a place in \(self.address(of: url)).") }
             workspace.flushDocuments()
-            let text = (kind == .richText ? workspace.snapshot?.texts[url.path] : readText(url)) ?? ""
+            let text = (kind == .richText ? workspace.snapshot?.texts[url.path] : TextFile.text(of: url)) ?? ""
             if let place {
                 guard let found = place.line(in: text, isMarkdown: kind == .markdown) else { throw CommandProblem("\(Self.name(of: place)) isn\u{2019}t in \(self.address(of: url)).") }
                 line = found

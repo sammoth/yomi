@@ -717,6 +717,10 @@ struct PaneScript {
             if done { view?.concludeDragOperation(drag) } else { view?.draggingExited(drag) }
             if view?.responds(to: #selector(NSDraggingDestination.draggingEnded(_:))) == true { view?.draggingEnded(drag) }
             NSLog("Yomi do: over \(view.map { String(describing: type(of: $0)) } ?? "nothing") operation=\(operation.rawValue) done=\(done)")
+        case "notice": // The title of its button to click, if any.
+            let notices = window.contentView!.descendants(of: DocumentNotice.self)
+            NSLog("Yomi do: notices \(notices.map(\.problem))")
+            notices.flatMap { $0.descendants(of: NSButton.self) }.first { $0.title == argument }?.performClick(nil)
         case "write": try? pair[1].write(to: url(pair[0]), atomically: true, encoding: .utf8); controller.workspace.rescan()
         case "delete": try? FileManager.default.removeItem(at: url(argument)); controller.workspace.rescan()
         case "rename": controller.rename(url(pair[0]), to: pair[1])
@@ -945,4 +949,10 @@ private final class FakeDrag: NSObject, NSDraggingInfo {
     func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions, for view: NSView?, classes: [AnyClass],
                                 searchOptions: [NSPasteboard.ReadingOptionKey: Any],
                                 using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
+}
+
+private extension NSView {
+    func descendants<T: NSView>(of type: T.Type) -> [T] {
+        subviews.flatMap { ($0 as? T).map { [$0] } ?? [] + $0.descendants(of: type) }
+    }
 }

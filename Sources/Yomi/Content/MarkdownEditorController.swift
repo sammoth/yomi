@@ -62,7 +62,8 @@ final class MarkdownEditorModel: ObservableObject, TextDocumentObserver {
     }
     let linkEnds = HiddenLinkEnds()
     /// The note, shared with other tabs showing it.
-    private var document: TextDocument?
+    private(set) var document: TextDocument?
+    @Published private(set) var isEditable = true
     private var isTakingDocumentText = false
     /// Runs the text's replacement when the note changed elsewhere (another
     /// tab, or on disk); the controller keeps the caret and scroll position.
@@ -103,6 +104,7 @@ final class MarkdownEditorModel: ObservableObject, TextDocumentObserver {
     init(workspace: Workspace) {
         self.workspace = workspace
         viewIdentity = identity()
+        NotificationCenter.default.addObserver(self, selector: #selector(documentProblemDidChange), name: DocumentProblem.didChange, object: nil)
         // Before the view exists: the engine reads some settings only then.
         rebuildConfiguration()
     }
@@ -115,6 +117,7 @@ final class MarkdownEditorModel: ObservableObject, TextDocumentObserver {
             diagrams.awaited.codes = []
             diagrams.awaited.files = [:]
             next.addObserver(self)
+            documentProblemDidChange()
         }
         rebuildConfiguration()
         documentId = url.path
@@ -127,6 +130,11 @@ final class MarkdownEditorModel: ObservableObject, TextDocumentObserver {
         // Once this tab's own editor is gone.
         let key = editorKey
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MainActor.assumeIsolated { Self.freeKeys.append(key) } }
+    }
+
+    @objc private func documentProblemDidChange() {
+        let isEditable = document?.problem?.preventsEditing != true
+        if isEditable != self.isEditable { self.isEditable = isEditable }
     }
 
     private func takeDocumentText() {
@@ -333,6 +341,7 @@ struct MarkdownEditorView: View {
             fontSize: model.fontSize,
             documentId: model.documentId,
             parkingKey: "\(model.editorKey)-\(model.viewIdentity)",
+            isEditable: model.isEditable,
             fileDrop: model.fileDrop,
             onLinkClick: { link in model.onOpenLink?(link, .currentTab, nil) },
             onBuildContextMenu: { menu, _ in
@@ -351,6 +360,7 @@ struct MarkdownEditorView: View {
 @MainActor
 final class MarkdownEditorController: NSViewController, NoteContentController {
     let model: MarkdownEditorModel
+    var openDocument: (any OpenDocument)? { model.document }
 
     init(workspace: Workspace) {
         PathLinks.start()

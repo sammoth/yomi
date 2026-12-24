@@ -9,6 +9,38 @@ public protocol OpenDocument: AnyObject {
     func fileMayHaveChanged()
     /// The file moved on disk: save there from now on.
     func move(to url: URL)
+
+    var url: URL { get }
+    /// What the user has to know, or decide.
+    var problem: DocumentProblem? { get }
+    /// There are edits that aren't on disk. Such a document stays, also when
+    /// nothing shows it any more.
+    var isDirty: Bool { get }
+    /// Tries again to read or save it.
+    func tryAgain()
+    /// After `unknownEncoding`: edit it, and save it as UTF-8.
+    func editAnyway()
+    /// After `changedOnDisk`: which one to keep.
+    func keepEdits()
+    func takeDisk()
+}
+
+public enum DocumentProblem: Equatable, Sendable {
+    /// Saving would replace what can't be seen, so it can't be edited.
+    case unreadable
+    /// Saving would keep what was misread, so it can't be edited unless the
+    /// user says so.
+    case unknownEncoding
+    /// Saving failed, with why. It's tried again.
+    case unsaved(String)
+    /// Something else changed it since the first unsaved edit. Nothing is
+    /// saved until the user has chosen.
+    case changedOnDisk
+
+    public var preventsEditing: Bool { self == .unreadable || self == .unknownEncoding }
+
+    /// Posted by a document when its problem changes.
+    public static let didChange = Notification.Name("YomiDocumentProblemDidChange")
 }
 
 /// The open documents of one kind: the same one for every view asking for a

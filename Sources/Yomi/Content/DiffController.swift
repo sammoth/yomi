@@ -410,7 +410,7 @@ final class DiffController: NSViewController, NoteContentController, WKNavigatio
             default: return section(.other(old: old?.count, new: new?.count))
             }
         }
-        func plain(_ data: Data) -> String? { String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) }
+        func plain(_ data: Data) -> String? { TextFile(data).text }
         switch NoteKind(url: URL(fileURLWithPath: Comparison.shownPath(file.path))) {
         case .markdown: return compare(isMarkdown: true, isProse: true, plain)
         case .plainText, .html, .diagram: return compare(plain)

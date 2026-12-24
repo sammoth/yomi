@@ -20,20 +20,39 @@ public final class TextDocument: OpenDocument {
 
     private struct WeakObserver { weak var value: TextDocumentObserver? }
     private var observers: [WeakObserver] = []
-    private let read: (URL) -> String?
-    private let write: (String, URL) throws -> Void
+    private var encoding = TextFile.Encoding.utf8
+    /// The user is fine with one that's `unknown`.
+    private var editsAnyway = false
+    private let read: (URL) -> TextFile.Contents
+    private let write: (String, TextFile.Encoding, URL) throws -> Void
     private lazy var autosaver = Autosaver(delay: autosaveDelay) { [weak self] in self?.save() }
     private let autosaveDelay: TimeInterval
+    private lazy var retrier = Autosaver(delay: 5) { [weak self] in self?.save() }
+
+    public private(set) var problem: DocumentProblem? {
+        didSet {
+            // The edits are nowhere else.
+            kept = isDirty && problem != nil ? self : nil
+            if problem != oldValue { NotificationCenter.default.post(name: DocumentProblem.didChange, object: self) }
+        }
+    }
+    private var kept: TextDocument?
 
     public init(url: URL, autosaveDelay: TimeInterval = 1,
-                read: @escaping (URL) -> String?, write: @escaping (String, URL) throws -> Void) {
+                read: @escaping (URL) -> TextFile.Contents = TextFile.read,
+                write: @escaping (String, TextFile.Encoding, URL) throws -> Void) {
         self.url = url
         self.autosaveDelay = autosaveDelay
         self.read = read
         self.write = write
-        let contents = read(url) ?? ""
-        text = contents
-        savedText = contents
+        (text, savedText) = ("", "")
+        switch read(url) {
+        case .text(let file):
+            (text, savedText, encoding) = (file.text, file.text, file.encoding)
+            if encoding == .unknown { problem = .unknownEncoding }
+        case .missing: break
+        case .unreadable: problem = .unreadable
+        }
     }
 
     public var isDirty: Bool { text != savedText }
@@ -55,7 +74,7 @@ public final class TextDocument: OpenDocument {
 
     /// An editor changed the text: tell the others and save shortly.
     public func edit(_ newText: String, from editor: TextDocumentObserver?) {
-        guard newText != text else { return }
+        guard newText != text, problem?.preventsEditing != true else { return }
         let old = text
         text = newText
         autosaver.schedule()
@@ -72,29 +91,87 @@ public final class TextDocument: OpenDocument {
 
     private func save() {
         autosaver.cancel()
-        guard isDirty else { return }
+        retrier.cancel()
+        guard isDirty else {
+            // The edits were undone: there's nothing to save or to choose.
+            if let problem, !problem.preventsEditing { fileMayHaveChanged() }
+            return
+        }
+        switch read(url) {
+        case .text(let disk) where disk.text != savedText && disk.text != text:
+            problem = .changedOnDisk
+            return
+        case .unreadable:
+            failed("The file can\u{2019}t be read.")
+            return
+        case .text, .missing: break
+        }
         do {
-            try write(text, url)
+            try write(text, encoding, url)
             savedText = text
+            if encoding == .unknown { encoding = .utf8 }
+            problem = nil
         } catch {
             NSLog("Yomi: saving \(url.path) failed: \(error)")
+            failed(error.localizedDescription)
         }
+    }
+
+    private func failed(_ reason: String) {
+        problem = .unsaved(reason)
+        retrier.schedule()
     }
 
     /// Save now if there's anything to save.
     public func flush() { save() }
 
-    /// The file may have changed on disk. Unsaved edits win; otherwise every
-    /// editor takes the new text. Disk contents equal to the text (the app's
-    /// own save) change nothing.
+    /// The file may have changed on disk. If there are unsaved edits, the user
+    /// is to choose; otherwise every editor takes the new text. Disk contents
+    /// equal to the text (the app's own save) change nothing.
     public func fileMayHaveChanged() {
-        guard let disk = read(url) else { return }
-        if disk == text { savedText = disk; return }
-        guard !isDirty else { return }
+        let disk: TextFile
+        switch read(url) {
+        case .text(let file): disk = file
+        case .missing: return
+        case .unreadable:
+            if !isDirty { problem = .unreadable }
+            return
+        }
+        if isDirty, disk.text != text {
+            if disk.text != savedText { problem = .changedOnDisk }
+            // It was changed back.
+            else if problem == .changedOnDisk { save() }
+            return
+        }
+        take(disk)
+    }
+
+    private func take(_ disk: TextFile) {
         let old = text
-        savedText = disk
-        text = disk
+        (text, savedText, encoding) = (disk.text, disk.text, disk.encoding)
+        problem = encoding == .unknown && !editsAnyway ? .unknownEncoding : nil
         notify(from: old, except: nil)
+    }
+
+    // MARK: Problems
+
+    public func tryAgain() { if isDirty { save() } else { fileMayHaveChanged() } }
+
+    public func editAnyway() {
+        editsAnyway = true
+        if problem == .unknownEncoding { problem = nil }
+    }
+
+    public func keepEdits() {
+        if case .text(let disk) = read(url) { savedText = disk.text }
+        save()
+        // They may be the same by now.
+        if !isDirty { problem = nil }
+    }
+
+    public func takeDisk() {
+        // If it's gone, these edits are all there is.
+        if case .text(let disk) = read(url) { take(disk) } else { save() }
     }
 
     public func move(to newURL: URL) { url = newURL }

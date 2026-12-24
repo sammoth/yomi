@@ -98,20 +98,20 @@ public final class FolderScanner: @unchecked Sendable {
 
         switch kind {
         case .markdown:
-            text = readString(url)
+            text = TextFile.text(of: url)
             summary = NoteText.summarizeMarkdown(text ?? "", fallbackTitle: stem)
         case .plainText:
-            text = readString(url)
+            text = TextFile.text(of: url)
             summary = NoteText.summarizePlain(text ?? "", fallbackTitle: stem)
         case .html:
-            let html = readString(url) ?? ""
+            let html = TextFile.text(of: url) ?? ""
             text = NoteText.htmlToText(html)
             summary = NoteText.summarizeHTML(html, fallbackTitle: stem)
         case .richText:
             text = (try? NSAttributedString(url: url, options: [:], documentAttributes: nil))?.string
             summary = NoteText.summarizePlain(text ?? "", fallbackTitle: stem)
         case .diagram:
-            text = NoteText.diagramWithoutLayout(readString(url) ?? "")
+            text = NoteText.diagramWithoutLayout(TextFile.text(of: url) ?? "")
             summary = NoteText.summarizeDiagram(text ?? "", fallbackTitle: stem)
         case .image, .pdf, .other:
             break
@@ -120,11 +120,5 @@ public final class FolderScanner: @unchecked Sendable {
         let entry = NoteEntry(url: url, relativePath: relative, kind: kind, modified: modified, size: size,
                               title: summary.title, preview: summary.preview)
         return (entry, text)
-    }
-
-    /// UTF-8, falling back to Latin-1 so odd files still show something.
-    static func readString(_ url: URL) -> String? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1)
     }
 }

@@ -129,6 +129,7 @@ final class ContentViewController: NSViewController {
         super.init(nibName: nil, bundle: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(workspaceDidChange),
                                                name: Workspace.didChange, object: workspace)
+        NotificationCenter.default.addObserver(self, selector: #selector(documentProblemDidChange(_:)), name: DocumentProblem.didChange, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -278,7 +279,7 @@ final class ContentViewController: NSViewController {
         missing = nil
         prefersSidebarSearch = false
         if isShowingNeovim {
-            let text = place == nil || ![.markdown, .plainText].contains(NoteKind(url: url)) ? nil : try? String(contentsOf: url, encoding: .utf8)
+            let text = place == nil || ![.markdown, .plainText].contains(NoteKind(url: url)) ? nil : TextFile.text(of: url)
             editInNeovim(url, line: line ?? text.flatMap { place?.line(in: $0, isMarkdown: NoteKind(url: url) == .markdown) })
             return
         }
@@ -490,7 +491,7 @@ final class ContentViewController: NSViewController {
             return
         }
         attach(controller)
-        if controller === displayed { return }
+        if controller === displayed { return updateNotice() }
         controller.whenReady { [weak self] in
             guard let self, generation == self.displayGeneration else { return }
             self.display(controller)
@@ -535,6 +536,26 @@ final class ContentViewController: NSViewController {
             controller.focusEditor()
         }
         emptyLabel.isHidden = controller != nil
+        updateNotice()
+    }
+
+    // MARK: Problems with the file
+
+    private var notice: DocumentNotice?
+
+    @objc private func documentProblemDidChange(_ notification: Notification) {
+        if let document = current?.openDocument, document === notification.object as AnyObject? { updateNotice() }
+    }
+
+    /// Says what's wrong with the open note, over it, with what can be done.
+    private func updateNotice() {
+        let document = displayed === current ? current?.openDocument : nil
+        guard document !== notice?.document || document?.problem != notice?.problem else { return }
+        notice?.removeFromSuperview()
+        notice = nil
+        guard let document, let problem = document.problem else { return }
+        // Added last, so in front.
+        notice = DocumentNotice(document, problem: problem, in: view)
     }
 
     /// Another tab is selected in its pane, or it's moved.

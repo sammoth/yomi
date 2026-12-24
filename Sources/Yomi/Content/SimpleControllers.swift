@@ -9,6 +9,7 @@ final class PlainTextController: NSViewController, NoteContentController, NSText
     private var textView: SpellingTextView!
 
     var fileURL: URL? { textView?.document?.url }
+    var openDocument: (any OpenDocument)? { textView?.document }
 
     init(workspace: Workspace) {
         self.workspace = workspace

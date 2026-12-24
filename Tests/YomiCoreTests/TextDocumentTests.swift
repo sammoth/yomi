@@ -40,6 +40,8 @@ final class TextDocumentTests: XCTestCase {
         var files: [String: String] = [:]
         var writes = 0
         var fails = false
+        var isUnreadable = false
+        var encoding = TextFile.Encoding.utf8
     }
 
     private final class Editor: TextDocumentObserver {
@@ -58,7 +60,10 @@ final class TextDocumentTests: XCTestCase {
 
     private let disk = Disk()
     private lazy var store = DocumentStore { [disk] url in
-        TextDocument(url: url, autosaveDelay: 0.02, read: { disk.files[$0.path] }, write: { text, url in
+        TextDocument(url: url, autosaveDelay: 0.02, read: { url in
+            if disk.isUnreadable { return .unreadable }
+            return disk.files[url.path].map { .text(TextFile(text: $0, encoding: disk.encoding)) } ?? .missing
+        }, write: { text, _, url in
             if disk.fails { throw CocoaError(.fileWriteNoPermission) }
             disk.files[url.path] = text
             disk.writes += 1
@@ -107,7 +112,107 @@ final class TextDocumentTests: XCTestCase {
         document.fileMayHaveChanged()
         XCTAssertEqual(document.text, "mine")
         document.flush()
+        XCTAssertEqual(disk.files[url.path], "outside again")
+        XCTAssertEqual(document.problem, .changedOnDisk)
+    }
+
+    func testTheUserChoosesWhenItAlsoChangedOnDisk() {
+        for keepsEdits in [true, false] {
+            disk.files[url.path] = "one"
+            let document = store.document(for: url)
+            document.fileMayHaveChanged()
+            document.edit("mine", from: nil)
+            // Nothing told the document.
+            disk.files[url.path] = "outside"
+            document.flush()
+            XCTAssertEqual(document.problem, .changedOnDisk)
+            document.edit("mine too", from: nil)
+            document.flush()
+            XCTAssertEqual(disk.files[url.path], "outside")
+            if keepsEdits { document.keepEdits() } else { document.takeDisk() }
+            XCTAssertEqual(document.text, keepsEdits ? "mine too" : "outside")
+            XCTAssertEqual(disk.files[url.path], document.text)
+            XCTAssertNil(document.problem)
+            XCTAssertFalse(document.isDirty)
+        }
+    }
+
+    func testUndoneEditsNeedNoChoice() {
+        disk.files[url.path] = "one"
+        let document = store.document(for: url)
+        document.edit("mine", from: nil)
+        disk.files[url.path] = "outside"
+        document.flush()
+        document.edit("one", from: nil)
+        document.flush()
+        XCTAssertNil(document.problem)
+        XCTAssertEqual(document.text, "outside")
+    }
+
+    func testChangedBackOnDiskIsNoProblem() {
+        disk.files[url.path] = "one"
+        let document = store.document(for: url)
+        document.edit("mine", from: nil)
+        disk.files[url.path] = "outside"
+        document.fileMayHaveChanged()
+        XCTAssertEqual(document.problem, .changedOnDisk)
+        disk.files[url.path] = "one"
+        document.fileMayHaveChanged()
+        XCTAssertNil(document.problem)
         XCTAssertEqual(disk.files[url.path], "mine")
+    }
+
+    func testWhatCantBeReadIsntReplaced() {
+        disk.files[url.path] = "one"
+        disk.isUnreadable = true
+        let document = store.document(for: url)
+        XCTAssertEqual(document.problem, .unreadable)
+        document.edit("x", from: nil)
+        document.flush()
+        XCTAssertEqual(disk.writes, 0)
+        disk.isUnreadable = false
+        document.tryAgain()
+        XCTAssertNil(document.problem)
+        XCTAssertEqual(document.text, "one")
+        // Or not any more, by the time it's saved.
+        document.edit("two", from: nil)
+        disk.isUnreadable = true
+        document.flush()
+        XCTAssertEqual(disk.writes, 0)
+        XCTAssertTrue(document.isDirty)
+        disk.isUnreadable = false
+        document.tryAgain()
+        XCTAssertEqual(disk.files[url.path], "two")
+    }
+
+    func testAnUnknownEncodingIsOnlyEditedWhenAsked() {
+        disk.files[url.path] = "caf\u{c3}\u{a9}"
+        disk.encoding = .unknown
+        let document = store.document(for: url)
+        XCTAssertEqual(document.problem, .unknownEncoding)
+        document.edit("x", from: nil)
+        XCTAssertFalse(document.isDirty)
+        document.editAnyway()
+        document.fileMayHaveChanged()
+        XCTAssertNil(document.problem)
+        document.edit("caf\u{e9}", from: nil)
+        document.flush()
+        XCTAssertEqual(disk.files[url.path], "caf\u{e9}")
+    }
+
+    func testUnsavedEditsOutliveTheirEditors() {
+        disk.files[url.path] = "one"
+        disk.fails = true
+        var document: TextDocument? = store.document(for: url)
+        weak let weakDocument = document
+        document?.edit("two", from: nil)
+        document?.flush()
+        document = nil
+        XCTAssertEqual(store.document(for: url).text, "two")
+        disk.fails = false
+        store.flushAll()
+        XCTAssertEqual(disk.files[url.path], "two")
+        XCTAssertNil(weakDocument)
     }
 
     func testFailedSaveKeepsTheEditsForLater() {

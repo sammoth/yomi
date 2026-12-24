@@ -18,9 +18,26 @@ final class StorageDocument: OpenDocument {
     let undoManager = UndoManager()
     /// Rich text with a format that can be written back (Word, ODT and .doc
     /// would lose their formatting), or plain text.
-    let isEditable: Bool
+    private let isWritable: Bool
+    var isEditable: Bool { isWritable && problem?.preventsEditing != true }
     private let isRich: Bool
-    private var isDirty = false
+    private(set) var isDirty = false
+    /// Plain text only: how it's written, and what's on disk as far as we know.
+    private var encoding = TextFile.Encoding.utf8
+    private var savedText = ""
+    /// The user is fine with an encoding that's `unknown`.
+    private var editsAnyway = false
+    private(set) var problem: DocumentProblem? {
+        didSet {
+            // The edits are nowhere else.
+            kept = isDirty && problem != nil ? self : nil
+            guard problem != oldValue else { return }
+            updateViews()
+            NotificationCenter.default.post(name: DocumentProblem.didChange, object: self)
+        }
+    }
+    private var kept: StorageDocument?
+    private lazy var retrier = Autosaver(delay: 5) { [weak self] in self?.save() }
     /// Set when loading, to notice changes made by other apps.
     private var loadedDate: Date?
     private let workspace: Workspace
@@ -41,7 +58,7 @@ final class StorageDocument: OpenDocument {
         self.url = url
         self.workspace = workspace
         isRich = NoteKind(url: url) == .richText
-        isEditable = !isRich || ["rtf", "rtfd"].contains(url.pathExtension.lowercased())
+        isWritable = !isRich || ["rtf", "rtfd"].contains(url.pathExtension.lowercased())
         reload()
         // Undo can change the text through a view that has since closed, so
         // no view would report it.
@@ -57,6 +74,8 @@ final class StorageDocument: OpenDocument {
     private var textViews: [NSTextView] {
         storage.layoutManagers.flatMap(\.textContainers).compactMap(\.textView)
     }
+
+    private func updateViews() { for view in textViews { view.isEditable = isEditable } }
 
     /// A text view changed the text or its formatting.
     func edited(in view: NSTextView?) {
@@ -85,11 +104,10 @@ final class StorageDocument: OpenDocument {
     /// undo history carry on.
     private func convertToRTFD() {
         guard needsRTFD else { return }
+        if changedOnDisk { return problem = .changedOnDisk }
         do {
             try workspace.replace(url, withPackage: rtfdWrapper())
-            isDirty = false
-            autosaver.cancel()
-            loadedDate = modificationDate(url)
+            saved()
         } catch {
             conversionFailed = true
             NSLog("Yomi: converting \(url.path) to RTFD failed: \(error)")
@@ -108,14 +126,34 @@ final class StorageDocument: OpenDocument {
 
     // MARK: Disk
 
+    private enum Loaded { case plain(TextFile), rich(NSAttributedString), missing, unreadable }
+
+    private func read() -> Loaded {
+        guard isRich else {
+            return switch TextFile.read(url) {
+            case .text(let file): .plain(file)
+            case .missing: .missing
+            case .unreadable: .unreadable
+            }
+        }
+        // An empty file isn't valid RTF, but an empty note.
+        if url.pathExtension.lowercased() == "rtf", (try? Data(contentsOf: url))?.isEmpty == true { return .rich(NSAttributedString()) }
+        return (try? NSAttributedString(url: url, options: [:], documentAttributes: nil)).map(Loaded.rich) ?? .unreadable
+    }
+
     private func reload() {
-        loadedDate = modificationDate(url)
+        let loaded = read()
         // Replacing text moves every view's caret and drops its selection.
         let selections = textViews.map { ($0, $0.selectedRange()) }
         var change: TextChange?
-        if isRich {
-            let text = NSMutableAttributedString(attributedString: (try? NSAttributedString(url: url, options: [:], documentAttributes: nil))
-                ?? NSAttributedString(string: "This file couldn't be read.", attributes: Self.emptyRichAttributes))
+        switch loaded {
+        case .missing: return
+        case .unreadable:
+            // What it was stays on show.
+            problem = .unreadable
+            return
+        case .rich(let rich):
+            let text = NSMutableAttributedString(attributedString: rich)
             // Text with no colour would draw black, invisible on the black
             // background: give it the standard text colour (other apps read
             // that back as plain black).
@@ -124,41 +162,98 @@ final class StorageDocument: OpenDocument {
             }
             change = TextChange.between(storage.string, text.string)
             storage.setAttributedString(text)
-        } else {
-            guard let text = readText(url), let found = TextChange.between(storage.string, text) else { return }
-            change = found
-            storage.replaceCharacters(in: found.range, with: NSAttributedString(string: found.replacement, attributes: Self.plainAttributes))
+        case .plain(let file):
+            (savedText, encoding) = (file.text, file.encoding)
+            change = TextChange.between(storage.string, file.text)
+            if let change {
+                storage.replaceCharacters(in: change.range, with: NSAttributedString(string: change.replacement, attributes: Self.plainAttributes))
+            }
         }
+        loadedDate = modificationDate(url)
+        isDirty = false
+        problem = !isRich && encoding == .unknown && !editsAnyway ? .unknownEncoding : nil
+        guard isRich || change != nil else { return }
         undoManager.removeAllActions()
         for (view, selection) in selections { view.setSelectedRange(change?.map(selection) ?? selection) }
     }
 
-    /// Unsaved edits win over a change on disk.
+    /// Something else wrote the file since it was read or saved here.
+    private var changedOnDisk: Bool {
+        guard let date = modificationDate(url), date != loadedDate else { return false }
+        // Only its date, perhaps.
+        if !isRich, case .text(let file) = TextFile.read(url) { return file.text != savedText && file.text != storage.string }
+        return true
+    }
+
+    /// If there are unsaved edits, the user is to choose.
     func fileMayHaveChanged() {
-        guard !isDirty, modificationDate(url) != loadedDate else { return }
-        reload()
+        if isDirty {
+            if changedOnDisk { problem = .changedOnDisk }
+            // It was changed back.
+            else if problem == .changedOnDisk { save() }
+        } else if problem == .unreadable || modificationDate(url) != loadedDate { reload() }
     }
 
     func flush() { save() }
 
     private func save() {
         autosaver.cancel()
+        retrier.cancel()
         guard isDirty else { return }
+        if changedOnDisk { return problem = .changedOnDisk }
+        // Replacing a file only takes a folder that can be written to.
+        if FileManager.default.fileExists(atPath: url.path), !FileManager.default.isReadableFile(atPath: url.path) {
+            return failed("The file can\u{2019}t be read.")
+        }
         let range = NSRange(location: 0, length: storage.length)
         do {
             if !isRich {
-                try workspace.write(storage.string, to: url)
+                try workspace.write(storage.string, as: encoding, to: url)
+                savedText = storage.string
+                if encoding == .unknown { encoding = .utf8 }
             } else if url.pathExtension.lowercased() == "rtfd" {
                 try rtfdWrapper().write(to: url, options: .atomic, originalContentsURL: url)
             } else {
                 let data = try storage.data(from: range, documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf])
                 try data.write(to: url, options: .atomic)
             }
-            isDirty = false
-            loadedDate = modificationDate(url)
+            saved()
         } catch {
             NSLog("Yomi: saving \(url.path) failed: \(error)")
+            failed(error.localizedDescription)
         }
+    }
+
+    private func saved() {
+        autosaver.cancel()
+        retrier.cancel()
+        isDirty = false
+        loadedDate = modificationDate(url)
+        problem = nil
+    }
+
+    private func failed(_ reason: String) {
+        problem = .unsaved(reason)
+        retrier.schedule()
+    }
+
+    // MARK: Problems
+
+    func tryAgain() { if isDirty { save() } else { reload() } }
+
+    func editAnyway() {
+        editsAnyway = true
+        if problem == .unknownEncoding { problem = nil }
+    }
+
+    func keepEdits() {
+        loadedDate = modificationDate(url)
+        if needsRTFD { convertToRTFD() } else { save() }
+    }
+
+    func takeDisk() {
+        // If it's gone, these edits are all there is.
+        if modificationDate(url) == nil { save() } else { reload() }
     }
 
     func move(to newURL: URL) { url = newURL }
