@@ -356,7 +356,16 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
     // MARK: Selection
 
     func select(_ url: URL?) {
-        if let url, url.path != selectedURL?.path { revealsSelection = true }
+        if url?.path != selectedURL?.path {
+            revealsSelection = url != nil
+            // A click on the one that was open is to open it again, also when
+            // nothing else gets selected. A folder the user selected stays.
+            if isViewLoaded, let old = selectedURL.flatMap({ nodes[NotesFolder.resolved($0).path] }) {
+                isSelectingProgrammatically = true
+                outlineView.deselectRow(outlineView.row(forItem: old))
+                isSelectingProgrammatically = false
+            }
+        }
         selectedURL = url
         restoreSelection()
     }
