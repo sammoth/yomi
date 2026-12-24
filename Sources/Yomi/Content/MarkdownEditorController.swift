@@ -32,7 +32,8 @@ final class HiddenLinkEnds {
         let found = LinkEnds(in: text)
         guard found.ends.contains(where: { $0 != nil }) else { return }
         if ends.count > 20_000 { ends = [:] }
-        ends[display.hashValue] = links.sorted { $0.key.location < $1.key.location }.map(\.value.id)
+        if found.ends != last { last = found.ends }
+        ends[found.key] = last
     }
 
     /// Puts the ends back as attributes, before the engine reads the text.
@@ -114,7 +115,7 @@ final class MarkdownEditorModel: ObservableObject, TextDocumentObserver {
     func load(_ url: URL) {
         let next = workspace.textDocuments.document(for: url)
         if next !== document {
-            document?.removeObserver(self)
+            letGoOfDocument()
             document = next
             diagrams.awaited.codes = []
             diagrams.awaited.files = [:]
@@ -127,11 +128,25 @@ final class MarkdownEditorModel: ObservableObject, TextDocumentObserver {
     }
 
     func close() {
-        document?.removeObserver(self)
+        letGoOfDocument()
         document = nil
         // Once this tab's own editor is gone.
         let key = editorKey
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MainActor.assumeIsolated { Self.freeKeys.append(key) } }
+    }
+
+    private func letGoOfDocument() {
+        guard let document else { return }
+        document.removeObserver(self)
+        // The engine may still have text for it: see `typed`.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { withExtendedLifetime(document) {} }
+    }
+
+    /// Text from the engine, for the note that was open when it was typed.
+    func typed(_ new: String, in note: TextDocument?) {
+        if note === document { text = new; return }
+        note?.edit(new, from: nil)
+        note?.flush()
     }
 
     @objc private func documentProblemDidChange() {
@@ -335,9 +350,15 @@ private func relativeFolder(of folder: URL, in root: URL) -> String {
 struct MarkdownEditorView: View {
     @ObservedObject var model: MarkdownEditorModel
 
+    /// The engine passes on what was typed a moment later, when another note
+    /// may be open: it's for the one that's open now.
+    private var text: Binding<String> {
+        Binding(get: { model.text }, set: { [weak document = model.document] in model.typed($0, in: document) })
+    }
+
     var body: some View {
         NativeTextViewWrapper(
-            text: $model.text,
+            text: text,
             configuration: model.configuration,
             fontName: model.fontName,
             fontSize: model.fontSize,

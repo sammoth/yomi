@@ -79,9 +79,10 @@ extension NativeTextViewCoordinator {
             guard !tv.hasMarkedText() else { return }
             if tv.string != lastSyncedText {
                 let rawText = tv.string
-                let target = documentId
+                let target = documentId, binding = $text
                 DispatchQueue.main.async {
-                    guard self.bindingFollows(target) else { return }
+                    // Another document came in between: this goes to its own.
+                    guard self.bindingFollows(target) else { binding.wrappedValue = rawText; return }
                     self.lastSyncedText = rawText
                     self.text = rawText
                 }
@@ -192,9 +193,10 @@ extension NativeTextViewCoordinator {
             }
 #endif
             if storageState.storage != self.lastSyncedText {
-                let target = documentId
+                let target = documentId, binding = $text
                 DispatchQueue.main.async {
-                    guard self.bindingFollows(target) else { return }
+                    // Another document came in between: this goes to its own.
+                    guard self.bindingFollows(target) else { binding.wrappedValue = storageState.storage; return }
                     self.lastSyncedText = storageState.storage
                     self.text = storageState.storage
                 }

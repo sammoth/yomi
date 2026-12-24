@@ -35,6 +35,10 @@ Scroll bars can be the app's own: `ScrollersPolicy.makeScroller` in
 A link to a path that no URL can start with, such as `Meeting:%20plan.md`, is
 a link too: `MarkdownASTStyler.swift`, `styleLink`.
 
+The text binding is for one document: `NativeTextViewWrapper.swift` hands the
+coordinator the new one when `documentId` changes. Text typed right before that
+goes to the old one, instead of nowhere (`NativeTextViewCoordinator+TextDelegate.swift`).
+
 ## Tests
 
     swift test --package-path Vendor/swift-markdown-engine
