@@ -90,13 +90,15 @@ import Testing
         #expect(GitRepository.find(for: box.repo.appendingPathComponent("Sub")) == nil)
     }
 
-    @Test func neverUsesTheRepositoryAFolderIsIn() throws {
+    /// Git takes a colon in a path for the end of it.
+    @Test(arguments: ["Notes", "My:folder/Notes"])
+    func neverUsesTheRepositoryAFolderIsIn(_ path: String) throws {
         let box = try Sandbox()
         try box.write("outer", "outer.md")
         box.git("add", "-A")
         box.git("commit", "-qm", "outer")
-        let notes = box.repo.appendingPathComponent("Notes")
-        try box.write("inner", "Notes/inner.md")
+        let notes = box.repo.appendingPathComponent(path)
+        try box.write("inner", path + "/inner.md")
         Sandbox.initRepo(notes)
         let repo = try #require(GitRepository.find(for: notes))
         try FileManager.default.moveItem(at: notes.appendingPathComponent(".git"), to: notes.appendingPathComponent("was-git"))

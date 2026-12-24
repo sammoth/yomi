@@ -191,7 +191,12 @@ public struct GitRepository: Sendable {
     }
 
     func run(_ arguments: [String], timeout: TimeInterval? = nil) -> Result {
-        Self.run(arguments, in: notesRoot, timeout: timeout)
+        // Without its own, git could find one in a folder above: the ceiling
+        // set in `start` doesn't work for a path with a colon.
+        guard FileManager.default.fileExists(atPath: notesRoot.appendingPathComponent(".git").path) else {
+            return Result(status: -1, data: Data("this folder isn\u{2019}t a git repository any more".utf8))
+        }
+        return Self.run(arguments, in: notesRoot, timeout: timeout)
     }
 
     @discardableResult
