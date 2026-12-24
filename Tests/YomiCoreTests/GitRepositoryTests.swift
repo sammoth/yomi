@@ -56,6 +56,12 @@ import Testing
         #expect(GitRepository.find(for: plain) == nil)
     }
 
+    @Test func leavesOutAnotherRepositorysVariables() {
+        let kept = GitRepository.withoutRepository(["GIT_DIR": "/x/.git", "GIT_WORK_TREE": "/x", "GIT_INDEX_FILE": "/x/.git/index",
+                                                    "GIT_SSH_COMMAND": "ssh -v", "HOME": "/h"])
+        #expect(kept == ["GIT_SSH_COMMAND": "ssh -v", "HOME": "/h"])
+    }
+
     @Test func onlyTheRepositoryRootCounts() throws {
         let box = try Sandbox()
         try box.write("x", "Sub/note.md")

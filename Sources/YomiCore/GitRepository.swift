@@ -51,6 +51,10 @@ public struct GitRepository: Sendable {
     /// folder isn't a repository's root (even if it's inside one), or git
     /// isn't installed.
     public static func find(for folder: URL) -> GitRepository? {
+        // A repository's root always has this, as a folder or a file. Without
+        // looking first, git would run after every change in a plain folder,
+        // and Apple's stand-in for it would ask to install developer tools.
+        guard FileManager.default.fileExists(atPath: folder.appendingPathComponent(".git").path) else { return nil }
         let result = run(["rev-parse", "--show-toplevel"], in: folder)
         guard result.status == 0 else { return nil }
         let path = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -221,11 +225,19 @@ public struct GitRepository: Sendable {
         return result!
     }
 
+    /// Without what would have git use another repository than the folder's.
+    /// Git sets these for hooks, and the `yomi` command passes on what it has.
+    static func withoutRepository(_ environment: [String: String]) -> [String: String] {
+        let names: Set = ["GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+                          "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX", "GIT_NAMESPACE", "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE"]
+        return environment.filter { !names.contains($0.key) }
+    }
+
     private static func start(_ arguments: [String], in folder: URL, timeout: TimeInterval?) -> Result {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = ["-C", folder.path] + arguments
-        var environment = ProcessInfo.processInfo.environment
+        var environment = withoutRepository(ProcessInfo.processInfo.environment)
         environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:" + (environment["PATH"] ?? "")
         // Nobody would see a question. Keys and passwords that are stored are
         // still used; this only answers when there'd be something to type.
