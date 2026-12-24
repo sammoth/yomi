@@ -112,6 +112,28 @@ import Testing
         #expect(links.id(for: "Plan.md", from: "Sub/Deep") == "Sub/Deep/Plan.md")
     }
 
+    /// The notes folder "Work", and a folder "Work" in "Home".
+    @Test func foldersWithTheSameName() {
+        let home = folder(["Work/Plan.md": "", "A.md": "[[Work/Plan]]", "B.md": "[[../Work/Plan]] [[../Work/Only]]"])
+        let library = LibrarySnapshot([home, folder("Work", ["Plan.md": "", "Only.md": "", "W.md": "[[Plan]]"])])
+        let links = NoteLinks(snapshot: library, root: URL(fileURLWithPath: "/n/Home", isDirectory: true))
+        func check(_ file: String, _ link: String) {
+            #expect(links.target(of: String(link.dropFirst(2).dropLast(2)), from: "").flatMap { links.url(forID: $0.id)?.path } == file)
+        }
+        check("/n/Home/Work/Plan.md", "[[Plan]]")
+        check("/n/Work/Plan.md", "[[../Work/Plan]]")
+        check("/n/Work/Only.md", "[[Work/Only]]")
+        #expect(links.id(for: "../Work/Only", from: "") == "Work/Only.md")
+        #expect(links.id(for: "../Work/Gone", from: "") == nil)
+        #expect(links.url(forDestination: "../Work/Plan.md", from: "")?.path == "/n/Work/Plan.md")
+        #expect(links.url(forDestination: "Work/Plan.md", from: "")?.path == "/n/Home/Work/Plan.md")
+        func sources(_ file: String) -> [String] {
+            Backlinks.find(to: library.entries.first { $0.id == file }!, in: library).linked.map(\.entry.relativePath).sorted()
+        }
+        #expect(sources("/n/Home/Work/Plan.md") == ["A.md"])
+        #expect(sources("/n/Work/Plan.md") == ["B.md", "W.md"])
+    }
+
     @Test func otherFilesAndFolders() {
         let home = folder("Home", ["attachments/photo.png": "", "A.md": "![[photo.png|200]]", "B.md": "![A photo](images/photo.png)", "C.md": "[[Work/Plan]] [[Budget]]"])
         let work = folder("Work", ["Plan.md": "", "Budget.md": "", "D.md": "[[Plan]]"])

@@ -7,7 +7,8 @@ import Foundation
 /// shallowest, then alphabetically first, anywhere in the notes folder.
 /// `[[Folder/Name]]` goes by path from the notes folder. Notes in other notes
 /// folders come after all of those, by name or as `[[Work/Folder/Name]]` with
-/// the notes folder's name. A file's id is its path like that.
+/// the notes folder's name, or `[[../Work/Folder/Name]]` if the notes' own
+/// folder has a `Work/Folder/Name` too. A file's id is its path like that.
 ///
 /// Other files go by their name with its extension (`[[Budget.pdf]]`), the
 /// note's own attachments first.
@@ -43,26 +44,31 @@ public struct NoteLinks: Sendable {
         // Shallower paths win when two notes share a name.
         let entries = entries.map { (entry: $0, id: prefix + $0.relativePath, depth: $0.relativePath.split(separator: "/").count) }
             .sorted { ($0.depth, $0.id) < ($1.depth, $1.id) }
+            .map { (entry: $0.entry, id: urls[$0.id] == nil ? $0.id : Self.outside + $0.id) }
             .filter { urls[$0.id] == nil }
         func name(_ name: String, _ id: String) { if notes[name.lowercased()] == nil { notes[name.lowercased()] = id } }
-        for (entry, id, _) in entries {
+        for (entry, id) in entries {
             urls[id] = entry.url
             ids[entry.id] = id
             if lowercasedIDs[entry.id.lowercased()] == nil { lowercasedIDs[entry.id.lowercased()] = id }
             name(id, id)
         }
-        for (entry, id, _) in entries where entry.kind != .markdown {
+        for (entry, id) in entries where entry.kind != .markdown {
             name(entry.url.lastPathComponent, id)
             names[id] = entry.url.lastPathComponent
         }
-        for (entry, id, _) in entries where entry.kind == .markdown {
+        for (entry, id) in entries where entry.kind == .markdown {
             name(String(id.dropLast(entry.url.pathExtension.count + 1)), id)
             name(entry.stem, id)
             names[id] = entry.stem
         }
         // `[[Plan.md]]`, unless a note is called just that.
-        for (entry, id, _) in entries where entry.kind == .markdown { name(entry.url.lastPathComponent, id) }
+        for (entry, id) in entries where entry.kind == .markdown { name(entry.url.lastPathComponent, id) }
     }
+
+    /// Starts the path of a file in another notes folder, where without it
+    /// it would be one in the notes' own.
+    private static let outside = "../"
 
     /// The id of the file a name goes to, from a note in `folder` (relative
     /// to the notes folder, `""` for itself).
@@ -70,8 +76,12 @@ public struct NoteLinks: Sendable {
         let key = name.trimmingCharacters(in: .whitespaces).lowercased()
         let folder = folder.isEmpty ? "" : folder.lowercased() + "/"
         let nearby = key.contains("/") ? nil : notes[folder + key] ?? notes[folder + Self.attachmentsFolder + "/" + key]
+        if let id = nearby ?? notes[key] { return id }
+        // Written when there were two with that path.
+        if key.hasPrefix(Self.outside), case let path = key.dropFirst(Self.outside.count),
+           folders.contains(where: { $0.path != rootPath && path.hasPrefix($0.name.lowercased() + "/") }), let id = notes[String(path)] { return id }
         // An RTF note becomes RTFD when it gets an image.
-        return nearby ?? notes[key] ?? (key.hasSuffix(".rtf") ? id(for: key + "d", from: folder.isEmpty ? "" : String(folder.dropLast())) : nil)
+        return (key.hasSuffix(".rtf") ? id(for: key + "d", from: folder.isEmpty ? "" : String(folder.dropLast())) : nil)
     }
 
     /// The id of the file that `[[name]]` or `[[name#place]]` goes to, and
