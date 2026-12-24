@@ -470,8 +470,10 @@ final class ContentViewController: NSViewController {
         } else if noteDiagram != nil {
             // Its note's document has moved.
         } else if let current {
-            // Text notes know: their shared document moved, taking its views along.
-            if let target = moved(current.fileURL) ?? current.fileURL { current.load(target); load(target) }
+            // Text notes know: their shared document moved, taking its views
+            // along. The others would load again, losing the page and zoom.
+            let knows = current is MarkdownEditorController || current is PlainTextController || current is RichTextController || current is DiagramController
+            if let target = moved(current.fileURL) ?? (knows ? current.fileURL : nil) { current.load(target); load(target) }
         }
         host?.contentChanged(self)
     }

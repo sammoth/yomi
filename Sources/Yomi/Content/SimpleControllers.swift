@@ -77,6 +77,7 @@ final class PlainTextController: NSViewController, NoteContentController, NSText
 final class QuickLookController: NSViewController, NoteContentController {
     private(set) var fileURL: URL?
     private var preview: QLPreviewView?
+    private var loadedDate: Date?
 
     override func loadView() {
         let container = Container()
@@ -110,6 +111,7 @@ final class QuickLookController: NSViewController, NoteContentController {
     func load(_ url: URL) {
         _ = view
         fileURL = url
+        loadedDate = modificationDate(url)
         replacePreview()
     }
 
@@ -126,6 +128,8 @@ final class QuickLookController: NSViewController, NoteContentController {
 
     /// Rebuilt rather than refreshed, for the same reason.
     func fileMayHaveChanged() {
+        guard let fileURL, case let date = modificationDate(fileURL), date != loadedDate else { return }
+        loadedDate = date
         replacePreview()
     }
 }
