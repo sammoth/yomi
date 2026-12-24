@@ -259,30 +259,51 @@ public struct GitRepository: Sendable {
         } catch {
             return Result(status: -1, data: Data("couldn't run \(executable): \(error.localizedDescription)".utf8))
         }
-        var stop: DispatchWorkItem?
-        if let timeout {
-            let work = DispatchWorkItem { process.terminate() }
-            DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: work)
-            stop = work
-        }
-        // Read stderr alongside stdout so neither pipe can fill up and stall git.
-        var errData = Data()
-        let errDone = DispatchSemaphore(value: 0)
-        // A thread of its own: when all of the shared ones wait here, there'd be
-        // none left to read.
-        Thread.detachNewThread {
-            errData = err.fileHandleForReading.readDataToEndOfFile()
-            errDone.signal()
-        }
-        let outData = out.fileHandleForReading.readDataToEndOfFile()
-        errDone.wait()
+        let (outData, errData, isStopped) = read(out, err, of: process, timeout: timeout)
         process.waitUntilExit()
-        stop?.cancel()
-        if process.terminationReason == .uncaughtSignal, let timeout, errData.isEmpty {
-            return Result(status: -1, data: Data("no answer after \(Int(timeout)) seconds".utf8))
+        if isStopped, let timeout {
+            return Result(status: -1, data: errData.isEmpty ? Data("no answer after \(Int(timeout)) seconds".utf8) : errData)
         }
         let status = process.terminationStatus
         // On failure the useful text is usually on stderr.
         return Result(status: status, data: status == 0 || errData.isEmpty ? outData : errData)
+    }
+
+    /// Everything git writes, both at once so that neither pipe fills up and
+    /// stalls it. What git starts, a hook say, can keep them open: they're read
+    /// until a second after git is done, or the time's up. Then that's stopped too.
+    private static func read(_ out: Pipe, _ err: Pipe, of process: Process, timeout: TimeInterval?) -> (out: Data, err: Data, isStopped: Bool) {
+        let clock = ContinuousClock()
+        let deadline = timeout.map { clock.now + .seconds($0) }
+        var data = [Data(), Data()]
+        var pipes = [out, err].map { pollfd(fd: $0.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0) }
+        var buffer = [UInt8](repeating: 0, count: 65536)
+        var isStopped = false, isKilled = false
+        var quietSince: ContinuousClock.Instant?
+        // Those that are at their end have -1, which `poll` skips.
+        while pipes.contains(where: { $0.fd >= 0 }) || (deadline != nil && process.isRunning) {
+            let ready = poll(&pipes, nfds_t(pipes.count), 50)
+            if ready > 0 {
+                quietSince = nil
+                for i in pipes.indices where pipes[i].fd >= 0 && pipes[i].revents != 0 {
+                    let count = Darwin.read(pipes[i].fd, &buffer, buffer.count)
+                    if count > 0 { data[i].append(contentsOf: buffer[..<count]) } else if count == 0 || errno != EINTR { pipes[i].fd = -1 }
+                }
+            } else if !process.isRunning {
+                if quietSince == nil { quietSince = clock.now }
+                if clock.now - quietSince! > .seconds(1) { break }
+            }
+            guard let deadline, clock.now > deadline, isStopped || process.isRunning else { continue }
+            // Git has a process group of its own, with what it starts.
+            if !isStopped {
+                isStopped = true
+                kill(-process.processIdentifier, SIGTERM)
+            } else if !isKilled, clock.now > deadline + .seconds(2) {
+                isKilled = true
+                kill(-process.processIdentifier, SIGKILL)
+                break
+            }
+        }
+        return (data[0], data[1], isStopped)
     }
 }

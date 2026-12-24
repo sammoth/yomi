@@ -1,4 +1,5 @@
 import AppKit
+import os
 import YomiCore
 
 /// Pushes and pulls one notes folder. Made by its `AutoCommitter`, whose
@@ -76,12 +77,14 @@ final class GitSync {
 
         func merge(from upstream: GitRepository.Upstream, tries: Int) {
             save {
-                switch self.merge(repository) {
-                case .success(.conflicts(let files)): finish(Self.explain(files, upstream.name))
-                case .success: action == .pull ? finish(nil) : push()
-                case .failure(let error):
-                    // Something was written since the commit.
-                    if tries > 0, self.committer.isEnabled { merge(from: upstream, tries: tries - 1) } else { failed(error) }
+                self.merge(repository) { result in
+                    switch result {
+                    case .success(.conflicts(let files)): finish(Self.explain(files, upstream.name))
+                    case .success: action == .pull ? finish(nil) : push()
+                    case .failure(let error):
+                        // Something was written since the commit.
+                        if tries > 0, self.committer.isEnabled { merge(from: upstream, tries: tries - 1) } else { failed(error) }
+                    }
                 }
             }
         }
@@ -112,15 +115,34 @@ final class GitSync {
     /// Merges what was fetched. The main thread waits for it, so nobody can
     /// type into a note between saving it and showing it merged: the next
     /// save would undo what came in.
-    private func merge(_ repository: GitRepository) -> Result<GitRepository.MergeOutcome, Error> {
+    ///
+    /// But not for good: something git starts may never end. Then it goes on
+    /// by itself, as stopping it could leave a file half written, and a note
+    /// that's typed in until it's done asks which of the two to keep.
+    private func merge(_ repository: GitRepository, then next: @escaping @MainActor (Result<GitRepository.MergeOutcome, Error>) -> Void) {
         workspace.flushDocuments()
-        let result = committer.whileIdle { Result { try repository.mergeUpstream() } }
-        if case .success(.merged) = result {
-            workspace.reloadDocuments()
-            workspace.rescan()
+        let outcome = OSAllocatedUnfairLock<Result<GitRepository.MergeOutcome, Error>?>(uncheckedState: nil)
+        let merged = DispatchSemaphore(value: 0)
+        var isFinished = false
+        let finish = { @MainActor in
+            guard !isFinished, let result = outcome.withLockUnchecked({ $0 }) else { return }
+            isFinished = true
+            if case .success(.merged) = result {
+                self.workspace.reloadDocuments()
+                self.workspace.rescan()
+            }
+            next(result)
         }
-        return result
+        committer.whenIdle {
+            let result = Result { try repository.mergeUpstream() }
+            outcome.withLockUnchecked { $0 = result }
+            merged.signal()
+            DispatchQueue.main.async { finish() }
+        }
+        if merged.wait(timeout: .now() + Self.patience) == .success { finish() }
     }
+
+    private static let patience: TimeInterval = 30
 
     // MARK: By itself
 

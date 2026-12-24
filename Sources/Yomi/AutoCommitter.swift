@@ -235,8 +235,8 @@ final class AutoCommitter {
         }
     }
 
-    /// Does something between commits, and waits for it.
-    func whileIdle<T>(_ body: () -> T) -> T { queue.sync(execute: body) }
+    /// Does something between commits, off the main thread.
+    func whenIdle(_ body: @escaping () -> Void) { queue.async(execute: body) }
 
     /// Commits what there is, if that's on, so that a file can be replaced
     /// without losing anything. Then says which files still have changes that
@@ -263,7 +263,7 @@ final class AutoCommitter {
         guard let repository else { return }
         // Only this thread starts commits, so once those under way are done,
         // none can take the file before this one does.
-        whileIdle {}
+        queue.sync {}
         let version = try write()
         queue.async {
             var result = Result { try repository.commitRestored(path, to: version) }

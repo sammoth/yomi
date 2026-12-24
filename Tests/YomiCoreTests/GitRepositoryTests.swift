@@ -13,6 +13,27 @@ import Testing
                 == "Update 2 files\n\n- Add a.md\n- Delete b.md")
     }
 
+    @Test func timeLimitsIncludeWhatGitStarts() throws {
+        let box = try Sandbox()
+        func run(_ script: String, timeout: TimeInterval?) -> (result: GitRepository.Result, time: Duration) {
+            var result: GitRepository.Result?
+            let time = ContinuousClock().measure { result = GitRepository.run(["-c", "alias.x=!" + script, "x"], in: box.repo, timeout: timeout) }
+            return (result!, time)
+        }
+        let stopped = run("sleep 2; touch late", timeout: 0.5)
+        #expect(stopped.result.status == -1 && stopped.result.output.hasPrefix("no answer") && stopped.time < .seconds(2))
+        // One that doesn't stop when it's asked to.
+        let stubborn = run("trap '' TERM; echo a; sleep 20; sleep 20", timeout: 0.5)
+        #expect(stubborn.result.status == -1 && stubborn.time < .seconds(8))
+        // Left behind by a git that's done.
+        let left = run("sleep 20 & echo done", timeout: nil)
+        #expect(left.result.status == 0 && left.result.output == "done\n" && left.time < .seconds(8))
+        let much = run("yes | head -c 3000000; yes | head -c 300000 >&2", timeout: 30)
+        #expect(much.result.status == 0 && much.result.output.utf8.count == 3_000_000)
+        Thread.sleep(forTimeInterval: 2)
+        #expect(!FileManager.default.fileExists(atPath: box.repo.appendingPathComponent("late").path))
+    }
+
     /// A throwaway repository whose root is the notes folder.
     final class Sandbox {
         let repo: URL
