@@ -19,8 +19,9 @@ final class GitSync {
     private(set) var activity: String? { didSet { committer.changed() } }
     /// Why the last one failed.
     private(set) var problem: String?
-    /// Saves what's only in a Neovim so far.
-    static var saveNeovims: ((@escaping @MainActor () -> Void) -> Void)?
+    /// Saves what's open in a folder, also in Neovim. Throws if some of it
+    /// couldn't be.
+    static var saveNotes: ((URL) async throws -> Void)?
 
     init(committer: AutoCommitter, workspace: Workspace) {
         self.committer = committer
@@ -52,7 +53,22 @@ final class GitSync {
             done(problem)
             kept = nil
         }
-        func failed(_ error: Error) { finish((error as? GitRepository.Failure)?.output ?? error.localizedDescription) }
+        func failed(_ error: Error) {
+            let advice = (error as? LocalizedError)?.recoverySuggestion.map { " " + $0 } ?? ""
+            finish((error as? GitRepository.Failure)?.output ?? error.localizedDescription + advice)
+        }
+        /// Saves every open note, and commits if that's on. Nothing is merged
+        /// or sent when that fails: it would leave out what's newest, and a
+        /// merge could be saved over.
+        func save(then next: @escaping @MainActor () -> Void) {
+            Task {
+                do {
+                    try await Self.saveNotes?(committer.folder.url)
+                    try await committer.commitPending()
+                } catch { return failed(error) }
+                next()
+            }
+        }
 
         /// The slow parts, off the main thread.
         func work<T>(_ body: @escaping () throws -> T, then next: @escaping @MainActor (T) -> Void) {
@@ -105,13 +121,6 @@ final class GitSync {
         return "The same parts of \(names) were changed here and on \(upstream). Nothing was merged, and your files are as they were. Pull in a terminal to resolve it."
     }
 
-    /// Saves every open note, and commits if that's on.
-    private func save(then next: @escaping @MainActor () -> Void) {
-        workspace.flushDocuments()
-        let commit = { @MainActor in self.committer.commitPending(then: next) }
-        if let save = Self.saveNeovims { save(commit) } else { commit() }
-    }
-
     /// Merges what was fetched. The main thread waits for it, so nobody can
     /// type into a note between saving it and showing it merged: the next
     /// save would undo what came in.
@@ -120,7 +129,10 @@ final class GitSync {
     /// by itself, as stopping it could leave a file half written, and a note
     /// that's typed in until it's done asks which of the two to keep.
     private func merge(_ repository: GitRepository, then next: @escaping @MainActor (Result<GitRepository.MergeOutcome, Error>) -> Void) {
-        workspace.flushDocuments()
+        // Also what was typed since that was done before.
+        guard !workspace.unsavedDocuments.contains(where: { committer.folder.relativePath(of: $0.url) != nil }) else {
+            return next(.failure(GitRepository.Failure(command: "merge", output: "A note in this folder has changes that aren\u{2019}t saved.")))
+        }
         let outcome = OSAllocatedUnfairLock<Result<GitRepository.MergeOutcome, Error>?>(uncheckedState: nil)
         let merged = DispatchSemaphore(value: 0)
         var isFinished = false

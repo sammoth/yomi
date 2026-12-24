@@ -222,17 +222,31 @@ final class AutoCommitter {
     }
 
     /// Commits what there is now, if that's on, without waiting any longer.
-    func commitPending(then done: @escaping @MainActor () -> Void) {
-        guard let repository, isEnabled, !folder.isMissing else { return done() }
+    /// Throws if it couldn't.
+    func commitPending() async throws {
+        guard let repository, isEnabled, !folder.isMissing else { return }
         timer?.invalidate()
         timer = nil
-        enqueue {
-            let result = Result { try repository.commitChanges() }
-            DispatchQueue.main.async {
-                self.finishCommit(result)
-                done()
-            }
+        let result = await withCheckedContinuation { done in
+            enqueue { done.resume(returning: Self.retrying { try repository.commitChanges() }) }
         }
+        finishCommit(result)
+        if try result.get() == .waiting { throw Self.unfinished("commit") }
+    }
+
+    private nonisolated static func unfinished(_ command: String) -> GitRepository.Failure {
+        .init(command: command, output: "A merge or rebase isn\u{2019}t finished in this folder.")
+    }
+
+    /// Another git (a terminal, an editor) can be busy for a moment.
+    private nonisolated static func retrying(_ body: () throws -> GitRepository.Outcome) -> Result<GitRepository.Outcome, Error> {
+        var result = Result(catching: body)
+        for _ in 0..<10 {
+            guard case .failure(let error as GitRepository.Failure) = result, error.isLocked else { break }
+            Thread.sleep(forTimeInterval: 0.2)
+            result = Result(catching: body)
+        }
+        return result
     }
 
     /// How many times something was put on the queue.
@@ -265,9 +279,7 @@ final class AutoCommitter {
             enqueue { [turn = turns + 1] in
                 done.resume(with: Result {
                     // What's put back couldn't be committed.
-                    if try repository.isUnfinished() {
-                        throw GitRepository.Failure(command: "restore", output: "A merge or rebase isn\u{2019}t finished in this folder.")
-                    }
+                    if try repository.isUnfinished() { throw Self.unfinished("restore") }
                     if commits { _ = try? repository.commitChanges() }
                     // First, so that whatever is written from here on is noticed.
                     let state = DiskState(of: repository.notesRoot.appendingPathComponent(path))
@@ -288,13 +300,7 @@ final class AutoCommitter {
     func commitRestored(_ path: String, to version: GitRepository.Version, then done: @escaping @MainActor (Error?) -> Void) {
         guard let repository else { return }
         enqueue {
-            var result = Result { try repository.commitRestored(path, to: version) }
-            // Another git (a terminal, an editor) can be busy for a moment.
-            for _ in 0..<10 {
-                guard case .failure(let error as GitRepository.Failure) = result, error.isLocked else { break }
-                Thread.sleep(forTimeInterval: 0.2)
-                result = Result { try repository.commitRestored(path, to: version) }
-            }
+            let result = Self.retrying { try repository.commitRestored(path, to: version) }
             DispatchQueue.main.async {
                 self.debug("restored \(path): \(result)")
                 switch result {
