@@ -89,6 +89,27 @@ import YomiCore
         }
     }
 
+    /// Only what's in the package is written, as a terminal's editor does, and
+    /// the package keeps its date.
+    @Test func changesInAPackageShow() throws {
+        try withNote("a.rtfd") { document, url in
+            func write(_ text: String, secondsAgo: Double) throws {
+                let date = try #require(FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date)
+                let file = url.appendingPathComponent("TXT.rtf")
+                try Data("{\\rtf1\\ansi \(text)}".utf8).write(to: file)
+                try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -secondsAgo)], ofItemAtPath: file.path)
+                try #expect(FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date == date)
+            }
+            try write("Theirs", secondsAgo: -20)
+            document.fileMayHaveChanged()
+            #expect(document.storage.string == "Theirs")
+            type(" mine", in: document)
+            try write("Again", secondsAgo: -40)
+            document.flush()
+            #expect(document.problem == .changedOnDisk)
+        }
+    }
+
     /// A name of another format takes a document that reads and saves it so.
     @Test func anotherFormatIsAnotherDocument() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("yomi-storage-\(UUID().uuidString)")

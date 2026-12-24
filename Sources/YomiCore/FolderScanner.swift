@@ -73,8 +73,12 @@ public final class FolderScanner: @unchecked Sendable {
                 continue
             }
 
-            let modified = values?.contentModificationDate ?? .distantPast
-            let size = values?.fileSize ?? values?.totalFileSize ?? 0
+            var modified = values?.contentModificationDate ?? .distantPast
+            var size = values?.fileSize ?? values?.totalFileSize ?? 0
+            if isDir, let inside = Self.inside(package: url) {
+                modified = max(modified, inside.modified)
+                size = inside.size
+            }
             if let cached = cache[relative], cached.entry.modified == modified, cached.entry.size == size {
                 fresh[relative] = cached
             } else {
@@ -88,6 +92,31 @@ public final class FolderScanner: @unchecked Sendable {
 
         cache = fresh
         return FolderSnapshot(root: root, entries: entries, folders: folders.sorted(), texts: texts, pins: Pins.read(in: root, folders: folders))
+    }
+
+    /// The latest date in a rich text package, and how big it is. The date of
+    /// the package itself stays when a file in it is written in place.
+    static func inside(package url: URL) -> (modified: Date, size: Int)? {
+        guard url.pathExtension.lowercased() == "rtfd" else { return nil }
+        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
+        guard let files = FileManager.default.enumerator(at: url, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles) else { return nil }
+        var result = (modified: Date.distantPast, size: 0)
+        for case let file as URL in files {
+            guard let values = try? file.resourceValues(forKeys: keys) else { continue }
+            result.modified = max(result.modified, values.contentModificationDate ?? .distantPast)
+            result.size += values.fileSize ?? 0
+        }
+        return result
+    }
+
+    /// When a file, or anything in a rich text package, was last changed. As
+    /// it is now: a `URL` keeps the date it read before, and copies of it do
+    /// too. Nil if it's gone.
+    public static func modificationDate(of url: URL) -> Date? {
+        var url = url
+        url.removeCachedResourceValue(forKey: .contentModificationDateKey)
+        guard let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate else { return nil }
+        return inside(package: url).map { max(date, $0.modified) } ?? date
     }
 
     static func read(_ url: URL, relative: String, modified: Date, size: Int) -> (entry: NoteEntry, text: String?) {

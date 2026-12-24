@@ -2,13 +2,8 @@ import AppKit
 import YomiCore
 
 /// Modification date, for noticing changes made by other apps to files
-/// that can't be compared as text. As it is now: a `URL` keeps the one it read
-/// before, and copies of it do too.
-func modificationDate(_ url: URL) -> Date? {
-    var url = url
-    url.removeCachedResourceValue(forKey: .contentModificationDateKey)
-    return (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-}
+/// that can't be compared as text.
+func modificationDate(_ url: URL) -> Date? { FolderScanner.modificationDate(of: url) }
 
 /// An open plain or rich text file. Every text view showing it lays out this
 /// one `NSTextStorage` (each with its own layout manager), so an edit or a
