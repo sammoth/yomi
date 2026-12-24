@@ -19,6 +19,14 @@ import Testing
         #expect(SearchTerm.parse("\"\" \" \"").isEmpty)
     }
 
+    @Test func allLinesAreFoundWhenAskedFor() throws {
+        let texts = byID(["a.md": String(repeating: "word\n", count: 11_000)])
+        func lines(_ most: Int) throws -> Int {
+            try #require(NoteSearch.search(.init("word"), entries: [entry("a.md", title: "A")], texts: texts, maxLinesPerFile: most).first).lines.count
+        }
+        #expect(try lines(10) == 10 && lines(.max) == 11_000)
+    }
+
     @Test func everyTermMustMatchIgnoringCaseAndAccents() {
         let entries = [entry("a.md", title: "A"), entry("b.md", title: "B")]
         let texts = ["a.md": "Coffee at the CAFÉ by the Lighthouse", "b.md": "A lighthouse, no coffee shop"]

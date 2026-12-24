@@ -63,6 +63,8 @@ public enum NoteSearch {
         var isTogether = isSingle || pattern.matches([entry.title]) || pattern.matches([entry.relativePath])
         // Until a line has all the terms, which is the one to show.
         var isLooking = !isSingle
+        // Somewhere it's enough, unless all are asked for.
+        let most = max(10_000, maxLines)
         Lines.each(in: text) { line, index in
             let found = pattern.ranges(in: line)
             if !found.isEmpty {
@@ -78,7 +80,7 @@ public enum NoteSearch {
                     }
                 }
                 // Prefer a line other than the title, which the row already shows.
-                if snippet != nil { return count <= 10_000 }
+                if snippet != nil { return count <= most }
                 if !pattern.ranges(in: plain).isEmpty {
                     if plain == entry.title { fallbackSnippet = fallbackSnippet ?? plain }
                     else { snippet = trimmed(plain, around: pattern) }
@@ -87,7 +89,7 @@ public enum NoteSearch {
                     fallbackSnippet = line.trimmingCharacters(in: .whitespaces)
                 }
             }
-            return count <= 10_000
+            return count <= most
         }
         return Hit(id: entry.id, lines: lines, matchCount: count,
                    snippet: snippet ?? fallbackSnippet.map { trimmed($0, around: pattern) }, isTogether: isTogether)

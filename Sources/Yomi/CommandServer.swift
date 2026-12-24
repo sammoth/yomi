@@ -321,12 +321,13 @@ final class CommandServer {
         let entries = try entries(in: command.place, from: directory, in: library, orNote: true).sorted { $0.modified > $1.modified }
         let pattern = SearchQuery(command.text, mode: command.mode).pattern
         return await Task.detached(priority: .userInitiated) {
-            let hits = NoteSearch.search(pattern, entries: entries, texts: library.texts, fileTexts: library.fileTexts)
+            // All of them in one note.
+            let most = command.place != nil && entries.count == 1 ? Int.max : 10
+            let hits = NoteSearch.search(pattern, entries: entries, texts: library.texts, fileTexts: library.fileTexts, maxLinesPerFile: most)
             let byID = Dictionary(entries.map { ($0.id, $0) }) { a, _ in a }
-            let most = command.place != nil && entries.count == 1 ? 200 : 10
             return Found(total: hits.count, notes: hits.prefix(command.limit).compactMap { hit in
                 guard let entry = byID[hit.id] else { return nil }
-                let wanted = Set(hit.lines.prefix(most))
+                let wanted = Set(hit.lines)
                 var lines: [Line] = []
                 Lines.each(in: library.searchableText(of: hit.id) ?? "") { line, i in
                     if wanted.contains(i) {
