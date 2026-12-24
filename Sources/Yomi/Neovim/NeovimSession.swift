@@ -1,5 +1,6 @@
 import AppKit
 import GhosttyUI
+import YomiCore
 
 /// One long-lived Neovim in a Ghostty terminal, controlled over its server
 /// socket with `nvim --server <socket> --remote-expr`.
@@ -47,13 +48,14 @@ final class NeovimSession: NSObject {
         environment["NVIM_LISTEN_ADDRESS"] = ""
         if ProcessInfo.processInfo.environment["LANG"] == nil { environment["LANG"] = "en_US.UTF-8" }
         environment["YOMI_NVIM_SOCKET"] = socketPath
+        environment["YOMI_NVIM_SETUP"] = NeovimSetup.path
         environment["YOMI_NVIM_FILE"] = file?.path ?? ""
         environment["YOMI_NVIM_LINE"] = String((cursor?.line ?? 0) + 1)
         environment["YOMI_NVIM_COL"] = String((cursor?.byteColumn ?? 0) + 1)
 
         // Paths go through environment variables, so no shell quoting is
         // needed; double-quoted "$VAR" works the same in sh, zsh, bash and fish.
-        var command = "exec nvim --listen \"$YOMI_NVIM_SOCKET\""
+        var command = "exec nvim --listen \"$YOMI_NVIM_SOCKET\" --cmd \"source $YOMI_NVIM_SETUP\""
         if !extraArguments.isEmpty { command += " " + extraArguments.joined(separator: " ") }
         if file != nil {
             // "+cmd" runs once the file has loaded: put the cursor where the caret was.
@@ -111,11 +113,11 @@ final class NeovimSession: NSObject {
         let done = DispatchSemaphore(value: 0)
         let socket = socketPath, rpc = rpc
         queue.async {
-            _ = Self.evaluate("execute('silent! wall')", rpc: rpc, socket: socket)
+            _ = Self.evaluate("YomiSave()", rpc: rpc, socket: socket)
             // Neovim exits while answering, so this reports a failure; that's
             // fine, and the command-line client would only wait for a socket
             // that's gone.
-            _ = Self.evaluate("execute('qa!')", rpc: rpc, socket: socket, fallback: false)
+            _ = rpc.eval("execute('qa!')")
             rpc.close()
             done.signal()
         }
@@ -146,10 +148,59 @@ final class NeovimSession: NSObject {
         }
     }
 
-    /// Saves every modified buffer, then calls back on the main thread.
-    func saveAll(then completion: @escaping @MainActor () -> Void) {
-        guard isRunning else { completion(); return }
-        send("execute('silent! wall')", then: { _ in completion() })
+    /// A file with changes that couldn't be saved.
+    struct Unsaved: Decodable {
+        let path: String
+        /// It was also changed on disk.
+        let changed: Bool
+        var url: URL { URL(fileURLWithPath: path) }
+    }
+
+    nonisolated private static func unsaved(_ output: String?) -> [Unsaved]? {
+        output.flatMap { try? JSONDecoder().decode([Unsaved].self, from: Data($0.utf8)) }
+    }
+
+    /// Saves every modified buffer, then calls back on the main thread with
+    /// those it couldn't. Nil if Neovim doesn't answer.
+    func saveAll(then completion: @escaping @MainActor ([Unsaved]?) -> Void) {
+        guard isRunning else { completion([]); return }
+        send("YomiSave()", then: { completion(Self.unsaved($0)) })
+    }
+
+    /// The same, waiting for it (quitting).
+    func saveAllNow() -> [Unsaved]? {
+        guard isRunning else { return [] }
+        let (socket, rpc) = (socketPath, rpc)
+        let done = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var output: String?
+        queue.async {
+            output = Self.evaluate("YomiSave()", rpc: rpc, socket: socket)
+            done.signal()
+        }
+        return done.wait(timeout: .now() + 2) == .success ? Self.unsaved(output) : nil
+    }
+
+    /// The user chose Neovim's version of a file, or the one on disk.
+    func choose(_ file: Unsaved, keeping: Bool, then completion: @escaping @MainActor ([Unsaved]?) -> Void) {
+        guard isRunning else { completion([]); return }
+        send("YomiChoose(\(Self.vimString(file.path)), \(keeping ? 1 : 0))", then: { completion(Self.unsaved($0)) })
+    }
+
+    /// A file, or a folder, was moved, or is gone (nil). Its buffers go along,
+    /// or go, so that saving them doesn't bring the old file back.
+    func moved(from old: URL, to new: URL?) {
+        guard isRunning else { return }
+        // Neovim has real paths; `URL` leaves out some of them.
+        let short = FileWatcher.canonical(old.path)
+        let names = Set([old.path, short, "/private" + short, Self.realPath(old)])
+        send("YomiMoved([\(names.map(Self.vimString).joined(separator: ", "))], \(Self.vimString(new.map(Self.realPath) ?? "")))")
+    }
+
+    /// The file itself may be gone, but its folder is there.
+    private static func realPath(_ url: URL) -> String {
+        guard let folder = realpath(url.deletingLastPathComponent().path, nil) else { return url.path }
+        defer { free(folder) }
+        return String(cString: folder) + "/" + url.lastPathComponent
     }
 
     /// Saves everything and drops this file's buffer, so another Neovim can
@@ -157,7 +208,7 @@ final class NeovimSession: NSObject {
     func release(_ url: URL, then completion: @escaping @MainActor () -> Void) {
         guard isRunning else { completion(); return }
         let buffer = Self.buffer(of: url)
-        send("\(buffer) ? execute('silent! wall | silent! bwipeout '.\(buffer)) : ''") { _ in completion() }
+        send("\(buffer) ? YomiSave().execute('silent! bwipeout '.\(buffer)) : ''") { _ in completion() }
     }
 
     /// Where this Neovim has a file.
@@ -172,7 +223,7 @@ final class NeovimSession: NSObject {
     /// Saves everything, then says whether this Neovim has the file.
     func saveAndFind(_ url: URL, then completion: @escaping @MainActor (Holding) -> Void) {
         guard isRunning else { completion(.hidden); return }
-        send("execute('silent! wall')")
+        send("YomiSave()")
         let answer = "{n -> n == 0 ? 'hidden' : getbufvar(n, '&modified') ? 'unsaved' : empty(win_findbuf(n)) ? 'hidden' : 'shown'}"
         send("call(\(answer), [\(Self.buffer(of: url))])") { [weak self] output in
             // No answer: it's gone, or it can't be relied on to have saved.
@@ -255,19 +306,20 @@ final class NeovimSession: NSObject {
         return "/opt/homebrew/bin/nvim"
     }()
 
-    /// Evaluates an expression in the Neovim listening on `socket`, waiting
-    /// (up to five seconds) for it to start listening. Returns its output.
     /// Evaluates over the open RPC connection, waiting (up to five seconds)
     /// for Neovim to start listening; falls back to the `nvim --server`
     /// command-line client if the connection fails.
-    nonisolated static func evaluate(_ expression: String, rpc: NeovimRPC, socket: String, fallback: Bool = true) -> String? {
+    nonisolated static func evaluate(_ expression: String, rpc: NeovimRPC, socket: String) -> String? {
         let deadline = Date().addingTimeInterval(5)
         while !FileManager.default.fileExists(atPath: socket) {
             if Date() > deadline { return nil }
             Thread.sleep(forTimeInterval: 0.05)
         }
-        if let result = rpc.eval(expression) { return result }
-        guard fallback else { return nil }
+        switch rpc.eval(expression) {
+        case .value(let result): return result
+        case .error, .none: return nil
+        case .notConnected: break
+        }
         debug("RPC failed for \(expression.prefix(40)); using the command-line client")
         return remote(expression, socket: socket)
     }
@@ -286,6 +338,10 @@ final class NeovimSession: NSObject {
         process.standardError = FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice
         do { try process.run() } catch { return nil }
+        // Neovim may be waiting for an answer from the user.
+        let stop = DispatchWorkItem { process.terminate() }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: stop)
+        defer { stop.cancel() }
         let data = out.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         return process.terminationStatus == 0 ? String(decoding: data, as: UTF8.self) : nil

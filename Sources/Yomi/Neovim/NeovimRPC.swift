@@ -13,6 +13,8 @@ final class NeovimRPC: @unchecked Sendable {
     private var fd: Int32 = -1
     private var nextID: UInt32 = 1
     private var buffer = Data()
+    /// The other end hung up, rather than not answering.
+    private var isClosed = false
 
     init(socketPath: String) {
         self.socketPath = socketPath
@@ -26,15 +28,29 @@ final class NeovimRPC: @unchecked Sendable {
         buffer.removeAll()
     }
 
-    /// Evaluates a Vimscript expression; nil on any failure (the caller may
-    /// fall back to the command-line client).
-    func eval(_ expression: String) -> String? {
-        if fd < 0, !connect() { return nil }
-        if let result = request(expression) { return result }
-        // The socket may have gone stale (Neovim restarted): reconnect once.
-        close()
-        guard connect() else { return nil }
-        return request(expression)
+    enum Answer {
+        case value(String)
+        /// Neovim said no. Asking again would only do it twice.
+        case error
+        /// It was asked, but didn't say anything in time: it may still do it.
+        case none
+        case notConnected
+    }
+
+    /// Evaluates a Vimscript expression.
+    func eval(_ expression: String) -> Answer {
+        if fd < 0, !connect() { return .notConnected }
+        let answer = request(expression)
+        switch answer {
+        case .value, .error: return answer
+        case .none:
+            close()
+            return answer
+        case .notConnected:
+            // The socket may have gone stale (Neovim restarted): reconnect once.
+            close()
+            return connect() ? request(expression) : .notConnected
+        }
     }
 
     // MARK: Connection
@@ -65,7 +81,7 @@ final class NeovimRPC: @unchecked Sendable {
         return true
     }
 
-    private func request(_ expression: String) -> String? {
+    private func request(_ expression: String) -> Answer {
         let id = nextID
         nextID &+= 1
         // [type 0 = request, msgid, method, params]
@@ -76,15 +92,15 @@ final class NeovimRPC: @unchecked Sendable {
         Pack.string("nvim_eval", into: &message)
         Pack.array(1, into: &message)
         Pack.string(expression, into: &message)
-        guard write(message) else { return nil }
+        guard write(message) else { return .notConnected }
 
         // Read until our response arrives; skip notifications.
         while true {
-            guard let value = readMessage(), case .array(let parts) = value, parts.count >= 3,
-                  case .int(let type) = parts[0] else { return nil }
+            guard let value = readMessage() else { return isClosed ? .notConnected : .none }
+            guard case .array(let parts) = value, parts.count >= 3, case .int(let type) = parts[0] else { return .none }
             guard type == 1, parts.count == 4, case .int(let msgID) = parts[1], msgID == Int64(id) else { continue }
-            if case .nil = parts[2] { return parts[3].text }
-            return nil
+            if case .nil = parts[2] { return .value(parts[3].text ?? "") }
+            return .error
         }
     }
 
@@ -112,7 +128,10 @@ final class NeovimRPC: @unchecked Sendable {
             }
             var chunk = [UInt8](repeating: 0, count: 65536)
             let count = read(fd, &chunk, chunk.count)
-            if count <= 0 { return nil }
+            if count <= 0 {
+                isClosed = count == 0
+                return nil
+            }
             buffer.append(contentsOf: chunk[0..<count])
         }
     }

@@ -447,7 +447,6 @@ final class ContentViewController: NSViewController {
         for case let child as NoteContentController in children where !(child is NeovimController) { child.close() }
         if let neovim {
             self.neovim = nil
-            neovim.session.saveAll {}
             host?.neovims.giveBack(neovim)
             neovimGone()
         }
@@ -712,7 +711,7 @@ final class ContentViewController: NSViewController {
         // If Neovim had keyboard focus, the editor takes it over, so typing
         // carries on at the same place.
         let terminalHadFocus = (view.window?.firstResponder as? NSView)?.isDescendant(of: controller.view) ?? false
-        controller.session.saveAll { [weak self] in
+        controller.session.saveAll { [weak self] _ in
             controller.session.currentFile { file in
                 guard let self, self.current === controller else { return }
                 guard let target = file.map(NeovimController.note(for:)) ?? controller.fileURL, self.workspace.contains(target) else {

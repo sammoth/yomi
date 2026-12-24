@@ -48,15 +48,7 @@ final class AppDelegate: GhosttyUI.AppDelegate {
 
     /// Quitting would lose edits that couldn't be saved.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        let names = workspace.unsavedDocuments.map { "\u{201C}\($0.url.lastPathComponent)\u{201D}" }
-        guard !names.isEmpty else { return .terminateNow }
-        let alert = NSAlert()
-        alert.messageText = names.count == 1 ? "\(names[0]) has changes that aren\u{2019}t saved" : "\(names.count) notes have changes that aren\u{2019}t saved"
-        alert.informativeText = "They\u{2019}re lost if you quit now." + (names.count == 1 ? "" : "\n\n" + names.prefix(10).joined(separator: "\n"))
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Quit Anyway").hasDestructiveAction = true
-        NSApp.activate()
-        if alert.runModal() == .alertSecondButtonReturn { return .terminateNow }
+        if windows.mayLose(workspace.unsavedDocuments.map(\.url.path) + windows.neovims.unsavedNow(), by: "quit") { return .terminateNow }
         // The last window may have just been closed.
         if windows.all.isEmpty { windows.restoreLayout() }
         return .terminateCancel

@@ -118,6 +118,7 @@ final class AppWindows {
     /// Opens other notes folders instead, with the windows they had.
     func open(folders: [URL], remember: Bool = true) {
         workspace.flushDocuments()
+        guard mayLose(neovims.unsavedNow(), by: "open another folder") else { return }
         saveLayout()
         let kept = front
         isReplacing = true
@@ -130,6 +131,19 @@ final class AppWindows {
     }
 
     /// Opens another notes folder besides; the windows stay as they are.
+    /// Asks before unsaved edits are lost.
+    func mayLose(_ paths: [String], by doing: String) -> Bool {
+        let names = Set(paths).map { "\u{201C}\(NeovimController.note(for: URL(fileURLWithPath: $0)).lastPathComponent)\u{201D}" }.sorted()
+        guard !names.isEmpty else { return true }
+        let alert = NSAlert()
+        alert.messageText = names.count == 1 ? "\(names[0]) has changes that aren\u{2019}t saved" : "\(names.count) notes have changes that aren\u{2019}t saved"
+        alert.informativeText = "They\u{2019}re lost if you \(doing) now." + (names.count == 1 ? "" : "\n\n" + names.prefix(10).joined(separator: "\n"))
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Lose Changes").hasDestructiveAction = true
+        NSApp.activate()
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
     func add(folder: URL) throws {
         try workspace.add(folder)
     }
@@ -152,6 +166,7 @@ final class AppWindows {
         // Neovim saves its buffers first, so the final commit includes them.
         neovims.stopAll()
         git.commitBeforeQuit()
+        NeovimSetup.remove()
     }
 
     // MARK: Remembering

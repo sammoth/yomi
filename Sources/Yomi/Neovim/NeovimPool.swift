@@ -27,8 +27,11 @@ final class NeovimPool {
         return controller
     }
 
+    /// Saves what's in it first, however the tab came to leave it.
     func giveBack(_ controller: NeovimController) {
-        controller.session.onExit = nil
+        let session = controller.session
+        session.saveAll { [weak self] unsaved in self?.ask(about: unsaved ?? [], in: session) }
+        session.onExit = nil
         controller.removeFromParent()
         controller.view.removeFromSuperview()
         if !idle.contains(where: { $0 === controller }) { idle.append(controller) }
@@ -69,19 +72,69 @@ final class NeovimPool {
 
     /// Saves what's in them. Calls back when that's done, or after a few
     /// seconds if one doesn't answer.
-    func saveAll(then done: @escaping @MainActor () -> Void) {
-        let group = DispatchGroup()
-        for controller in all where controller.session.isRunning {
-            group.enter()
-            controller.session.saveAll { group.leave() }
-        }
+    func saveAll(then done: @escaping @MainActor () -> Void) { saveAll { (_: [NeovimSession.Unsaved]?) in done() } }
+
+    /// With what couldn't be saved; nil if one doesn't answer.
+    func saveAll(then done: @escaping @MainActor ([NeovimSession.Unsaved]?) -> Void) {
+        var waiting = 1
+        var unsaved: [NeovimSession.Unsaved]? = []
         var isDone = false
-        func finish() {
+        func finish(_ result: [NeovimSession.Unsaved]?) {
             guard !isDone else { return }
             isDone = true
-            done()
+            done(result)
         }
-        group.notify(queue: .main) { MainActor.assumeIsolated { finish() } }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { MainActor.assumeIsolated { finish() } }
+        func answered(_ files: [NeovimSession.Unsaved]?) {
+            waiting -= 1
+            unsaved = files.flatMap { files in unsaved.map { $0 + files } }
+            if waiting == 0 { finish(unsaved) }
+        }
+        for controller in all where controller.session.isRunning {
+            waiting += 1
+            controller.session.saveAll(then: answered)
+        }
+        if waiting > 1 { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { MainActor.assumeIsolated { finish(nil) } } }
+        answered([])
+    }
+
+    /// Saves them, waiting for it, and says what would be lost if they quit.
+    func unsavedNow() -> [String] {
+        all.flatMap { controller -> [String] in
+            controller.session.saveAllNow()?.map(\.path) ?? [controller.fileURL?.path].compactMap { $0 }
+        }
+    }
+
+    /// A file or folder was moved, or is gone (nil).
+    func moved(from old: URL, to new: URL?) { all.forEach { $0.session.moved(from: old, to: new) } }
+
+    // MARK: Asking
+
+    private var isAsking = false
+
+    /// A tab left these in a Neovim that nobody sees now, so ask about them
+    /// one by one.
+    private func ask(about files: [NeovimSession.Unsaved], in session: NeovimSession) {
+        guard let file = files.first, !isAsking else { return }
+        let rest = Array(files.dropFirst())
+        let name = NeovimController.note(for: file.url).lastPathComponent
+        guard ProcessInfo.processInfo.environment["YOMI_SNAPSHOT"] == nil else {
+            return NSLog("Yomi: asks about \(name), changed=\(file.changed)")
+        }
+        guard let window = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: \.isVisible) else { return }
+        isAsking = true
+        let alert = NSAlert()
+        alert.messageText = "\u{201C}\(name)\u{201D} has changes in Neovim that aren\u{2019}t saved"
+        alert.informativeText = file.changed ? "It was also changed on disk. Which version do you want to keep?" : "Neovim couldn\u{2019}t save it."
+        alert.addButton(withTitle: file.changed ? "Neovim\u{2019}s Version" : "Try Again")
+        alert.addButton(withTitle: file.changed ? "The One on Disk" : "Discard Changes").hasDestructiveAction = true
+        alert.addButton(withTitle: "Not Now")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            self?.isAsking = false
+            guard response != .alertThirdButtonReturn else { self?.ask(about: rest, in: session); return }
+            session.choose(file, keeping: response == .alertFirstButtonReturn) { left in
+                // Again if it still couldn't be saved.
+                self?.ask(about: (left ?? []).filter { $0.path == file.path } + rest, in: session)
+            }
+        }
     }
 }
