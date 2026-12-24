@@ -57,6 +57,16 @@ struct NotePlaceTests {
         #expect(found(":~:text=gone") == nil)
     }
 
+    @Test func marksInsideWords() throws {
+        let text = "Here are two `NSString`s from a **b**c *d*. And _x_ more"
+        for selected in ["two `NSString`s from", "**b**c *d", "x_ more", text] {
+            let range = (text as NSString).range(of: selected)
+            let place = try #require(NotePlace(selection: range, in: text, isMarkdown: true))
+            let found = try #require(NotePlace(fragment: place.fragment, isEscaped: true)?.range(in: text, isMarkdown: true))
+            #expect(NSIntersectionRange(found, range).length > 0 && abs(found.location - range.location) < 3)
+        }
+    }
+
     @Test(arguments: ["Plant the **leeks**", "Plant the **leeks** in the long bed, then water them well.", "ran", "The cat sat. ^", "dog. The cat sat.",
                       "犬も庭で寝ている", "庭で寝ている。", "in the long bed, then water them well.\n\n```\n# Goals\n```\n## Goals & aims\nThe cat sat."])
     func madeOnesAreFoundAgain(_ selected: String) throws {

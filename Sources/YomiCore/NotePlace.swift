@@ -94,7 +94,7 @@ public enum NotePlace: Equatable, Sendable {
     // MARK: Making one
 
     /// For what's selected in a note, or for the words it touches. Nil if
-    /// there are none.
+    /// there are none, or it wouldn't be found again.
     public init?(selection: NSRange, in text: String, isMarkdown: Bool) {
         if isMarkdown, let heading = Self.headings(in: text).first(where: {
             $0.line.location <= selection.location && NSMaxRange(selection) <= NSMaxRange($0.line)
@@ -108,7 +108,9 @@ public enum NotePlace: Equatable, Sendable {
         let ns = text as NSString
         func written(_ range: ClosedRange<Int>) -> String {
             let start = words[range.lowerBound].range.location
-            let text = ns.substring(with: NSRange(location: start, length: NSMaxRange(words[range.upperBound].range) - start))
+            var text = ns.substring(with: NSRange(location: start, length: NSMaxRange(words[range.upperBound].range) - start))
+            // Without marks, but words with only marks between them stay two.
+            text = text.replacingOccurrences(of: #"(?<=[\p{L}\p{M}\p{N}])[*`]+(?=[\p{L}\p{N}])"#, with: " ", options: .regularExpression)
             return text.filter { !"*`".contains($0) }.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         }
         let whole = NSRange(location: words[first].range.location, length: NSMaxRange(words[last].range) - words[first].range.location)
@@ -121,7 +123,9 @@ public enum NotePlace: Equatable, Sendable {
                              after: context > 0 && last + 1 < words.count ? written((last + 1)...min(words.count - 1, last + context)) : nil)
             if place?.range(among: words) == whole { break }
         }
-        self = place!
+        // Better a link to the note than to nowhere in it.
+        guard let place, place.range(among: words) != nil else { return nil }
+        self = place
     }
 
     // MARK: Words
