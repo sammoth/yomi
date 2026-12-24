@@ -296,6 +296,19 @@ final class TextDocumentTests: XCTestCase {
             XCTAssertNil(disk.files[url.path])
         }
         do {
+            // With the edit undone, it's still to be there again.
+            let (document, editor) = deleted()
+            editor.type("one", in: document)
+            disk.fails = true
+            document.keepEdits()
+            guard case .unsaved = document.problem else { return XCTFail("\(String(describing: document.problem))") }
+            disk.fails = false
+            document.tryAgain()
+            XCTAssertEqual(disk.files[url.path], "one")
+            XCTAssertNil(document.problem)
+            XCTAssertFalse(document.isDirty)
+        }
+        do {
             // Nobody is left to ask.
             let (document, editor) = deleted()
             document.removeObserver(editor)

@@ -25,6 +25,8 @@ public final class TextDocument: OpenDocument {
     private var editsAnyway = false
     /// The file was there, so if it isn't now, it was deleted.
     private var wasOnDisk = false
+    /// It's to be saved as it is, also with nothing changed in it.
+    private var isWanted = false
     private let read: (URL) -> TextFile.Contents
     private let write: (String, TextFile.Encoding, URL) throws -> Void
     private let isReachable: (URL) -> Bool
@@ -62,7 +64,7 @@ public final class TextDocument: OpenDocument {
         }
     }
 
-    public var isDirty: Bool { !text.isExactly(savedText) }
+    public var isDirty: Bool { isWanted || !text.isExactly(savedText) }
 
     // MARK: Editors
 
@@ -79,7 +81,7 @@ public final class TextDocument: OpenDocument {
         guard observers.count != count else { return }
         flush()
         // There'd be nowhere left to choose, so nothing is lost.
-        if observers.isEmpty, problem == .deletedOnDisk { keepEdits() }
+        if observers.isEmpty, isDirty, problem == .deletedOnDisk { keepEdits() }
     }
 
     /// An editor changed the text: tell the others and save shortly.
@@ -123,6 +125,7 @@ public final class TextDocument: OpenDocument {
             try write(text, encoding, url)
             savedText = text
             wasOnDisk = true
+            isWanted = false
             if encoding == .unknown { encoding = .utf8 }
             problem = nil
         } catch {
@@ -169,6 +172,7 @@ public final class TextDocument: OpenDocument {
         let old = text
         (text, savedText, encoding) = (disk.text, disk.text, disk.encoding)
         wasOnDisk = true
+        isWanted = false
         problem = encoding == .unknown && !editsAnyway ? .unknownEncoding : nil
         notify(from: old, except: nil)
     }
@@ -185,7 +189,7 @@ public final class TextDocument: OpenDocument {
     public func keepEdits() {
         switch read(url) {
         case .text(let disk): savedText = disk.text
-        case .missing: wasOnDisk = false
+        case .missing: (wasOnDisk, isWanted) = (false, true)
         case .unreadable: break
         }
         save()
