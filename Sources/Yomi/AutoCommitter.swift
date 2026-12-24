@@ -183,7 +183,7 @@ final class AutoCommitter {
         changedDuringCommit = false
         // Not every time it looks whether it can.
         if state != .waiting { state = .committing }
-        queue.async { [weak self] in
+        enqueue { [weak self] in
             let result = Result { try repository.commitChanges() }
             DispatchQueue.main.async { self?.finishCommit(result, asked: asked) }
         }
@@ -226,7 +226,7 @@ final class AutoCommitter {
         guard let repository, isEnabled, !folder.isMissing else { return done() }
         timer?.invalidate()
         timer = nil
-        queue.async {
+        enqueue {
             let result = Result { try repository.commitChanges() }
             DispatchQueue.main.async {
                 self.finishCommit(result)
@@ -235,37 +235,59 @@ final class AutoCommitter {
         }
     }
 
-    /// Does something between commits, off the main thread.
-    func whenIdle(_ body: @escaping () -> Void) { queue.async(execute: body) }
+    /// How many times something was put on the queue.
+    private var turns = 0
 
-    /// Commits what there is, if that's on, so that a file can be replaced
-    /// without losing anything. Then says which files still have changes that
-    /// aren't committed.
-    func commitBeforeReplacing(then done: @escaping @MainActor (Result<[GitRepository.Change], Error>) -> Void) {
-        guard let repository else { return }
+    private func enqueue(_ body: @escaping () -> Void) {
+        turns += 1
+        queue.async(execute: body)
+    }
+
+    /// Does something between commits, off the main thread.
+    func whenIdle(_ body: @escaping () -> Void) { enqueue(body) }
+
+    /// What was found out about a file that's to be replaced.
+    struct Replaceable {
+        /// Not committed, so replacing it loses them.
+        let changes: [GitRepository.Change]
+        /// As it was then.
+        let state: DiskState
+        fileprivate let turn: Int
+    }
+
+    /// Commits what there is, if that's on, so that the file or package at
+    /// `path` can be replaced without losing anything. Then says what isn't
+    /// committed in it.
+    func commitBeforeReplacing(_ path: String) async throws -> Replaceable {
+        guard let repository else { throw GitRepository.Failure(command: "restore", output: "This folder isn\u{2019}t a git repository any more.") }
         let commits = isEnabled
-        queue.async {
-            let result = Result {
-                // What's put back couldn't be committed.
-                if try repository.isUnfinished() {
-                    throw GitRepository.Failure(command: "restore", output: "A merge or rebase isn\u{2019}t finished in this folder.")
-                }
-                if commits { _ = try? repository.commitChanges() }
-                return try repository.uncommittedChanges()
+        return try await withCheckedThrowingContinuation { done in
+            enqueue { [turn = turns + 1] in
+                done.resume(with: Result {
+                    // What's put back couldn't be committed.
+                    if try repository.isUnfinished() {
+                        throw GitRepository.Failure(command: "restore", output: "A merge or rebase isn\u{2019}t finished in this folder.")
+                    }
+                    if commits { _ = try? repository.commitChanges() }
+                    // First, so that whatever is written from here on is noticed.
+                    let state = DiskState(of: repository.notesRoot.appendingPathComponent(path))
+                    return Replaceable(changes: try repository.changesLost(byReplacing: path), state: state, turn: turn)
+                })
             }
-            DispatchQueue.main.async { done(result) }
         }
     }
 
-    /// Has `write` put back a version of a file, and gives that a commit of its
-    /// own, even with auto-commit off. `done` gets what went wrong with it.
-    func commitRestored(_ path: String, by write: () throws -> GitRepository.Version, then done: @escaping @MainActor (Error?) -> Void) throws {
+    /// Nothing was written to the file since, and no commit started that could
+    /// take what's put back before it gets one of its own.
+    func isCurrent(_ found: Replaceable, for url: URL) -> Bool {
+        turns == found.turn && DiskState(of: url) == found.state
+    }
+
+    /// Gives a file that was just put back a commit of its own, even with
+    /// auto-commit off. `done` gets what went wrong with it.
+    func commitRestored(_ path: String, to version: GitRepository.Version, then done: @escaping @MainActor (Error?) -> Void) {
         guard let repository else { return }
-        // Only this thread starts commits, so once those under way are done,
-        // none can take the file before this one does.
-        queue.sync {}
-        let version = try write()
-        queue.async {
+        enqueue {
             var result = Result { try repository.commitRestored(path, to: version) }
             // Another git (a terminal, an editor) can be busy for a moment.
             for _ in 0..<10 {

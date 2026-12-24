@@ -620,42 +620,41 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     }
 
     /// Puts back a file as it was in a commit, in a commit of its own. What it
-    /// is now is committed first, or else the user is asked.
-    private func restore(_ file: Comparison.File, in repository: GitRepository) {
+    /// is now is committed first, or else the user is asked: `agreed` is what
+    /// they said can be lost.
+    private func restore(_ file: Comparison.File, in repository: GitRepository, losing agreed: DiskState? = nil) {
         guard let commit = file.new, let committer = git.committer(for: repository.notesRoot) else { return }
-        let target = repository.notesRoot.appendingPathComponent(Comparison.shownPath(file.target))
-        performSaved { files in
-            try await files.save([target])
-            self.restore(file, to: target, from: commit, in: repository, committer)
+        let path = Comparison.shownPath(file.target)
+        let target = repository.notesRoot.appendingPathComponent(path)
+        performSaved { [weak self] files in
+            while true {
+                try await files.save([target])
+                let found = try await committer.commitBeforeReplacing(path)
+                guard let self else { return }
+                guard found.changes.isEmpty || found.state == agreed else {
+                    return self.askToReplace(path) { self.restore(file, in: repository, losing: found.state) }
+                }
+                // Nothing else happens on this thread from here to the write.
+                // If something did since the look above, that's not committed
+                // and nobody was asked about it.
+                self.workspace.flushDocuments()
+                guard committer.isCurrent(found, for: target) else { continue }
+                let version = try self.workspace.restore(file, at: commit, from: repository)
+                return committer.commitRestored(path, to: version) { error in
+                    if let error { self.perform { throw error } }
+                }
+            }
         }
     }
 
-    private func restore(_ file: Comparison.File, to target: URL, from commit: String, in repository: GitRepository, _ committer: AutoCommitter) {
-        committer.commitBeforeReplacing { [weak self] result in
-            guard let self else { return }
-            @MainActor func write() {
-                // It may have been edited while the user was asked.
-                self.performSaved { files in
-                    try await files.save([target])
-                    try committer.commitRestored(Comparison.shownPath(file.target)) {
-                        try self.workspace.restore(file, at: commit, from: repository)
-                    } then: { error in
-                        if let error { self.perform { throw error } }
-                    }
-                }
-            }
-            self.perform {
-                let changes = try result.get()
-                guard changes.contains(where: { $0.path == file.target }), let window = self.window else { return write() }
-                let name = Comparison.shownPath(file.target)
-                let alert = NSAlert()
-                alert.messageText = "Replace \u{201C}\(name)\u{201D}?"
-                alert.informativeText = "It has changes that aren\u{2019}t committed. They\u{2019}ll be lost."
-                alert.addButton(withTitle: "Replace").hasDestructiveAction = true
-                alert.addButton(withTitle: "Cancel")
-                alert.beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { write() } }
-            }
-        }
+    private func askToReplace(_ name: String, then replace: @escaping () -> Void) {
+        guard let window else { return }
+        let alert = NSAlert()
+        alert.messageText = "Replace \u{201C}\(name)\u{201D}?"
+        alert.informativeText = "It has changes that aren\u{2019}t committed. They\u{2019}ll be lost."
+        alert.addButton(withTitle: "Replace").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { replace() } }
     }
 
     @objc private func gitStateChanged() {

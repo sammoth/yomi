@@ -104,7 +104,18 @@ extension GitRepository {
 
     /// What isn't committed yet, new files included.
     public func uncommittedChanges() throws -> [Change] {
-        let output = try check(run(["status", "--porcelain=v1", "-z", "--untracked-files=all"]), "status")
+        try changes(inStatus: check(run(["status", "--porcelain=v1", "-z", "--untracked-files=all"]), "status"))
+    }
+
+    /// What putting back a file, or a whole package, would lose: changes at
+    /// `path` and in it, also in files that git ignores.
+    public func changesLost(byReplacing path: String) throws -> [Change] {
+        guard FileManager.default.fileExists(atPath: notesRoot.appendingPathComponent(path).path) else { return [] }
+        let output = try check(run(["--literal-pathspecs", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored", "--", path]), "status")
+        return changes(inStatus: output).filter { !$0.path.hasSuffix("/.DS_Store") }
+    }
+
+    private func changes(inStatus output: String) -> [Change] {
         var fields = output.split(separator: "\0").map(String.init)[...]
         var changes: [Change] = []
         while let field = fields.popFirst() {
@@ -116,7 +127,7 @@ extension GitRepository {
             if path.hasSuffix("/") { continue }
             if code.contains("D") { changes.append(.init(kind: .deleted, path: path)) }
             else if let old { changes.append(.init(kind: .renamed(from: old), path: path)) }
-            else { changes.append(.init(kind: code == "??" || code.contains("A") ? .added : .modified, path: path)) }
+            else { changes.append(.init(kind: code == "??" || code == "!!" || code.contains("A") ? .added : .modified, path: path)) }
         }
         return changes
     }
@@ -132,6 +143,27 @@ extension GitRepository {
     public func files(in folder: String, at commit: String) throws -> [String] {
         try check(run(["--literal-pathspecs", "ls-tree", "-r", "-z", "--name-only", commit, "--", folder + "/"]), "ls-tree")
             .split(separator: "\0").map(String.init)
+    }
+}
+
+/// A file, or what's in a package, as it is on disk: to see whether it was
+/// written since.
+public struct DiskState: Equatable, Sendable {
+    private struct File: Equatable {
+        var modified, size, id: Int64
+        var nanoseconds: Int
+    }
+    private var files: [String: File] = [:]
+
+    public init(of url: URL) {
+        add(url.path, as: "")
+        for name in (try? FileManager.default.subpathsOfDirectory(atPath: url.path)) ?? [] { add(url.path + "/" + name, as: name) }
+    }
+
+    private mutating func add(_ path: String, as name: String) {
+        var info = stat()
+        guard lstat(path, &info) == 0 else { return }
+        files[name] = File(modified: Int64(info.st_mtimespec.tv_sec), size: info.st_size, id: Int64(bitPattern: info.st_ino), nanoseconds: info.st_mtimespec.tv_nsec)
     }
 }
 

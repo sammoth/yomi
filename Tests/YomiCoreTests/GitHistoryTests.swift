@@ -89,6 +89,33 @@ import Testing
         }
     }
 
+    @Test func whatReplacingAPackageLoses() throws {
+        let box = try Sandbox()
+        let repo = try #require(GitRepository.find(for: box.notes))
+        try box.write("rtf", "[a].rtfd/TXT.rtf")
+        try box.write("one", "[a].rtfd/one.txt")
+        try box.write("*.log", ".gitignore")
+        _ = try repo.commitChanges()
+        func lost() throws -> [String] { try repo.changesLost(byReplacing: "[a].rtfd").map(\.path).sorted() }
+        #expect(try lost() == [])
+        let url = box.repo.appendingPathComponent("[a].rtfd"), before = DiskState(of: url)
+        #expect(DiskState(of: url) == before)
+        // Beside it, or only like its name.
+        try box.write("x", "a.rtfd/TXT.rtf")
+        try box.write("x", "[a].rtfd2")
+        #expect(try lost() == [])
+        try box.write("ignored", "[a].rtfd/x.log")
+        try box.write("new", "[a].rtfd/new.txt")
+        #expect(DiskState(of: url) != before)
+        let two = DiskState(of: url)
+        // Written in place, which leaves the package's own date alone.
+        try Data("two".utf8).write(to: url.appendingPathComponent("one.txt"))
+        #expect(DiskState(of: url) != two)
+        #expect(try lost() == ["[a].rtfd/new.txt", "[a].rtfd/one.txt", "[a].rtfd/x.log"])
+        try FileManager.default.removeItem(at: url)
+        #expect(try lost() == [] && DiskState(of: url) != two)
+    }
+
     @Test func editsCloseTogetherAreOneEntry() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .gmt
