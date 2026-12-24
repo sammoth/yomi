@@ -90,6 +90,7 @@ final class DiffController: NSViewController, NoteContentController, WKNavigatio
     private var sections: [Section] = []
     private var isComplete = false
     private var shellLoaded = false
+    private var recovery = PageRecovery()
     /// The page is to be made again, once it can be; whether from the top.
     private var pendingTop: Bool?
     private var readyCallbacks: [@MainActor () -> Void] = []
@@ -551,6 +552,12 @@ final class DiffController: NSViewController, NoteContentController, WKNavigatio
         }
         if diff.lines.count > lines.count { out += "<p class=\"more\">Showing the first \(lines.count) lines only.</p>" }
         return out + "</div>"
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        shellLoaded = false
+        webView.loadHTMLString(Self.shell, baseURL: nil)
+        if recovery.mayShowAgain(), comparison != nil { render(top: false) }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

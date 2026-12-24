@@ -26,6 +26,7 @@ final class SearchResultsController: NSViewController, NoteContentController, WK
     /// change.
     private var last: (found: SearchRunner.Found, query: SearchQuery, pattern: SearchPattern, snapshot: LibrarySnapshot)?
     private var shellLoaded = false
+    private var recovery = PageRecovery()
     /// Rendered but not yet on the page (the shell is still loading).
     private var pendingBody: String?
     /// What's on the page.
@@ -301,6 +302,14 @@ final class SearchResultsController: NSViewController, NoteContentController, WK
     }
 
     // MARK: WKNavigationDelegate
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        shellLoaded = false
+        renderedPage = nil
+        webView.loadHTMLString(SearchResultsHTML.shell, baseURL: nil)
+        // New ones on their way will be put there by themselves.
+        if recovery.mayShowAgain(), !searching, pendingBody == nil { settingsChanged() }
+    }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         shellLoaded = true

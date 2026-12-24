@@ -108,6 +108,18 @@ final class RichTextController: NSViewController, NoteContentController, NSTextV
 
 // MARK: - HTML
 
+/// For when the process a page runs in ends: WebKit then leaves the view
+/// blank. It's shown again, but not over and over if it's the page's doing.
+@MainActor
+struct PageRecovery {
+    private var last = Date.distantPast
+
+    mutating func mayShowAgain() -> Bool {
+        defer { last = Date() }
+        return Date().timeIntervalSince(last) > 10
+    }
+}
+
 /// HTML in a web view, read-only. Pages can load anything under the notes
 /// folder (stylesheets, images). Links to files in the folder open in
 /// Yomi; web links open in the browser.
@@ -121,6 +133,7 @@ final class WebController: NSViewController, NoteContentController, WKNavigation
     private var pendingFind: String?
     /// While a page loads: callbacks waiting for it (see `whenReady`).
     private var isLoadingPage = false
+    private var recovery = PageRecovery()
     private var readyCallbacks: [@MainActor () -> Void] = []
     var onOpenFile: ((URL, PanesController.Destination) -> Void)?
 
@@ -218,6 +231,10 @@ final class WebController: NSViewController, NoteContentController, WKNavigation
         webView.evaluateJavaScript(js) { result, error in
             NSLog("Yomi: web loaded: \(result ?? "nil") \(error.map { "\($0)" } ?? "")")
         }
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        if let fileURL, recovery.mayShowAgain() { load(fileURL) } else { pageLoaded() }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
