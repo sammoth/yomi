@@ -270,7 +270,7 @@ final class ContentViewController: NSViewController {
         restoring = nil
         guard let url = fileURL, workspace.folder(of: tab)?.relativePath(of: url) == tab.path else { return }
         if tab.isNeovim {
-            if !isShowingNeovim { enterNeovim(atCaret: false, focus: host?.isActive(self) ?? false) }
+            if !isShowingNeovim { enterNeovim(at: tab.place.map { TextCaret(line: $0.line, byteColumn: $0.column) }, focus: host?.isActive(self) ?? false) }
         } else if let place = tab.place {
             go(to: place)
         }
@@ -669,7 +669,7 @@ final class ContentViewController: NSViewController {
     /// ⌘E: edit the open note in Neovim, or go back to Yomi's own view.
     func toggleNeovim() {
         if isShowingResults || diff != nil { return }
-        if isShowingNeovim { leaveNeovim() } else { enterNeovim() }
+        if isShowingNeovim { leaveNeovim() } else { enterNeovim(at: current?.caret) }
     }
 
     /// Edits the open note in Neovim, at a line of it if one is given.
@@ -677,15 +677,13 @@ final class ContentViewController: NSViewController {
         if isShowingResults || diff != nil { return }
         if isShowingNeovim {
             if let url = fileURL { editInNeovim(url, line: line, focus: focus) }
-        } else { enterNeovim(atCaret: line == nil, line: line, focus: focus) }
+        } else { enterNeovim(at: line == nil ? current?.caret : nil, line: line, focus: focus) }
     }
 
-    private func enterNeovim(atCaret: Bool = true, line: Int? = nil, focus: Bool = true) {
+    private func enterNeovim(at caret: TextCaret?, line: Int? = nil, focus: Bool = true) {
         let url = fileURL
         guard let root = (url.flatMap(workspace.folder(of:)) ?? workspace.folders.first)?.url, let host else { return }
         current?.flush()
-        // Read before the editor is swapped out: Neovim opens at the same spot.
-        let caret = !atCaret ? nil : current?.caret
         let controller = neovim ?? host.neovims.take()
         neovim = controller
         onNeovimGone = []
