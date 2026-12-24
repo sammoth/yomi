@@ -265,7 +265,7 @@ public struct Backlinks: Sendable, Equatable {
             end = NSMaxRange(match.range)
             if let code = group(2) {
                 pieces.append(Piece(code, kind: .code))
-            } else if let name = group(3) {
+            } else if let name = group(3).map(NoteLinks.withoutEscape) {
                 pieces.append(Piece(name, kind: .wiki(name: name, end: group(4))))
             } else {
                 let path = group(7) ?? group(8) ?? ""

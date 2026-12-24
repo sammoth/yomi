@@ -45,6 +45,11 @@ import Testing
         #expect(shown(found.unlinked) == ["E.txt:0 [[<Plan>]]"])
     }
 
+    @Test func linksInTables() {
+        let found = find("Home/Plan.md", folder(["Plan.md": "", "T.md": "| [[Plan\\|the plan]] | b |\n|---|---|"]))
+        #expect(shown(found.linked) == ["T.md:0 | <Plan> | b |"])
+    }
+
     @Test func theSameNameTwice() {
         let notes = folder(["Garden/Plan.md": "", "Yomi/Plan.md": "", "Yomi/Map.md": "[[Plan]]", "Top.md": "[[Plan]]", "Path.md": "[[Yomi/Plan]]"])
         #expect(shown(find("Home/Yomi/Plan.md", notes).linked) == ["Path.md:0 <Yomi/Plan>", "Yomi/Map.md:0 <Plan>"])
@@ -72,6 +77,8 @@ import Testing
         #expect(path("Plan.md", "Sub") == "/n/Home/Sub/Plan.md")
         #expect(path("../Plan.md#Goals", "Sub") == "/n/Home/Plan.md")
         #expect(path("Sub/A.md", "Sub") == "/n/Home/Sub/A.md")
+        #expect(path("plan.md", "Sub") == "/n/Home/Sub/Plan.md")
+        #expect(path("../plan.MD", "Sub") == "/n/Home/Plan.md")
         #expect(["https://Plan.md", "mailto:a@example.com", "#Goals", "Gone.md", "example.com"].allSatisfy { path($0, "") == nil })
     }
 
@@ -84,6 +91,7 @@ import Testing
         #expect(target("C# tips") == "C# tips.md -")
         #expect(target("C# tips#C# 9") == "C# tips.md C# 9")
         #expect(target("#Goals") == "Sub/A.md Goals")
+        #expect(target("C# tips\\") == "C# tips.md -")
         #expect(target("Gone#Goals") == nil)
         func path(_ file: String) -> String? { NoteLinks.path(to: URL(fileURLWithPath: file), in: library) }
         #expect(path("/n/Home/Sub/A.md") == "Sub/A.md")

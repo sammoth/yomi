@@ -23,6 +23,8 @@ public struct NoteLinks: Sendable {
     private var urls: [String: URL] = [:]
     /// Full path → id
     private var ids: [String: String] = [:]
+    /// The same in lowercase, as most disks don't tell them apart.
+    private var lowercasedIDs: [String: String] = [:]
     private let rootPath: String?
     /// Name and path of each notes folder, the notes' own first.
     private var folders: [(name: String, path: String)] = []
@@ -46,6 +48,7 @@ public struct NoteLinks: Sendable {
         for (entry, id, _) in entries {
             urls[id] = entry.url
             ids[entry.id] = id
+            if lowercasedIDs[entry.id.lowercased()] == nil { lowercasedIDs[entry.id.lowercased()] = id }
             name(id, id)
         }
         for (entry, id, _) in entries where entry.kind != .markdown {
@@ -72,6 +75,7 @@ public struct NoteLinks: Sendable {
     /// The id of the file that `[[name]]` or `[[name#place]]` goes to, and
     /// what's after the `#`. `[[#place]]` is in the note itself, whose id is `note`.
     public func target(of name: String, from folder: String, note: String? = nil) -> (id: String, fragment: String?)? {
+        let name = Self.withoutEscape(name)
         if let id = id(for: name, from: folder) { return (id, nil) }
         // Names can have a `#` too.
         var rest = name[...]
@@ -84,6 +88,9 @@ public struct NoteLinks: Sendable {
         return nil
     }
 
+    /// In a table it's `[[name\|text]]`, and the `\` isn't the name's.
+    static func withoutEscape(_ name: String) -> String { name.hasSuffix("\\") ? String(name.dropLast()) : name }
+
     /// The file that the path of `[text](path)` or `![text](path)` goes to,
     /// from a note in `folder`. Looked for beside the note, then from the
     /// notes folder, then from all of them, with or without their name.
@@ -95,7 +102,9 @@ public struct NoteLinks: Sendable {
         var places = decoded.hasPrefix("/") ? [decoded, rootPath + decoded] : [rootPath + "/" + folder + "/" + decoded, rootPath + "/" + decoded]
         for folder in folders where decoded.hasPrefix(folder.name + "/") { places.append(folder.path + decoded.dropFirst(folder.name.count)) }
         for folder in folders { places.append(folder.path + "/" + decoded) }
-        for place in places { if let id = ids[Self.normalized(place)] { return urls[id] } }
+        for place in places.map(Self.normalized) {
+            if let id = ids[place] ?? lowercasedIDs[place.lowercased()] { return urls[id] }
+        }
         // Images are found by name, wherever they are.
         return isImage ? id(for: (decoded as NSString).lastPathComponent, from: folder).flatMap { urls[$0] } : nil
     }

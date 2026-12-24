@@ -609,7 +609,7 @@ final class ContentViewController: NSViewController {
         if let destination = PathLinks.destination(of: link) { return goal(ofDestination: destination) }
         guard let root = fileURL.flatMap({ workspace.folder(of: $0)?.url }) else { return nil }
         let url = root.appendingPathComponent(link)
-        if FileManager.default.fileExists(atPath: url.path) { return .file(url, nil) }
+        if FileManager.default.fileExists(atPath: url.path), !Workspace.isFolder(url) { return .file(url, nil) }
         if let target = markdown.model.target(ofLink: link) { return .file(target.url, target.place) }
         return URL(string: link).flatMap { $0.scheme == nil ? nil : .web($0) }
     }
