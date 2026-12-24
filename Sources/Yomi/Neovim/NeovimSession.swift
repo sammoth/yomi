@@ -105,32 +105,37 @@ final class NeovimSession: NSObject {
         return ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
     }
 
-    /// Saves everything and quits Neovim cleanly, so it removes its swap
+    /// Saves everything and quits each Neovim cleanly, so it removes its swap
     /// files (a killed Neovim leaves them, and the next open shows the
-    /// "swap file found" prompt). Waits up to about three seconds.
-    func stop() {
-        guard isRunning else { return }
-        let done = DispatchSemaphore(value: 0)
-        let socket = socketPath, rpc = rpc
-        queue.async {
-            _ = Self.evaluate("YomiSave()", rpc: rpc, socket: socket)
-            // Neovim exits while answering, so this reports a failure; that's
-            // fine, and the command-line client would only wait for a socket
-            // that's gone.
-            _ = rpc.eval("execute('qa!')")
-            rpc.close()
-            done.signal()
+    /// "swap file found" prompt). All at once, waiting up to about three
+    /// seconds.
+    static func stop(_ sessions: [NeovimSession]) {
+        let running = sessions.filter(\.isRunning)
+        guard !running.isEmpty else { return }
+        let done = DispatchGroup()
+        for session in running {
+            let socket = session.socketPath, rpc = session.rpc
+            session.queue.async(group: done) {
+                _ = Self.evaluate("YomiSave()", rpc: rpc, socket: socket)
+                // Neovim exits while answering, so this reports a failure; that's
+                // fine, and the command-line client would only wait for a socket
+                // that's gone.
+                _ = rpc.eval("execute('qa!')")
+                rpc.close()
+            }
         }
         _ = done.wait(timeout: .now() + 2)
-        // Give it a moment to exit by itself before forcing it.
+        // Give them a moment to exit by themselves before forcing it.
         let deadline = Date().addingTimeInterval(1)
-        while FileManager.default.fileExists(atPath: socketPath), Date() < deadline {
+        while running.contains(where: { FileManager.default.fileExists(atPath: $0.socketPath) }), Date() < deadline {
             RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         }
-        // Close the terminal either way: a hidden one isn't told about the
-        // exit and would sit at Ghostty's "Process exited" prompt.
-        terminal?.close()
-        isRunning = false
+        for session in running {
+            // Close the terminal either way: a hidden one isn't told about the
+            // exit and would sit at Ghostty's "Process exited" prompt.
+            session.terminal?.close()
+            session.isRunning = false
+        }
     }
 
     // MARK: Remote control

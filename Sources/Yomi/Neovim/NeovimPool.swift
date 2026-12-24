@@ -67,7 +67,7 @@ final class NeovimPool {
 
     /// Saves and quits them all (on quit, or when another folder opens).
     func stopAll() {
-        all.forEach { $0.session.stop() }
+        NeovimSession.stop(all.map(\.session))
     }
 
     /// Saves what's in them. Calls back when that's done, or after a few
