@@ -43,6 +43,23 @@ struct NotePlaceTests {
         #expect(NotePlace(fragment: "", isEscaped: true) == nil)
     }
 
+    @Test func headingsWithAHash() {
+        let text = "# Notes\n## C# notes\n## C#\n## Chapter\n### Section 2\n"
+        func found(_ fragment: String, isEscaped: Bool = false) -> String? {
+            NotePlace(fragment: fragment, isEscaped: isEscaped)?.range(in: text, isMarkdown: true).map { (text as NSString).substring(with: $0) }
+        }
+        #expect(found("C# notes") == "## C# notes")
+        #expect(found("C%23%20notes", isEscaped: true) == "## C# notes")
+        #expect(found("c-notes", isEscaped: true) == "## C# notes")
+        #expect(found("C#") == "## C#")
+        #expect(found("Chapter#C# notes") == "## C# notes")
+        #expect(found("Chapter#Section 2") == "### Section 2")
+        #expect(found("Chapter # Section: 2") == "### Section 2")
+        #expect(found("#Notes") == "# Notes")
+        #expect(found("Notes#Gone") == nil)
+        #expect(found("#") == nil)
+    }
+
     @Test func blocks() {
         #expect(found("^cats")?.hasPrefix("The cat sat.") == true)
         #expect(found("^one") == "One")

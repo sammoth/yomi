@@ -28,9 +28,8 @@ public enum NotePlace: Equatable, Sendable {
             return
         }
         let text = (isEscaped ? fragment.removingPercentEncoding ?? fragment : fragment).trimmingCharacters(in: .whitespaces)
-        // `#Chapter#Section` in Obsidian.
         guard let last = text.split(separator: "#").last.map(String.init) else { return nil }
-        self = last.hasPrefix("^") ? .block(String(last.dropFirst())) : .heading(last)
+        self = last.hasPrefix("^") ? .block(String(last.dropFirst())) : .heading(text)
     }
 
     /// What goes after the `#` in `[text](path#…)`.
@@ -179,11 +178,31 @@ public enum NotePlace: Equatable, Sendable {
         return found
     }
 
-    /// By its text, or as GitHub and others write it: `my-heading`, and
-    /// `my-heading-1` for the second with that text.
+    /// A heading can have a `#` itself, and Obsidian writes `#Chapter#Section`:
+    /// all of it is looked for first, then what's after each `#`.
     private static func range(ofHeading name: String, in text: String) -> NSRange? {
         let headings = headings(in: text)
-        let wanted = words(in: name).map(\.text)
+        var names = [name]
+        var rest = name[...]
+        while let hash = rest.firstIndex(of: "#") {
+            rest = rest[rest.index(after: hash)...]
+            let name = rest.trimmingCharacters(in: .whitespaces)
+            if name.contains(where: { $0 != "#" }) { names.append(name) }
+        }
+        for isLoose in [false, true] {
+            for name in names { if let found = range(ofHeading: name, among: headings, isLoose: isLoose) { return found } }
+        }
+        return nil
+    }
+
+    /// By its text, or as GitHub and others write it: `my-heading`, and
+    /// `my-heading-1` for the second with that text. `isLoose` is by its
+    /// words, whatever is between them.
+    private static func range(ofHeading name: String, among headings: [Heading], isLoose: Bool) -> NSRange? {
+        if isLoose {
+            let wanted = words(in: name).map(\.text)
+            return wanted.isEmpty ? nil : headings.first { words(in: $0.text).map(\.text) == wanted }?.line
+        }
         if let same = headings.first(where: { $0.text.lowercased() == name.lowercased() }) { return same.line }
         var counts: [String: Int] = [:]
         for heading in headings {
@@ -192,7 +211,7 @@ public enum NotePlace: Equatable, Sendable {
             counts[slug] = count + 1
             if name.lowercased() == (count == 0 ? slug : "\(slug)-\(count)") { return heading.line }
         }
-        return wanted.isEmpty ? nil : headings.first { words(in: $0.text).map(\.text) == wanted }?.line
+        return nil
     }
 
     private static func slug(_ heading: String) -> String {
