@@ -1,0 +1,91 @@
+import AppKit
+import Testing
+import YomiCore
+@testable import Yomi
+
+@MainActor
+@Suite struct StorageDocumentTests {
+    /// Runs `body` with a note called `name` that has "One" in it.
+    private func withNote(_ name: String, _ body: (StorageDocument, URL) throws -> Void) throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("yomi-storage-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent(name)
+        try write("One", to: url)
+        try body(StorageDocument(url: url, workspace: Workspace()), url)
+    }
+
+    private func write(_ text: String, to url: URL) throws {
+        let rich = NSAttributedString(string: text), all = NSRange(location: 0, length: rich.length)
+        switch url.pathExtension {
+        case "rtfd":
+            try rich.fileWrapper(from: all, documentAttributes: [.documentType: NSAttributedString.DocumentType.rtfd])
+                .write(to: url, options: .atomic, originalContentsURL: nil)
+        case "rtf": try rich.data(from: all, documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]).write(to: url, options: .atomic)
+        default: try text.write(to: url, atomically: true, encoding: .utf8)
+        }
+        // Dates can be too coarse to tell two writes in a row apart.
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -100)], ofItemAtPath: url.path)
+    }
+
+    private func onDisk(_ url: URL) throws -> String {
+        url.pathExtension == "txt" ? try String(contentsOf: url, encoding: .utf8) : try NSAttributedString(url: url, options: [:], documentAttributes: nil).string
+    }
+
+    private func type(_ text: String, in document: StorageDocument) {
+        document.undoManager.registerUndo(withTarget: document.storage) { _ in }
+        document.storage.append(NSAttributedString(string: text))
+        document.edited(in: nil)
+    }
+
+    /// The folder's watcher reports a change, a moment later. In the app, `URL`
+    /// has then forgotten the date it read before, as a new one has.
+    private func reported(_ document: StorageDocument) {
+        document.move(to: URL(fileURLWithPath: document.url.path))
+        document.fileMayHaveChanged()
+    }
+
+    /// That's so for Yomi's own saves too.
+    @Test(arguments: ["a.rtf", "a.rtfd", "a.txt"])
+    func itsOwnSaveIsNoChange(_ name: String) throws {
+        try withNote(name) { document, url in
+            for (typed, expected) in [(" two", "One two"), (" three", "One two three")] {
+                type(typed, in: document)
+                document.flush()
+                reported(document)
+                #expect(document.problem == nil && !document.isDirty)
+                #expect(document.undoManager.canUndo)
+                try #expect(onDisk(url) == expected)
+            }
+            // Reported only once there's more.
+            type(" four", in: document)
+            document.flush()
+            type(" five", in: document)
+            reported(document)
+            #expect(document.problem == nil && document.isDirty)
+            document.flush()
+            try #expect(onDisk(url) == "One two three four five")
+        }
+    }
+
+    @Test(arguments: ["a.rtf", "a.rtfd", "a.txt"])
+    func changesByOtherAppsShowUnlessThereAreEdits(_ name: String) throws {
+        try withNote(name) { document, url in
+            try? FileManager.default.removeItem(at: url)
+            try write("Other", to: url)
+            document.fileMayHaveChanged()
+            #expect(document.storage.string == "Other")
+            type(" mine", in: document)
+            try? FileManager.default.removeItem(at: url)
+            try write("Theirs", to: url)
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -50)], ofItemAtPath: url.path)
+            document.fileMayHaveChanged()
+            #expect(document.problem == .changedOnDisk)
+            document.flush()
+            try #expect(onDisk(url) == "Theirs")
+            document.keepEdits()
+            #expect(document.problem == nil)
+            try #expect(onDisk(url) == "Other mine")
+        }
+    }
+}

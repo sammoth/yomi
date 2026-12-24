@@ -2,9 +2,12 @@ import AppKit
 import YomiCore
 
 /// Modification date, for noticing changes made by other apps to files
-/// that can't be compared as text.
+/// that can't be compared as text. As it is now: a `URL` keeps the one it read
+/// before, and copies of it do too.
 func modificationDate(_ url: URL) -> Date? {
-    (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+    var url = url
+    url.removeCachedResourceValue(forKey: .contentModificationDateKey)
+    return (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
 }
 
 /// An open plain or rich text file. Every text view showing it lays out this

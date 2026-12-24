@@ -108,6 +108,12 @@ let package = Package(
             dependencies: ["YomiCore"],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
+        // Of the app itself, so they need all that it does.
+        .testTarget(
+            name: "YomiTests",
+            dependencies: ["Yomi", "YomiCore"],
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
     ]
 )
 
