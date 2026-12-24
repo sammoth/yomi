@@ -24,18 +24,20 @@ final class MarkdownDisplay {
 @MainActor
 final class HiddenLinkEnds {
     private var ends: [Int: [String?]] = [:]
+    /// Most changes leave them as they are: then it's the same array again.
+    private var last: [String?] = []
 
     func remember(_ text: String) {
         guard text.contains("[["), text.contains("|") else { return }
-        let (display, links) = WikiLinkService.makeDisplayState(from: text)
-        guard links.values.contains(where: { $0.id != nil }) else { return }
+        let found = LinkEnds(in: text)
+        guard found.ends.contains(where: { $0 != nil }) else { return }
         if ends.count > 20_000 { ends = [:] }
         ends[display.hashValue] = links.sorted { $0.key.location < $1.key.location }.map(\.value.id)
     }
 
     /// Puts the ends back as attributes, before the engine reads the text.
     func restore(in textView: NSTextView) {
-        guard let storage = textView.textStorage, let ends = ends[textView.string.hashValue] else { return }
+        guard let storage = textView.textStorage, let ends = ends[LinkEnds.key(ofShown: textView.string)] else { return }
         let links = WikiLinkService.makeDisplayState(from: textView.string).metadata.keys.sorted { $0.location < $1.location }
         guard links.count == ends.count else { return }
         for (link, end) in zip(links, ends) {
