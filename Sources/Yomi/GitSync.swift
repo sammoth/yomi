@@ -157,7 +157,7 @@ final class GitSync {
         if merged.wait(timeout: .now() + Self.patience) == .success { finish() }
     }
 
-    private static let patience: TimeInterval = 30
+    private static let patience: TimeInterval = 5
 
     // MARK: By itself
 
