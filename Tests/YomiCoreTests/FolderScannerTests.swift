@@ -26,4 +26,25 @@ import Testing
             #expect(try #require(after.entries.first).modified > past.addingTimeInterval(500))
         }
     }
+
+    @Test func linksAddNothingTwice() throws {
+        try inFolder { folder in
+            func url(_ path: String) -> URL { folder.appendingPathComponent(path) }
+            func link(_ path: String, to target: String) throws { try FileManager.default.createSymbolicLink(at: url(path), withDestinationURL: url(target)) }
+            for path in ["Sub", ".hidden"] { try FileManager.default.createDirectory(at: url(path), withIntermediateDirectories: true) }
+            for path in ["Sub/z.md", ".hidden/x.md"] { try "text".write(to: url(path), atomically: true, encoding: .utf8) }
+            // Before and after what they go to.
+            for path in ["a.md", "Sub/zz.md"] { try link(path, to: "Sub/z.md") }
+            try link("Folder", to: "Sub")
+            try link("gone.md", to: "nothing.md")
+            // Listed nowhere else.
+            try link("x.md", to: ".hidden/x.md")
+            let scanner = FolderScanner(root: folder)
+            for _ in 0..<2 {
+                let found = scanner.scan()
+                #expect(found.entries.map(\.relativePath).sorted() == [".hidden/x.md", "Sub/z.md"])
+                #expect(found.folders == ["Sub"])
+            }
+        }
+    }
 }

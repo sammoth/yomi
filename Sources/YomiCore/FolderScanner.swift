@@ -41,7 +41,7 @@ public final class FolderScanner: @unchecked Sendable {
     }
 
     public func scan() -> FolderSnapshot {
-        let keys: [URLResourceKey] = [.isDirectoryKey, .isPackageKey, .contentModificationDateKey, .fileSizeKey, .totalFileSizeKey]
+        let keys: [URLResourceKey] = [.isDirectoryKey, .isPackageKey, .isSymbolicLinkKey, .contentModificationDateKey, .fileSizeKey, .totalFileSizeKey]
         let fm = FileManager.default
         guard let walker = fm.enumerator(
             at: root,
@@ -55,39 +55,46 @@ public final class FolderScanner: @unchecked Sendable {
         var texts: [String: String] = [:]
         var fresh: [String: (entry: NoteEntry, text: String?)] = [:]
 
+        func add(_ relative: String, _ values: URLResourceValues?, isDirectory: Bool) {
+            let url = URL(fileURLWithPath: rootPath + relative, isDirectory: isDirectory)
+            var modified = values?.contentModificationDate ?? .distantPast
+            var size = values?.fileSize ?? values?.totalFileSize ?? 0
+            if isDirectory, let inside = Self.inside(package: url) {
+                modified = max(modified, inside.modified)
+                size = inside.size
+            }
+            let item = if let cached = cache[relative], cached.entry.modified == modified, cached.entry.size == size { cached }
+                else { Self.read(url, relative: relative, modified: modified, size: size) }
+            fresh[relative] = item
+            entries.append(item.entry)
+            if let text = item.text { texts[item.entry.id] = text }
+        }
+
+        var links: [URL] = []
         for case let url as URL in walker {
             let name = url.lastPathComponent
             let values = try? url.resourceValues(forKeys: Set(keys))
             let isDir = values?.isDirectory ?? false
-            let isPackage = values?.isPackage ?? false
             if Self.ignoredNames.contains(name) {
                 if isDir { walker.skipDescendants() }
+                continue
+            }
+            if values?.isSymbolicLink == true {
+                links.append(url)
                 continue
             }
             let path = url.resolvingSymlinksInPath().path
             guard path.hasPrefix(rootPath) else { continue }
             let relative = String(path.dropFirst(rootPath.count))
-
-            if isDir && !isPackage {
-                folders.append(relative)
-                continue
-            }
-
-            var modified = values?.contentModificationDate ?? .distantPast
-            var size = values?.fileSize ?? values?.totalFileSize ?? 0
-            if isDir, let inside = Self.inside(package: url) {
-                modified = max(modified, inside.modified)
-                size = inside.size
-            }
-            if let cached = cache[relative], cached.entry.modified == modified, cached.entry.size == size {
-                fresh[relative] = cached
-            } else {
-                let fileURL = URL(fileURLWithPath: path, isDirectory: isPackage)
-                fresh[relative] = Self.read(fileURL, relative: relative, modified: modified, size: size)
-            }
-            let item = fresh[relative]!
-            entries.append(item.entry)
-            if let text = item.text { texts[item.entry.id] = text }
+            if isDir && values?.isPackage != true { folders.append(relative) } else { add(relative, values, isDirectory: isDir) }
+        }
+        // The file a link goes to is listed once, as itself. Folders are only
+        // listed where they are.
+        for link in links {
+            let url = link.resolvingSymlinksInPath()
+            guard url.path.hasPrefix(rootPath), case let relative = String(url.path.dropFirst(rootPath.count)), fresh[relative] == nil,
+                  let values = try? url.resourceValues(forKeys: Set(keys)), values.isDirectory != true || values.isPackage == true else { continue }
+            add(relative, values, isDirectory: values.isDirectory == true)
         }
 
         cache = fresh
