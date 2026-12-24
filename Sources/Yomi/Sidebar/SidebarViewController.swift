@@ -211,9 +211,7 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
         let folder = listedFolder?.url.path
         guard folder != list.folder else { return }
         list.folder = folder
-        // What's asked for, which may not have been found yet: at first
-        // there's nothing to search.
-        if !query.pattern.isEmpty { search() }
+        if !pattern.isEmpty { search() }
     }
 
     private var notesView: NSView { mode == .list ? list.tableView : tree.outlineView }
@@ -249,7 +247,9 @@ final class SidebarViewController: NSViewController, NSSearchFieldDelegate {
 
     @objc private func workspaceDidChange() {
         updateLimit()
-        if !pattern.isEmpty { search() }
+        // What's asked for, which may not have been found yet: at first
+        // there's nothing to search.
+        if !query.pattern.isEmpty { search() }
     }
 
     /// Again, after a change to what's searched.

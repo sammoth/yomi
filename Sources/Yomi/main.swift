@@ -10,6 +10,7 @@ import GhosttyUI
 //   optional: YOMI_SELECT=<relative path>[#<zero-based line>][|<relative path>…]  YOMI_WIDTH  YOMI_HEIGHT  YOMI_DARK=1
 //             YOMI_SIDEBAR=list|tree
 //             YOMI_SEARCH=<query>  (typed into the search field before selecting)
+//             YOMI_EARLY_SEARCH=<query>  (the same, before the notes are read)
 //             YOMI_RESULTS=1       (then show all matches)
 //             YOMI_RESULTS_CLICK=<CSS selector>  (then click that element in the results)
 //             YOMI_FOCUS=<n>       (focus the editor after the n-th selection, 1-based)
@@ -89,6 +90,11 @@ enum Snapshot {
         defer { commands?.stop() }
         if let mode = env["YOMI_SIDEBAR"] {
             controller.sidebar.show(mode == "tree" ? .tree : .list, remember: false)
+        }
+
+        if let query = env["YOMI_EARLY_SEARCH"] {
+            NSLog("Yomi do: searches early, read=\(workspace.snapshot != nil)")
+            controller.sidebar.setSearch(query)
         }
 
         /// Appends to the open markdown note, as an edit made in its editor.
