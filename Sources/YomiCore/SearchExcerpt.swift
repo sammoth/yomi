@@ -43,13 +43,13 @@ public struct SearchExcerpt: Sendable, Equatable {
     /// The excerpt of `text` around `matchLines` (zero-based). Markdown lines
     /// are classified; other kinds are plain text.
     public static func make(text: String, matchLines: [Int], pattern: SearchPattern, markdown: Bool) -> SearchExcerpt {
-        let lines = text.components(separatedBy: "\n")
+        let lines = Lines.of(text)
         let kinds = markdown ? classify(lines) : Array(repeating: Kind.text, count: lines.count)
         let shown = { (i: Int) -> Bool in
             // Blank lines, fences and front matter delimiters carry nothing.
             let trimmed = lines[i].trimmingCharacters(in: .whitespaces)
             if trimmed.isEmpty { return false }
-            if markdown, trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") { return false }
+            if case .code = kinds[i], trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") { return false }
             if markdown, kinds[i] == .frontMatter, trimmed == "---" || trimmed == "..." { return false }
             return true
         }
@@ -107,27 +107,19 @@ public struct SearchExcerpt: Sendable, Equatable {
     public static func classify(_ lines: [String]) -> [Kind] {
         var kinds: [Kind] = []
         kinds.reserveCapacity(lines.count)
-        var inFrontMatter = lines.first?.trimmingCharacters(in: .whitespaces) == "---"
-        var fence: (marker: String, language: String?)?
+        let frontMatter = FrontMatter.count(in: lines)
+        var fence: CodeFence?
         for (i, line) in lines.enumerated() {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if inFrontMatter {
-                kinds.append(.frontMatter)
-                if i > 0, trimmed == "---" || trimmed == "..." { inFrontMatter = false }
-                continue
-            }
+            if i < frontMatter { kinds.append(.frontMatter); continue }
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
             if let open = fence {
                 kinds.append(.code(language: open.language))
-                if trimmed.hasPrefix(open.marker), trimmed.allSatisfy({ $0 == open.marker.first }) {
-                    fence = nil
-                }
+                if open.isClosed(by: trimmed) { fence = nil }
                 continue
             }
-            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-                let marker = String(trimmed.prefix(3))
-                let language = trimmed.drop(while: { $0 == "`" || $0 == "~" }).trimmingCharacters(in: .whitespaces)
-                fence = (marker, language.isEmpty ? nil : language)
-                kinds.append(.code(language: fence!.language))
+            if let open = CodeFence(opening: trimmed) {
+                fence = open
+                kinds.append(.code(language: open.language))
                 continue
             }
             if let level = headingLevel(trimmed) {

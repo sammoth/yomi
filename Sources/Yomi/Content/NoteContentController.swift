@@ -62,21 +62,17 @@ struct TextCaret: Equatable {
     static func of(_ textView: NSTextView) -> TextCaret {
         let text = textView.string as NSString
         let location = min(textView.selectedRange().location, text.length)
-        let lineRange = text.lineRange(for: NSRange(location: location, length: 0))
-        var line = 0
-        text.enumerateSubstrings(in: NSRange(location: 0, length: lineRange.location),
-                                 options: [.byLines, .substringNotRequired]) { _, _, _, _ in line += 1 }
-        let prefix = text.substring(with: NSRange(location: lineRange.location, length: location - lineRange.location))
-        return TextCaret(line: line, byteColumn: prefix.utf8.count)
+        let start = Lines.range(at: location, in: text).location
+        let prefix = text.substring(with: NSRange(location: start, length: location - start))
+        return TextCaret(line: Lines.number(at: location, in: text), byteColumn: prefix.utf8.count)
     }
 
     /// The UTF-16 offset in `text` of this line and byte column, clamped to
     /// the line (and the text).
     func location(in text: NSString) -> Int {
-        let start = SearchHighlight.lineStart(line, in: text)
+        let start = Lines.start(of: line, in: text)
         guard start < text.length else { return text.length }
-        let lineRange = text.lineRange(for: NSRange(location: start, length: 0))
-        let lineText = text.substring(with: lineRange).trimmingCharacters(in: .newlines)
+        let lineText = text.substring(with: Lines.range(at: start, in: text))
         var bytes = 0
         var offset = 0
         for char in lineText {

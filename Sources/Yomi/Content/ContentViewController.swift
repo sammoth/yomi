@@ -294,10 +294,7 @@ final class ContentViewController: NSViewController {
         if isPreview, place == nil, let line {
             onceShown(url) { textView in
                 let text = textView.string as NSString
-                let start = SearchHighlight.lineStart(line, in: text)
-                var end = 0
-                text.getLineStart(nil, end: nil, contentsEnd: &end, for: NSRange(location: start, length: 0))
-                SearchHighlight.mark(NSRange(location: start, length: end - start), in: textView)
+                SearchHighlight.mark(Lines.range(at: Lines.start(of: line, in: text), in: text), in: textView)
             }
         }
     }
@@ -331,7 +328,7 @@ final class ContentViewController: NSViewController {
     func putCaret(atLine line: Int) {
         guard let url = fileURL else { return }
         onceShown(url) { textView in
-            textView.setSelectedRange(NSRange(location: SearchHighlight.lineStart(line, in: textView.string as NSString), length: 0))
+            textView.setSelectedRange(NSRange(location: Lines.start(of: line, in: textView.string as NSString), length: 0))
         }
     }
 

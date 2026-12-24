@@ -84,7 +84,7 @@ public struct Backlinks: Sendable, Equatable {
             let links = NoteLinks(snapshot: snapshot, root: folder.content.root)
             let found = concurrently(folder.content.entries, { entry -> [(id: String, use: Use)]? in
                 guard entry.kind == .markdown, let text = snapshot.texts[entry.id], text.contains("[[") || text.contains("](") else { return nil }
-                let lines = text.components(separatedBy: "\n")
+                let lines = Lines.of(text)
                 var found: [(id: String, use: Use)] = []
                 for (i, line) in lines.enumerated() where line.contains("[[") || line.contains("](") {
                     for piece in pieces(of: line) where isCandidate(piece) {
@@ -137,7 +137,7 @@ public struct Backlinks: Sendable, Equatable {
 
     private static func lines(of entry: NoteEntry, _ text: String, linkingTo target: NoteEntry, _ links: NoteLinks) -> [Mention] {
         guard text.contains("[[") || text.contains("](") else { return [] }
-        let lines = text.components(separatedBy: "\n")
+        let lines = Lines.of(text)
         var found: [(Int, [Piece])] = []
         for (i, line) in lines.enumerated() where line.contains("[[") || line.contains("](") {
             let pieces = pieces(of: line).map { piece in
@@ -199,7 +199,7 @@ public struct Backlinks: Sendable, Equatable {
 
     private static func lines(_ text: String, mentioning pattern: NSRegularExpression, isMarkdown: Bool) -> [Mention] {
         guard pattern.firstMatch(in: text, range: NSRange(location: 0, length: text.utf16.count)) != nil else { return [] }
-        let lines = text.components(separatedBy: "\n")
+        let lines = Lines.of(text)
         var found: [(Int, [Piece])] = []
         for (i, line) in lines.enumerated() {
             guard pattern.firstMatch(in: line, range: NSRange(location: 0, length: line.utf16.count)) != nil else { continue }

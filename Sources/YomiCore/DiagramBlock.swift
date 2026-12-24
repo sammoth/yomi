@@ -14,30 +14,27 @@ public struct DiagramBlock: Equatable, Sendable {
         guard text.contains("```") else { return [] }
         let ns = text as NSString
         var blocks: [DiagramBlock] = []
-        /// The fence that's open: how many backticks, whether it's Mermaid's,
+        /// The fence that's open: what it is, whether it's Mermaid's,
         /// where it starts, and where its code does.
-        var open: (ticks: Int, isDiagram: Bool, start: Int, code: Int)?
-        var location = 0
-        while location < ns.length {
-            var next = 0, end = 0
-            ns.getLineStart(nil, end: &next, contentsEnd: &end, for: NSRange(location: location, length: 0))
-            defer { location = next }
-            var ticks = 0
-            while location + ticks < end, ns.character(at: location + ticks) == 0x60 { ticks += 1 }
-            guard ticks >= 3 else { continue }
-            let rest = ns.substring(with: NSRange(location: location + ticks, length: end - location - ticks)).trimmingCharacters(in: .whitespaces)
+        var open: (fence: CodeFence, isDiagram: Bool, start: Int, code: Int)?
+        let lines = Lines.ranges(in: ns)
+        for (i, range) in lines.enumerated() where range.length >= 3 && ns.character(at: range.location) == 0x60 {
+            // The editor has only these, at the start of a line.
+            let line = ns.substring(with: range), location = range.location
+            guard line.hasPrefix("```") else { continue }
             if let fence = open {
-                guard ticks >= fence.ticks, rest.isEmpty else {
+                guard fence.fence.isClosed(by: line) else {
                     open?.isDiagram = false
                     continue
                 }
                 if fence.isDiagram {
+                    let ticks = line.prefix { $0 == "`" }.count
                     blocks.append(DiagramBlock(range: NSRange(location: fence.start, length: location + ticks - fence.start),
                                                code: NSRange(location: fence.code, length: location - fence.code)))
                 }
                 open = nil
-            } else if !rest.contains("`") {
-                open = (ticks, isDiagram(language: rest), location, next)
+            } else if let fence = CodeFence(opening: line) {
+                open = (fence, isDiagram(language: fence.info), location, i + 1 < lines.count ? lines[i + 1].location : ns.length)
             }
         }
         return blocks

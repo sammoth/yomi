@@ -327,14 +327,13 @@ final class CommandServer {
             return Found(total: hits.count, notes: hits.prefix(command.limit).compactMap { hit in
                 guard let entry = byID[hit.id] else { return nil }
                 let wanted = Set(hit.lines.prefix(most))
-                var lines: [Line] = [], i = 0
-                (library.searchableText(of: hit.id) ?? "").enumerateLines { line, stop in
+                var lines: [Line] = []
+                Lines.each(in: library.searchableText(of: hit.id) ?? "") { line, i in
                     if wanted.contains(i) {
                         let text = NoteSearch.excerpt(line, around: pattern)
                         lines.append(entry.kind.isNote ? .init(line: i + 1, text: text) : .init(page: library.fileTexts[hit.id]?.page(ofLine: i), text: text))
                     }
-                    i += 1
-                    stop = lines.count == wanted.count
+                    return lines.count < wanted.count
                 }
                 return .init(note: library.address(of: entry), path: entry.url.path, title: entry.title, matches: hit.matchCount, lines: lines)
             })

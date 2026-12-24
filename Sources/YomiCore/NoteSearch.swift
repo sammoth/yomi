@@ -59,12 +59,11 @@ public enum NoteSearch {
         var count = 0
         var snippet: String?
         var fallbackSnippet: String?
-        var index = 0
         let isSingle = pattern.terms.count < 2
         var isTogether = isSingle || pattern.matches([entry.title]) || pattern.matches([entry.relativePath])
         // Until a line has all the terms, which is the one to show.
         var isLooking = !isSingle
-        text.enumerateLines { line, stop in
+        Lines.each(in: text) { line, index in
             let found = pattern.ranges(in: line)
             if !found.isEmpty {
                 count += found.count
@@ -85,9 +84,8 @@ public enum NoteSearch {
                     // It's about the markup, `^- ` say.
                     fallbackSnippet = line.trimmingCharacters(in: .whitespaces)
                 }
-                if count > 10_000 { stop = true }
             }
-            index += 1
+            return count <= 10_000
         }
         return Hit(id: entry.id, lines: lines, matchCount: count,
                    snippet: snippet ?? fallbackSnippet.map { trimmed($0, around: pattern) }, isTogether: isTogether)

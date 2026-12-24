@@ -44,10 +44,10 @@ enum SearchHighlight {
         guard scroll else { return ranges.count }
         var target: NSRange?
         if let line {
-            let start = lineStart(line, in: string as NSString)
+            let start = Lines.start(of: line, in: string as NSString)
             target = ranges.first { $0.location >= start } ?? NSRange(location: start, length: 0)
             // A match on a later line than asked for: show the line itself.
-            if let t = target, t.location > lineStart(line + 1, in: string as NSString) {
+            if let t = target, t.location > Lines.start(of: line + 1, in: string as NSString) {
                 target = NSRange(location: start, length: 0)
             }
         } else {
@@ -149,10 +149,7 @@ enum SearchHighlight {
         let top = textView.convert(NSPoint(x: clip.bounds.midX, y: clip.bounds.minY + 4), from: clip)
         let text = textView.string as NSString
         let index = min(character(at: top, in: textView), text.length)
-        var line = 0
-        text.enumerateSubstrings(in: NSRange(location: 0, length: text.lineRange(for: NSRange(location: index, length: 0)).location),
-                                 options: [.byLines, .substringNotRequired]) { _, _, _, _ in line += 1 }
-        return .init(line: line, column: 0, fraction: 0.02)
+        return .init(line: Lines.number(at: index, in: text), column: 0, fraction: 0.02)
     }
 
     /// The character at a point in the text view, also while that's hidden:
@@ -279,17 +276,6 @@ enum SearchHighlight {
             view.subviews.forEach(mark)
         }
         mark(textView)
-    }
-
-    nonisolated static func lineStart(_ line: Int, in string: NSString) -> Int {
-        var location = 0
-        var current = 0
-        while current < line, location < string.length {
-            let lineRange = string.lineRange(for: NSRange(location: location, length: 0))
-            location = lineRange.upperBound
-            current += 1
-        }
-        return min(location, string.length)
     }
 
     static func textRange(_ range: NSRange, in content: NSTextContentManager) -> NSTextRange? {

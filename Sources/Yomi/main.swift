@@ -206,7 +206,7 @@ enum Snapshot {
                     guard let view = controller.content.current?.view,
                           let textView = SearchHighlight.findTextView(in: view) else { return }
                     let text = textView.string as NSString
-                    let start = SearchHighlight.lineStart(caret[0], in: text)
+                    let start = Lines.start(of: caret[0], in: text)
                     textView.setSelectedRange(NSRange(location: min(start + caret[1], text.length), length: 0))
                 }
             }
@@ -250,7 +250,7 @@ enum Snapshot {
                     after(start + 5.5) {
                         if let view = controller.content.current?.view, let textView = SearchHighlight.findTextView(in: view) {
                             let text = textView.string as NSString
-                            let lineStart = SearchHighlight.lineStart(again[0], in: text)
+                            let lineStart = Lines.start(of: again[0], in: text)
                             textView.setSelectedRange(NSRange(location: min(lineStart + again[1], text.length), length: 0))
                         }
                         controller.toggleNeovim(nil)
@@ -537,7 +537,7 @@ struct PaneScript {
             guard let textView else { break }
             let numbers = argument.split(separator: ":").compactMap { Int($0) }
             let text = textView.string as NSString
-            textView.setSelectedRange(NSRange(location: min(SearchHighlight.lineStart(numbers[0], in: text) + numbers[1], text.length), length: 0))
+            textView.setSelectedRange(NSRange(location: min(Lines.start(of: numbers[0], in: text) + numbers[1], text.length), length: 0))
             textView.scrollRangeToVisible(textView.selectedRange())
         case "type": (window.firstResponder as? NSTextInputClient)?.insertText(argument, replacementRange: NSRange(location: NSNotFound, length: 0))
         case "typeslowly":

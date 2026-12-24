@@ -66,7 +66,7 @@ public enum NotePlace: Equatable, Sendable {
     /// The line it's on, counted from 0.
     public func line(in text: String, isMarkdown: Bool) -> Int? {
         range(in: text, isMarkdown: isMarkdown).map { range in
-            (text as NSString).substring(to: range.location).utf16.reduce(0) { $1 == 10 ? $0 + 1 : $0 }
+            Lines.number(at: range.location, in: text as NSString)
         }
     }
 
@@ -163,16 +163,14 @@ public enum NotePlace: Equatable, Sendable {
     private static let heading = try! NSRegularExpression(pattern: #"^ {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$"#)
 
     private static func headings(in text: String) -> [Heading] {
-        let lines = text.components(separatedBy: "\n")
+        let ns = text as NSString
+        let ranges = Lines.ranges(in: ns), lines = ranges.map(ns.substring(with:))
         let kinds = SearchExcerpt.classify(lines)
         var found: [Heading] = []
-        var start = 0
-        for (line, kind) in zip(lines, kinds) {
-            let length = line.utf16.count
-            defer { start += length + 1 }
+        for (range, (line, kind)) in zip(ranges, zip(lines, kinds)) {
             if case .code = kind { continue }
-            guard kind != .frontMatter, line.contains("#"), let match = heading.firstMatch(in: line, range: NSRange(location: 0, length: length)) else { continue }
-            found.append(Heading(text: (line as NSString).substring(with: match.range(at: 1)), line: NSRange(location: start, length: length)))
+            guard kind != .frontMatter, line.contains("#"), let match = heading.firstMatch(in: line, range: NSRange(location: 0, length: range.length)) else { continue }
+            found.append(Heading(text: (line as NSString).substring(with: match.range(at: 1)), line: range))
         }
         return found
     }
@@ -202,15 +200,10 @@ public enum NotePlace: Equatable, Sendable {
         guard let regex = try? NSRegularExpression(pattern: #"(?:^|[ \t])\^"# + NSRegularExpression.escapedPattern(for: id) + #"[ \t]*$"#, options: [.anchorsMatchLines, .caseInsensitive]),
               let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: text.utf16.count)) else { return nil }
         let ns = text as NSString
-        func line(at index: Int) -> NSRange {
-            var (start, end) = (0, 0)
-            ns.getLineStart(&start, end: nil, contentsEnd: &end, for: NSRange(location: index, length: 0))
-            return NSRange(location: start, length: end - start)
-        }
-        var found = line(at: match.range.location)
+        var found = Lines.range(at: match.range.location, in: ns)
         // On a line of its own it's about what's above.
         while found.location > 0, ns.substring(with: found).trimmingCharacters(in: .whitespaces).lowercased() == "^" + id.lowercased() || found.length == 0 {
-            found = line(at: found.location - 1)
+            found = Lines.range(at: found.location - 1, in: ns)
         }
         return found
     }

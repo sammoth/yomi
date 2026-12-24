@@ -16,19 +16,19 @@ public enum NoteText {
     public static func summarizeMarkdown(_ text: String, fallbackTitle: String) -> Summary {
         var lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)[...]
         // Skip YAML front matter.
-        if lines.first?.trimmingCharacters(in: .whitespaces) == "---" {
-            if let end = lines.dropFirst().firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == "---" }) {
-                lines = lines[(end + 1)...]
-            }
-        }
+        lines = lines.dropFirst(FrontMatter.count(in: lines))
 
         var title: String?
         var preview = ""
-        var inFence = false
+        var fence: CodeFence?
         for raw in lines {
             let line = raw.trimmingCharacters(in: .whitespaces)
-            if line.hasPrefix("```") || line.hasPrefix("~~~") { inFence.toggle(); continue }
-            if inFence { continue }
+            if let open = fence {
+                if open.isClosed(by: line) { fence = nil }
+                continue
+            }
+            fence = CodeFence(opening: line)
+            if fence != nil { continue }
             if isTableRule(line) || line == "---" || line == "***" || line == "___" { continue }
             let plain = plainText(ofLine: line)
             if plain.isEmpty { continue }
