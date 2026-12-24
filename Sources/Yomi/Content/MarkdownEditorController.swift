@@ -189,19 +189,12 @@ final class MarkdownEditorModel: ObservableObject, TextDocumentObserver {
     /// Link and image lookups depend on which files exist. Rebuild them only
     /// when that set changes, since a new fingerprint restyles the document.
     func workspaceDidChange() {
-        let version = Self.servicesVersion(workspace.snapshot)
+        let version = workspace.filesVersion
         if version != servicesVersion { rebuildConfiguration() }
         if diagrams.noticeChangedFiles() { onDiagramFilesChange?() }
     }
     /// They're to be drawn again.
     var onDiagramFilesChange: (() -> Void)?
-
-    private static func servicesVersion(_ snapshot: LibrarySnapshot?) -> Int {
-        var hasher = Hasher()
-        for entry in snapshot?.entries ?? [] { hasher.combine(entry.id) }
-        for folder in snapshot?.folders ?? [] { hasher.combine(folder.name) }
-        return hasher.finalize()
-    }
 
     /// The notes folder the note is in.
     private var root: URL? { url.flatMap { workspace.folder(of: $0)?.url } }
@@ -258,7 +251,7 @@ final class MarkdownEditorModel: ObservableObject, TextDocumentObserver {
 
     private func rebuildConfiguration() {
         let snapshot = workspace.snapshot
-        servicesVersion = Self.servicesVersion(snapshot)
+        servicesVersion = workspace.filesVersion
         let root = root ?? URL(fileURLWithPath: "/")
         let folder = url?.deletingLastPathComponent() ?? root
 

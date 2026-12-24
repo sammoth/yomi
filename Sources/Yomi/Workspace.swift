@@ -20,11 +20,24 @@ final class Workspace {
     private(set) var folders: [NotesFolder] = []
     /// What's in them. Nil until one has been read.
     private(set) var snapshot: LibrarySnapshot? {
-        didSet { links = [:]; entriesByPath = nil }
+        didSet { links = [:]; entriesByPath = nil; knownFilesVersion = nil }
     }
     /// Made when they're first asked for, as each goes through all the notes.
     private var links: [String: NoteLinks] = [:]
     private var entriesByPath: [String: NoteEntry]?
+    private var knownFilesVersion: Int?
+
+    /// Another one when there are other files than before, or folders have
+    /// other names. Worked out once for all the editors that ask.
+    var filesVersion: Int {
+        if let knownFilesVersion { return knownFilesVersion }
+        var hasher = Hasher()
+        for entry in snapshot?.entries ?? [] { hasher.combine(entry.id) }
+        for folder in snapshot?.folders ?? [] { hasher.combine(folder.name) }
+        let version = hasher.finalize()
+        knownFilesVersion = version
+        return version
+    }
 
     /// The notes being edited, shared by every tab and pane showing them.
     private(set) lazy var textDocuments = DocumentStore { [unowned self] url in
