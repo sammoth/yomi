@@ -257,6 +257,7 @@ final class MarkdownEditorModel: ObservableObject, TextDocumentObserver {
         // The engine's centred reading column (content such as wide tables
         // can still extend past it).
         config.readingWidth = Settings.columnWidth
+        config.scrollers.makeScroller = { ThemedScroller() }
         config.textInsets.horizontal = Self.margin
         config.spellChecking.continuousSpellChecking = appliedSpelling.checkSpelling
         config.spellChecking.grammarChecking = appliedSpelling.checkGrammar

@@ -73,9 +73,8 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
         let scroll = NSScrollView()
         scroll.documentView = tableView
         scroll.hasVerticalScroller = true
-        // Overlay scrollers, so rows run the sidebar's full width.
-        scroll.scrollerStyle = .overlay
         scroll.autohidesScrollers = true
+        scroll.themeScrollers()
         scroll.drawsBackground = false
         scroll.automaticallyAdjustsContentInsets = false
         view = scroll

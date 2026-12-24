@@ -62,7 +62,8 @@ final class JumpPanel: NSView, NSTextFieldDelegate, NSTableViewDataSource, NSTab
         scroll.documentView = table
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
-        scroll.scrollerStyle = .overlay
+        scroll.autohidesScrollers = true
+        scroll.themeScrollers(track: NSColor(white: 0.09, alpha: 1))
         scroll.automaticallyAdjustsContentInsets = false
 
         empty.textColor = .secondaryLabelColor

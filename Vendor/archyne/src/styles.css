@@ -43,6 +43,8 @@
      notice of our variables. Without this they stayed light under the dark
      theme: opening a select showed a white list with our light text on it. */
   color-scheme: dark;
+  /* As the rest of Yomi's scroll bars (`Theme.scrollKnob`). */
+  scrollbar-color: rgba(132, 132, 132, 0.45) transparent;
 
   /* One radius for controls, one for surfaces that float. Mixing four
      values was a large part of what made this look generic. */

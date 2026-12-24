@@ -323,7 +323,7 @@ struct SearchResultsHTML {
     /// How notes look in a page, for the history's differences too.
     static let baseCSS = """
     :root { --text: rgba(255,255,255,.93); --muted: rgba(255,255,255,.62); --faint: rgba(255,255,255,.45);
-      --sep: rgba(255,255,255,.12); --sel: \(white(Theme.selection)); --hover: \(white(Theme.hover)); --press: \(white(Theme.press)); --mono: ui-monospace, "SF Mono", Menlo, monospace; color-scheme: dark; }
+      --sep: rgba(255,255,255,.12); --sel: \(white(Theme.selection)); --hover: \(white(Theme.hover)); --press: \(white(Theme.press)); --mono: ui-monospace, "SF Mono", Menlo, monospace; color-scheme: dark; \(Theme.scrollCSS) }
     html, body { margin: 0; background: #000; color: var(--text); font: 13px -apple-system, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
     a { color: inherit; text-decoration: none; cursor: pointer; }
     mark { background: var(--hl); color: #000; border-radius: 2px; padding: 0 1px; }

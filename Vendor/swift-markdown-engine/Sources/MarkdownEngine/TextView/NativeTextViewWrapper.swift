@@ -276,6 +276,12 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         scrollView.hasVerticalScroller = configuration.heightBehavior.wantsVerticalScroller(for: configuration.scrollers)
         scrollView.hasHorizontalScroller = configuration.scrollers.hasHorizontalScroller
         scrollView.autohidesScrollers = configuration.scrollers.autohidesScrollers
+        if let makeScroller = configuration.scrollers.makeScroller {
+            let style = scrollView.scrollerStyle
+            if scrollView.hasVerticalScroller { scrollView.verticalScroller = makeScroller() }
+            if scrollView.hasHorizontalScroller { scrollView.horizontalScroller = makeScroller() }
+            scrollView.scrollerStyle = style
+        }
         scrollView.drawsBackground = false
         scrollView.automaticallyAdjustsContentInsets = false
         scrollView.contentInsets = NSEdgeInsets(

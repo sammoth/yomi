@@ -174,6 +174,7 @@ final class SpellingTextView: NSTextView {
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
+        scroll.themeScrollers()
         let textView = SpellingTextView(frame: .zero, textContainer: container)
         textView.ownLayoutManager = layout
         textView.minSize = .zero

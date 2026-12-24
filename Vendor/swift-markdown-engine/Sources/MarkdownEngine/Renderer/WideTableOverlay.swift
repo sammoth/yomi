@@ -69,7 +69,7 @@ final class WideTableOverlay: NSScrollView {
         drawsBackground = false
         // Legacy scroller, fainter knob (see SubtleScroller).
         scrollerStyle = .legacy
-        let subtleScroller = SubtleScroller()
+        let subtleScroller = ownerTextView.configuration.scrollers.makeScroller?() ?? SubtleScroller()
         subtleScroller.scrollerStyle = .legacy
         horizontalScroller = subtleScroller
         horizontalScrollElasticity = .allowed

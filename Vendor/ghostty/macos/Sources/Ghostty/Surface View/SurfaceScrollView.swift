@@ -36,6 +36,8 @@ class SurfaceScrollView: NSView {
         scrollView.usesPredominantAxisScrolling = true
         // Always use the overlay style. See mouseMoved for how we make
         // it usable without a scroll wheel or gestures.
+        // Yomi: its own scroll bar, set before the style.
+        if let scroller = GhosttyTerminal.makeScroller?() { scrollView.verticalScroller = scroller }
         scrollView.scrollerStyle = .overlay
         // hide default background to show blur effect properly
         scrollView.drawsBackground = false

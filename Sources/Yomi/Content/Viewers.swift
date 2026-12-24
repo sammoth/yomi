@@ -143,7 +143,7 @@ final class WebController: NSViewController, NoteContentController, WKNavigation
             source: """
             (function () {
               var style = document.createElement('style');
-              style.textContent = ':where(:root) { color-scheme: light dark; }';
+              style.textContent = ':where(:root) { color-scheme: light dark; \(Theme.scrollCSS) }';
               (document.head || document.documentElement).prepend(style);
             })();
             """,
@@ -282,6 +282,7 @@ final class ImageController: NSViewController, NoteContentController {
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = true
         scrollView.autohidesScrollers = true
+        scrollView.themeScrollers()
         scrollView.allowsMagnification = true
         scrollView.minMagnification = 0.05
         scrollView.maxMagnification = 16
@@ -432,6 +433,7 @@ final class PDFController: NSViewController, NoteContentController {
         fileURL = url
         loadedDate = modificationDate(url)
         pdfView.document = PDFDocument(url: url)
+        pdfView.themeScrollers()
         pdfView.highlightedSelections = nil
         if ProcessInfo.processInfo.environment["YOMI_DEBUG"] != nil {
             NSLog("Yomi: pdf pages=\(pdfView.document?.pageCount ?? -1) frame=\(pdfView.frame)")

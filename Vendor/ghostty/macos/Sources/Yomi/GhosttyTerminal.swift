@@ -18,6 +18,9 @@ public final class GhosttyTerminal {
     /// The process exited, or Ghostty closed the terminal.
     public var onClose: (() -> Void)?
 
+    /// Makes the scroll bars of terminals started after it's set; nil for the system's.
+    public static var makeScroller: (() -> NSScroller)?
+
     let surfaceView: Ghostty.SurfaceView
     private var closeObserver: NSObjectProtocol?
     private var exitWatcher: AnyCancellable?

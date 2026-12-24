@@ -28,6 +28,10 @@ Mermaid.
   `onDoubleClickPicture`.
 - `Tests/MarkdownEngineTests/DrawnCodeBlockTests.swift` (new).
 
+Scroll bars can be the app's own: `ScrollersPolicy.makeScroller` in
+`MarkdownEditorConfiguration.swift`, used in `NativeTextViewWrapper.swift` and
+`WideTableOverlay.swift`.
+
 ## Tests
 
     swift test --package-path Vendor/swift-markdown-engine

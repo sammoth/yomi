@@ -200,6 +200,9 @@ public struct ScrollersPolicy: Sendable {
     public var hasVerticalScroller: Bool
     public var hasHorizontalScroller: Bool
     public var autohidesScrollers: Bool
+    /// Makes each scroll bar, wide tables' included; nil for the engine's own.
+    /// Read when the editor or table is made.
+    public var makeScroller: (@MainActor @Sendable () -> NSScroller)?
 
     public init(
         hasVerticalScroller: Bool = true,

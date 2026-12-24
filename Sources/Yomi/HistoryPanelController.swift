@@ -563,8 +563,8 @@ final class PanelOutlineView: NSOutlineView, OpensRows {
         scroll.documentView = self
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
-        scroll.scrollerStyle = .overlay
         scroll.autohidesScrollers = true
+        scroll.themeScrollers()
         scroll.automaticallyAdjustsContentInsets = false
         return scroll
     }

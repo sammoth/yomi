@@ -16,6 +16,12 @@ enum Theme {
     static let hover = NSColor(white: 1, alpha: 0.06)
     static let press = NSColor(white: 1, alpha: 0.13)
 
+    /// The knob of a scroll bar: as light on black as Rumi's (its Spectrum
+    /// theme on Carbon) is on its own background, without the blue.
+    static let scrollKnob = NSColor(srgbRed: 132 / 255, green: 132 / 255, blue: 132 / 255, alpha: 0.45)
+    /// The same for pages, whose own background shows behind it.
+    static let scrollCSS = "scrollbar-color: rgba(132,132,132,.45) transparent;"
+
     /// Around the pane with keyboard focus, when there are several.
     static let focusBorder = NSColor(white: 1, alpha: 0.45)
 

@@ -64,6 +64,7 @@ final class NeovimSession: NSObject {
         // The inner command has double quotes only, so single quotes wrap it.
         let shellCommand = "\(Self.loginShell) -l -c '\(command)'"
         Self.debug("starting \(shellCommand) in \(folder.path)")
+        GhosttyTerminal.makeScroller = { ThemedScroller() }
         guard let terminal = GhosttyTerminal(command: shellCommand, workingDirectory: folder.path,
                                              environment: environment) else {
             Self.debug("Ghostty couldn't create a terminal")

@@ -40,6 +40,8 @@ All marked `// Yomi:`; `grep -rn "// Yomi:" macos/Sources` lists them.
   (set by GhosttyTerminal). Ghostty swallows the click that focuses a
   terminal, to move focus between splits; with one embedded terminal that
   click should reach the program.
+- `Ghostty/Surface View/SurfaceScrollView.swift`: the scroll bar comes from
+  `GhosttyTerminal.makeScroller`, if set.
 
 ## Updating
 

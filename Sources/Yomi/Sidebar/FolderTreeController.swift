@@ -118,9 +118,8 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
         let scroll = NSScrollView()
         scroll.documentView = outlineView
         scroll.hasVerticalScroller = true
-        // Overlay scrollers, so rows run the sidebar's full width.
-        scroll.scrollerStyle = .overlay
         scroll.autohidesScrollers = true
+        scroll.themeScrollers()
         scroll.drawsBackground = false
         scroll.automaticallyAdjustsContentInsets = false
         scroll.contentView.postsBoundsChangedNotifications = true
