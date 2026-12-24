@@ -12,8 +12,8 @@ folder=${1:-build}
 app=$folder/Yomi.app
 version=${VERSION:-0.1}
 
-[ -d Vendor/ghostty/macos/GhosttyKit.xcframework ] && [ -d Vendor/ghostty/zig-out/share/ghostty ] || scripts/build-ghostty.sh
-[ -d Vendor/archyne/page/dist ] || scripts/build-archyne.sh
+scripts/build-ghostty.sh if-needed
+scripts/build-archyne.sh if-needed
 
 swift build -c release --product Yomi ${SWIFT_FLAGS:-}
 swift build -c release --product yomi-cli ${SWIFT_FLAGS:-}
