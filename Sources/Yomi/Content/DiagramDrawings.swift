@@ -17,7 +17,9 @@ final class DiagramDrawings {
 
     typealias Drawing = CodeBlockRendering
 
-    private var drawings: [String: (drawing: Drawing, used: Date)] = [:]
+    /// `retry` is when to draw one again that failed for another reason than
+    /// what's in it.
+    private var drawings: [String: (drawing: Drawing, used: Date, retry: Date?)] = [:]
     private var waiting: [String] = []
     private var isDrawing = false
     private var finished: Set<String> = []
@@ -34,6 +36,11 @@ final class DiagramDrawings {
     /// Nil while it's being drawn; `didDraw` says when it's there.
     func drawing(of code: String) -> Drawing? {
         let code = Self.key(code)
+        if let known = drawings[code], let retry = known.retry, retry < Date() {
+            // Until then it says what it did.
+            outdated[code] = known.drawing
+            drawings[code] = nil
+        }
         if let known = drawings[code] {
             drawings[code]?.used = Date()
             return known.drawing
@@ -74,13 +81,13 @@ final class DiagramDrawings {
         idle?.cancel()
         Task {
             let theme = theme
-            let drawing = await draw(code)
+            let (drawing, retry) = await draw(code)
             isDrawing = false
             guard theme == self.theme else { return drawNext() }
             outdated[code] = nil
             waiting.removeAll { $0 == code }
             earlier[code] = nil
-            drawings[code] = (drawing, Date())
+            drawings[code] = (drawing, Date(), retry)
             forgetOldest()
             finished.insert(code)
             tell()
@@ -118,11 +125,12 @@ final class DiagramDrawings {
 
     // MARK: Drawing
 
-    private func draw(_ code: String) async -> Drawing {
+    /// With when to try again, if it may be drawn then.
+    private func draw(_ code: String, isSecondTry: Bool = false) async -> (Drawing, retry: Date?) {
         do {
             let page = try await readyPage()
             let result = try await Self.call(page, code: code, theme: theme)
-            if let problem = result["problem"] as? String { return .problem(problem) }
+            if let problem = result["problem"] as? String { return (.problem(problem), nil) }
             guard let svg = result["svg"] as? String, let width = result["width"] as? Double, let height = result["height"] as? Double,
                   width >= 1, height >= 1 else { throw DiagramPicture.Failed() }
             let printer = self.printer ?? DiagramPicture.Printer()
@@ -130,11 +138,15 @@ final class DiagramDrawings {
             let size = CGSize(width: width, height: height)
             guard let image = NSImage(data: try await printer.data(of: svg, size: size)) else { throw DiagramPicture.Failed() }
             image.size = size
-            return .picture(image)
+            return (.picture(image), nil)
         } catch {
             page = nil
             printer = nil
-            return .problem(error is TookTooLong ? "This diagram takes too long to draw" : "This diagram couldn’t be drawn")
+            if error is TookTooLong { return (.problem("This diagram takes too long to draw"), Date(timeIntervalSinceNow: 300)) }
+            // Such as when macOS ended the page's process: a new page may do it.
+            if !isSecondTry { return await draw(code, isSecondTry: true) }
+            NSLog("Yomi: drawing a diagram failed: \(error)")
+            return (.problem("This diagram couldn’t be drawn"), Date(timeIntervalSinceNow: 30))
         }
     }
 
