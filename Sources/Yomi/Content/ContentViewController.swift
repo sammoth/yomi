@@ -566,7 +566,7 @@ final class ContentViewController: NSViewController {
 
     @objc private func workspaceDidChange() {
         for case let markdown as MarkdownEditorController in children { markdown.model.workspaceDidChange() }
-        if let missing, let folder = workspace.folder(of: missing), !folder.isMissing {
+        if let missing, let folder = workspace.folder(of: missing), folder.isAvailable {
             if FileManager.default.fileExists(atPath: folder.url.appendingPathComponent(missing.searchNote ?? missing.path).path) {
                 restore(missing)
                 host?.contentChanged(self)
@@ -581,7 +581,7 @@ final class ContentViewController: NSViewController {
         guard let current, let url = current.fileURL else { return }
         if FileManager.default.fileExists(atPath: url.path) {
             current.fileMayHaveChanged()
-        } else if workspace.folder(of: url)?.isMissing != true {
+        } else if workspace.folder(of: url)?.isAvailable != false {
             host?.contentFileVanished(self)
         }
     }

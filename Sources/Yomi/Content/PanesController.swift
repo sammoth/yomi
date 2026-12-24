@@ -540,7 +540,8 @@ final class PanesController: NSViewController, BonsplitDelegate, ContentHost {
     func closeTabs(in folder: NotesFolder) {
         for content in all {
             let url = content.fileURL ?? content.search?.query.note.map { URL(fileURLWithPath: $0) }
-            if url.flatMap(folder.relativePath(of:)) != nil || content.search?.query.folder == folder.url.path || content.missing.flatMap(workspace.folder(of:)) === folder { contentFileVanished(content) }
+            if url.flatMap(folder.relativePath(of:)) != nil || content.search?.query.folder == folder.url.path || content.diff?.folder.path == folder.url.path
+                || content.missing.flatMap(workspace.folder(of:)) === folder { contentFileVanished(content) }
         }
     }
 

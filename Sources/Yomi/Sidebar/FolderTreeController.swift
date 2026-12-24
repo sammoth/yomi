@@ -498,7 +498,9 @@ final class FolderTreeController: NSViewController, NSOutlineViewDataSource, NSO
 
     func outlineView(_ outlineView: NSOutlineView, acceptDrop info: NSDraggingInfo, item: Any?, childIndex index: Int) -> Bool {
         if let folder = draggedNotesFolder(info) {
-            workspace.move(folder, to: index)
+            // A search can leave some out.
+            let shown = rootChildren.compactMap { node in workspace.folders.firstIndex { $0 === node.notesFolder } }
+            workspace.move(folder, to: shown.indices.contains(index) ? shown[index] : (shown.last ?? workspace.folders.count - 1) + 1)
             return true
         }
         let urls = draggedURLs(info)

@@ -54,6 +54,9 @@ final class NotesFolder {
 
     nonisolated static func resolved(_ url: URL) -> URL { url.standardizedFileURL.resolvingSymlinksInPath() }
 
+    /// Also before a scan finds out that its disk is gone.
+    var isAvailable: Bool { !isMissing && Self.exists(url) }
+
     nonisolated static func exists(_ url: URL) -> Bool {
         var isFolder: ObjCBool = false
         return FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder) && isFolder.boolValue
