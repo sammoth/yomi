@@ -1,13 +1,11 @@
 # Builds Yomi.app with scripts/build-app.sh and keeps it, zipped, as an
-# artifact of the run. A tag like v1.2 sets the app's version.
+# artifact of the run. Run by hand, on master's latest commit unless another
+# branch is chosen, or by prerelease.yml.
 name: Build
 
 on:
-  push:
-    branches: [master]
-    tags: ["v*"]
   workflow_dispatch:
-  workflow_call: # by prerelease.yml
+  workflow_call:
     inputs:
       version:
         type: string
@@ -68,9 +66,7 @@ jobs:
       - name: Build Yomi.app
         env:
           VERSION: ${{ inputs.version }}
-        run: |
-          if [ -z "$VERSION" ] && [ "$GITHUB_REF_TYPE" = tag ]; then export VERSION="${GITHUB_REF_NAME#v}"; fi
-          make app
+        run: make app
 
       # Zipped here, as the upload would lose the programs' permissions.
       - name: Zip Yomi.app
