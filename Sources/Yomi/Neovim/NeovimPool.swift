@@ -30,7 +30,7 @@ final class NeovimPool {
     /// Saves what's in it first, however the tab came to leave it.
     func giveBack(_ controller: NeovimController) {
         let session = controller.session
-        session.saveAll { [weak self] unsaved in self?.ask(about: unsaved ?? [], in: session) }
+        saveOrAsk(controller)
         session.onExit = nil
         controller.removeFromParent()
         controller.view.removeFromSuperview()
@@ -110,6 +110,35 @@ final class NeovimPool {
     // MARK: Asking
 
     private var isAsking = false
+
+    /// Saves what's in a Neovim that nobody sees now, and asks about the rest.
+    private func saveOrAsk(_ controller: NeovimController) {
+        let session = controller.session
+        session.saveAll { [weak self] unsaved in
+            if let unsaved { self?.ask(about: unsaved, in: session) }
+            else if session.isRunning, session.hasAnswered { self?.askAboutNoAnswer(from: controller) }
+        }
+    }
+
+    /// There's no telling what's unsaved in it.
+    private func askAboutNoAnswer(from controller: NeovimController) {
+        guard !isAsking else { return }
+        let name = controller.fileURL.map { "\u{201C}\(NeovimController.note(for: $0).lastPathComponent)\u{201D}" } ?? "A note"
+        guard ProcessInfo.processInfo.environment["YOMI_SNAPSHOT"] == nil else {
+            return NSLog("Yomi: asks about no answer for \(name)")
+        }
+        guard let window = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: \.isVisible) else { return }
+        isAsking = true
+        let alert = NSAlert()
+        alert.messageText = "\(name) may have changes in Neovim that aren\u{2019}t saved"
+        alert.informativeText = "Neovim couldn\u{2019}t be asked to save. It may be waiting for a key: to see it, open the note and choose Edit in Neovim."
+        alert.addButton(withTitle: "Try Again")
+        alert.addButton(withTitle: "Not Now")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            self?.isAsking = false
+            if response == .alertFirstButtonReturn { self?.saveOrAsk(controller) }
+        }
+    }
 
     /// A tab left these in a Neovim that nobody sees now, so ask about them
     /// one by one.

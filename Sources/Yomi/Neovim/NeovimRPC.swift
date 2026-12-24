@@ -22,6 +22,8 @@ final class NeovimRPC: @unchecked Sendable {
 
     deinit { close() }
 
+    var isConnected: Bool { fd >= 0 }
+
     func close() {
         if fd >= 0 { Darwin.close(fd) }
         fd = -1

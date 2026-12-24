@@ -14,6 +14,9 @@ final class NeovimSession: NSObject {
     private(set) var terminal: GhosttyTerminal?
     let socketPath: String
     private(set) var isRunning = false
+    /// It got as far as taking commands, so there may be edits in it. One that
+    /// isn't installed, say, never does.
+    private(set) var hasAnswered = false
     /// Neovim exited (`:q`, a crash, or `stop()`).
     var onExit: (() -> Void)?
     /// Extra arguments for nvim, e.g. `--clean` in snapshot tests.
@@ -48,7 +51,7 @@ final class NeovimSession: NSObject {
         environment["NVIM_LISTEN_ADDRESS"] = ""
         if ProcessInfo.processInfo.environment["LANG"] == nil { environment["LANG"] = "en_US.UTF-8" }
         environment["YOMI_NVIM_SOCKET"] = socketPath
-        environment["YOMI_NVIM_SETUP"] = NeovimSetup.path
+        environment["YOMI_NVIM_SETUP"] = NeovimSetup.write()
         environment["YOMI_NVIM_FILE"] = file?.path ?? ""
         environment["YOMI_NVIM_LINE"] = String((cursor?.line ?? 0) + 1)
         environment["YOMI_NVIM_COL"] = String((cursor?.byteColumn ?? 0) + 1)
@@ -84,6 +87,9 @@ final class NeovimSession: NSObject {
             terminal.view.bottomAnchor.constraint(equalTo: hostView.bottomAnchor),
         ])
         isRunning = true
+        hasAnswered = false
+        // Notes that it's there.
+        send("1")
     }
 
     func focus() {
@@ -292,8 +298,11 @@ final class NeovimSession: NSObject {
         let socket = socketPath, rpc = rpc
         queue.async {
             let output = Self.evaluate(expression, rpc: rpc, socket: socket)
-            if let completion {
-                DispatchQueue.main.async { MainActor.assumeIsolated { completion(output) } }
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    if output != nil { self?.hasAnswered = true }
+                    completion?(output)
+                }
             }
         }
     }
@@ -316,7 +325,8 @@ final class NeovimSession: NSObject {
     /// command-line client if the connection fails.
     nonisolated static func evaluate(_ expression: String, rpc: NeovimRPC, socket: String) -> String? {
         let deadline = Date().addingTimeInterval(5)
-        while !FileManager.default.fileExists(atPath: socket) {
+        // Once connected it does without the file, which macOS may clear away.
+        while !rpc.isConnected, !FileManager.default.fileExists(atPath: socket) {
             if Date() > deadline { return nil }
             Thread.sleep(forTimeInterval: 0.05)
         }

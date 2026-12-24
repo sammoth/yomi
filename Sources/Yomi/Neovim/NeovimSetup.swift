@@ -2,17 +2,17 @@ import Foundation
 
 /// Vimscript that Yomi's Neovims load as they start.
 enum NeovimSetup {
-    /// Where it is, for `source`.
-    static let path: String = {
+    /// Writes it for a Neovim that's about to start, and says where it is, for
+    /// `source`. Each time: macOS clears old files from the temporary folder
+    /// while Yomi is open.
+    static func write() -> String {
         do { try script.write(toFile: file, atomically: true, encoding: .utf8) } catch { NSLog("Yomi: writing \(file) failed: \(error)") }
-        isWritten = true
         return file
-    }()
+    }
     private static let file = (NSTemporaryDirectory() as NSString).appendingPathComponent("yomi-nvim-\(getpid()).vim")
-    nonisolated(unsafe) private static var isWritten = false
 
     /// Yomi is quitting.
-    static func remove() { if isWritten { try? FileManager.default.removeItem(atPath: file) } }
+    static func remove() { try? FileManager.default.removeItem(atPath: file) }
 
     private static let script = #"""
     " What Yomi needs of its Neovims. Loaded before the user's configuration.
