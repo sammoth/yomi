@@ -1,0 +1,76 @@
+# Builds Yomi.app with scripts/build-app.sh and keeps it, zipped, as an
+# artifact of the run. A tag like v1.2 sets the app's version.
+name: Build
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+  ZIG_VERSION: 0.17.1
+
+jobs:
+  app:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the build number is the count of commits
+          persist-credentials: false
+
+      # Ghostty's core takes the longest and rarely changes. zig-pkg has the
+      # licences that go in the app.
+      - name: Restore Ghostty's core
+        id: ghostty
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            Vendor/ghostty/macos/GhosttyKit.xcframework
+            Vendor/ghostty/zig-out/share
+            Vendor/ghostty/zig-pkg
+          key: ghostty-${{ runner.arch }}-xcode27.3-zig${{ env.ZIG_VERSION }}-${{ hashFiles('Vendor/ghostty/**', 'scripts/build-ghostty.sh') }}
+
+      - name: Install Zig
+        if: steps.ghostty.outputs.cache-hit != 'true'
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: ${{ env.ZIG_VERSION }}
+          use-cache: false
+
+      # msgfmt, for Ghostty's translations, and the Metal compiler, for its
+      # shaders, which Xcode has as a separate download.
+      - name: Install gettext and the Metal toolchain
+        if: steps.ghostty.outputs.cache-hit != 'true'
+        run: |
+          command -v msgfmt || brew install gettext
+          xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+
+      - name: Build Ghostty's core
+        if: steps.ghostty.outputs.cache-hit != 'true'
+        run: scripts/build-ghostty.sh
+
+      - name: Build Yomi.app
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then export VERSION="${GITHUB_REF_NAME#v}"; fi
+          make app
+
+      # Zipped here, as the upload would lose the programs' permissions.
+      - name: Zip Yomi.app
+        run: ditto -c -k --keepParent build/Yomi.app build/Yomi.zip
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: build/Yomi.zip
+          archive: false
+          if-no-files-found: error
