@@ -86,12 +86,12 @@ final class PaneDropDestinationNSView: NSView {
             onZoneChanged?(nil)
             if view === target {
                 targetDrag = drag
-                return allowed(view.draggingUpdated(drag), by: sender)
+                return sender.allowed(view.draggingUpdated(drag))
             }
             leaveTarget(sender)
             target = view
             targetDrag = drag
-            return allowed(view.draggingEntered(drag), by: sender)
+            return sender.allowed(view.draggingEntered(drag))
         }
         leaveTarget(sender)
         guard let proposal = handler.proposal(for: sender.draggingPasteboard, at: location(of: sender)) else {
@@ -99,20 +99,22 @@ final class PaneDropDestinationNSView: NSView {
             return []
         }
         onZoneChanged?(proposal.zone)
-        return allowed(proposal.operation, by: sender)
-    }
-
-    /// `operation`, or another the source offers: AppKit refuses the drop
-    /// otherwise, and the sidebar's folder tree only offers a move.
-    private func allowed(_ operation: NSDragOperation, by sender: any NSDraggingInfo) -> NSDragOperation {
-        let mask = sender.draggingSourceOperationMask
-        if operation == [] || mask.contains(operation) { return operation }
-        return [.copy, .move, .link, .generic].first { mask.contains($0) } ?? []
+        return sender.allowed(proposal.operation)
     }
 
     private func leaveTarget(_ sender: (any NSDraggingInfo)?) {
         target?.draggingExited(targetDrag ?? sender)
         target = nil
         targetDrag = nil
+    }
+}
+
+extension NSDraggingInfo {
+    /// `operation`, or another the source offers: AppKit refuses the drop
+    /// otherwise, and the sidebar's folder tree only offers a move.
+    func allowed(_ operation: NSDragOperation) -> NSDragOperation {
+        let mask = draggingSourceOperationMask
+        if operation == [] || mask.contains(operation) { return operation }
+        return [.copy, .move, .link, .generic].first { mask.contains($0) } ?? []
     }
 }

@@ -186,7 +186,7 @@ final class TabBarDropDestinationNSView: NSView {
             return []
         }
         presentIndicator(at: handler.indicatorIndex(for: targetIndex))
-        return operation
+        return sender.allowed(operation)
     }
 
     private func insertionIndex(for sender: any NSDraggingInfo) -> Int? {

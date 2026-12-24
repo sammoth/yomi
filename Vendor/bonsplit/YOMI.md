@@ -27,6 +27,8 @@ ours to change: there's no plan to track upstream closely.
   drags over a pane's content go to an AppKit view instead of SwiftUI's
   `onDrop`, which never saw tab drags (their type has to be declared in an
   Info.plist) and left its overlay up after a refused drop.
+- `Internal/Views/TabBarDropDestinationNSView.swift`: takes files from a source
+  that only offers a move, as the sidebar's folder tree does.
 - `Public/BonsplitController.swift`, `Internal/Views/TabBarDropHandler.swift`:
   `canOpenDroppedFiles` refuses files while they're dragged; `fileDropTarget`
   hands a file drag, or a stand-in for it, to a view in the content.
