@@ -60,6 +60,8 @@ public struct NoteLinks: Sendable {
             name(entry.stem, id)
             names[id] = entry.stem
         }
+        // `[[Plan.md]]`, unless a note is called just that.
+        for (entry, id, _) in entries where entry.kind == .markdown { name(entry.url.lastPathComponent, id) }
     }
 
     /// The id of the file a name goes to, from a note in `folder` (relative

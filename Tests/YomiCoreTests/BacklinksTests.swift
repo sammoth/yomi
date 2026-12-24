@@ -102,6 +102,16 @@ import Testing
         }
     }
 
+    @Test func namesWithTheirExtension() {
+        let library = LibrarySnapshot([folder(["Sub/Deep/Plan.md": "", "Other/Plan.md.md": "", "Sub/Deep/Trip.md": "", "A.md": ""])])
+        let links = NoteLinks(snapshot: library, root: URL(fileURLWithPath: "/n/Home", isDirectory: true))
+        #expect(links.id(for: "trip.md", from: "Other") == "Sub/Deep/Trip.md")
+        #expect(links.id(for: "Sub/Deep/Trip.md", from: "") == "Sub/Deep/Trip.md")
+        // One that's called just that goes first, but beside the note.
+        #expect(links.id(for: "Plan.md", from: "") == "Other/Plan.md.md")
+        #expect(links.id(for: "Plan.md", from: "Sub/Deep") == "Sub/Deep/Plan.md")
+    }
+
     @Test func otherFilesAndFolders() {
         let home = folder("Home", ["attachments/photo.png": "", "A.md": "![[photo.png|200]]", "B.md": "![A photo](images/photo.png)", "C.md": "[[Work/Plan]] [[Budget]]"])
         let work = folder("Work", ["Plan.md": "", "Budget.md": "", "D.md": "[[Plan]]"])
