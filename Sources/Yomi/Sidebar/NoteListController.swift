@@ -108,6 +108,10 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
                 // Committed together.
                 return $0.title.localizedStandardCompare($1.title) == .orderedAscending
             }
+        // Keeps the open note in sight as it moves up, but doesn't go back to
+        // it when the user has scrolled away.
+        let row = tableView.selectedRow
+        if row >= 0, tableView.visibleRect.contains(tableView.rect(ofRow: row)) { revealsSelection = true }
         tableView.reloadData()
         restoreSelection()
     }
@@ -117,6 +121,7 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
         searchHits = hits.map { Dictionary($0.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
         searchRanks = Dictionary((hits ?? []).enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
         self.pattern = pattern
+        revealsSelection = true
         reload()
     }
 
@@ -130,9 +135,13 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
     }
 
     func select(_ url: URL?) {
+        if url?.path != selectedURL?.path { revealsSelection = true }
         selectedURL = url
         restoreSelection()
     }
+
+    /// The selected note is to scroll into view, once it's in the list.
+    private var revealsSelection = false
 
     private func restoreSelection() {
         guard isViewLoaded else { return }
@@ -140,7 +149,8 @@ final class NoteListController: NSViewController, NSTableViewDataSource, NSTable
         defer { isSelectingProgrammatically = false }
         if let selectedURL, let row = notes.firstIndex(where: { $0.url.path == selectedURL.path }) {
             tableView.selectRowIndexes([row], byExtendingSelection: false)
-            tableView.scrollRowToVisible(row)
+            if revealsSelection { tableView.scrollRowToVisible(row) }
+            revealsSelection = false
         } else {
             tableView.deselectAll(nil)
         }
