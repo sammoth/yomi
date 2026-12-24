@@ -615,7 +615,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         alert.addButton(withTitle: "Close")
         alert.beginSheetModal(for: window) { [weak self] response in
             guard response == .alertFirstButtonReturn else { return }
-            if isSync { self?.sync(committer, .sync) } else { committer.dismissFailure() }
+            if isSync { self?.sync(committer, committer.sync.lastAction) } else { committer.dismissFailure() }
         }
     }
 

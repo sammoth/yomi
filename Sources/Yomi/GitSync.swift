@@ -19,6 +19,8 @@ final class GitSync {
     private(set) var activity: String? { didSet { committer.changed() } }
     /// Why the last one failed.
     private(set) var problem: String?
+    /// What that was, to try again.
+    private(set) var lastAction = Action.sync
     /// Saves what's open in a folder, also in Neovim. Throws if some of it
     /// couldn't be.
     static var saveNotes: ((URL) async throws -> Void)?
@@ -45,6 +47,7 @@ final class GitSync {
     func run(_ action: Action, then done: @escaping @MainActor (String?) -> Void = { _ in }) {
         guard activity == nil, let repository = committer.repository, !committer.folder.isMissing else { return }
         lastRun = Date()
+        lastAction = action
         kept = committer
         activity = action == .pull ? "Pulling…" : action == .push ? "Pushing…" : "Syncing…"
         func finish(_ problem: String?) {
