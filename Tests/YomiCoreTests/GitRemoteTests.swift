@@ -8,7 +8,7 @@ import Testing
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("yomi-remote-\(UUID().uuidString)")
         let here, there: GitRepository
 
-        private static func copy(_ name: String, in folder: URL) throws -> GitRepository {
+        static func copy(_ name: String, in folder: URL) throws -> GitRepository {
             _ = GitRepository.run(["clone", "-q", "remote.git", name], in: folder)
             let url = folder.appendingPathComponent(name)
             for setting in [["user.name", "Yomi Tests"], ["user.email", "tests@example.invalid"], ["commit.gpgsign", "false"]] {
@@ -72,6 +72,26 @@ import Testing
         try pair.push(pair.there)
         #expect(try pair.pull(pair.here) == .merged)
         #expect(try pair.read(in: pair.here) == "1\ntwo\nthree\nfour\n5\n")
+    }
+
+    @Test func theFirstCommitsGoToANewRemote() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("yomi-remote-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        _ = GitRepository.run(["init", "-q", "--bare", "-b", "main", "remote.git"], in: folder)
+        let here = try Pair.copy("here", in: folder)
+        // Nothing to send yet, and the branch isn't there for git either.
+        #expect(try here.upstream() == nil)
+        func counts(_ repository: GitRepository) throws -> [Int]? { try repository.upstream().map { [$0.ahead, $0.behind] } }
+        for name in ["a.md", "b.md"] {
+            try name.write(to: here.notesRoot.appendingPathComponent(name), atomically: true, encoding: .utf8)
+            _ = try here.commitChanges()
+        }
+        #expect(try counts(here) == [2, 0])
+        try here.fetch(from: #require(try here.upstream()))
+        #expect(try here.mergeUpstream() == .upToDate)
+        try here.push(to: #require(try here.upstream()))
+        #expect(try counts(here) == [0, 0])
     }
 
     @Test func conflictsChangeNothing() throws {

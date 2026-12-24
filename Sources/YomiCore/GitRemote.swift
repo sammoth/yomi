@@ -11,7 +11,8 @@ extension GitRepository {
         /// The branch there, in full.
         public let ref: String
         /// Commits it doesn't have, and those it has that aren't here, as of
-        /// the last fetch.
+        /// the last fetch. All that are here when it isn't there: the remote
+        /// is new, or it was never fetched.
         public let ahead, behind: Int
     }
 
@@ -30,11 +31,11 @@ extension GitRepository {
         let fields = try check(run(["for-each-ref", "--format=%(upstream:short)%00%(upstream:remotename)%00%(upstream:remoteref)", branch]), "for-each-ref")
             .trimmingCharacters(in: .newlines).split(separator: "\0", omittingEmptySubsequences: false).map(String.init)
         guard fields.count == 3, !fields[0].isEmpty, !fields[2].isEmpty else { return nil }
-        let counts = run(["rev-list", "--left-right", "--count", "HEAD...@{upstream}"])
-        // Set up, but gone there or never fetched.
-        guard counts.status == 0 else { return Upstream(name: fields[0], remote: fields[1], ref: fields[2], ahead: 0, behind: 0) }
-        let numbers = counts.output.split(whereSeparator: \.isWhitespace).compactMap { Int($0) }
-        return Upstream(name: fields[0], remote: fields[1], ref: fields[2], ahead: numbers.first ?? 0, behind: numbers.last ?? 0)
+        let isThere = run(["rev-parse", "--verify", "-q", "@{upstream}^{commit}"]).status == 0
+        let numbers = try check(run(["rev-list", "--count"] + (isThere ? ["--left-right", "HEAD...@{upstream}"] : ["HEAD"])), "rev-list")
+            .split(whereSeparator: \.isWhitespace).compactMap { Int($0) }
+        guard let ahead = numbers.first else { throw Failure(command: "rev-list", output: "no counts") }
+        return Upstream(name: fields[0], remote: fields[1], ref: fields[2], ahead: ahead, behind: isThere ? numbers.last! : 0)
     }
 
     /// How long the network gets.
