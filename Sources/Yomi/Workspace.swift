@@ -481,13 +481,10 @@ final class Workspace {
         return attachments
     }
 
-    func trash(_ urls: [URL]) throws {
-        for url in urls {
-            try FileManager.default.trashItem(at: url, resultingItemURL: nil)
-            movePins(from: url, to: nil)
-            if let path = newNotesPath, Self.path(path, movedFrom: url, to: url) != nil { newNotesPath = nil }
-        }
-        rescan()
+    func trash(_ url: URL) throws {
+        try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+        movePins(from: url, to: nil)
+        if let path = newNotesPath, Self.path(path, movedFrom: url, to: url) != nil { newNotesPath = nil }
     }
 
     /// Not a package, which counts as a file.

@@ -16,6 +16,7 @@ final class AppWindows {
     let tabDrags = TabDragTransferRegistry()
     /// In the order they were opened.
     private(set) var all: [MainWindowController] = []
+    private(set) lazy var files = FileOperations(windows: self)
     /// Makes the windows instead of `MainWindowController` (tests).
     var makeWindow: (() -> NSWindow)?
 
@@ -117,8 +118,8 @@ final class AppWindows {
 
     /// Opens other notes folders instead, with the windows they had.
     func open(folders: [URL], remember: Bool = true) {
-        workspace.flushDocuments()
         guard mayLose(neovims.unsavedNow(), by: "open another folder") else { return }
+        workspace.flushDocuments()
         saveLayout()
         let kept = front
         isReplacing = true
@@ -130,7 +131,6 @@ final class AppWindows {
         restoreLayout()
     }
 
-    /// Opens another notes folder besides; the windows stay as they are.
     /// Asks before unsaved edits are lost.
     func mayLose(_ paths: [String], by doing: String) -> Bool {
         let names = Set(paths).map { "\u{201C}\(NeovimController.note(for: URL(fileURLWithPath: $0)).lastPathComponent)\u{201D}" }.sorted()
@@ -144,6 +144,7 @@ final class AppWindows {
         return alert.runModal() == .alertSecondButtonReturn
     }
 
+    /// Opens another notes folder besides; the windows stay as they are.
     func add(folder: URL) throws {
         try workspace.add(folder)
     }
@@ -165,8 +166,8 @@ final class AppWindows {
         workspace.flushDocuments()
         // Neovim saves its buffers first, so the final commit includes them.
         neovims.stopAll()
-        git.commitBeforeQuit()
         NeovimSetup.remove()
+        git.commitBeforeQuit()
     }
 
     // MARK: Remembering

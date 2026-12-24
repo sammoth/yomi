@@ -61,7 +61,7 @@ final class CommandServer {
             return .init(problem: Self.message(failure))
         } catch let error as CommandProblem {
             return .init(problem: error.description)
-        } catch { return .init(problem: error.localizedDescription) }
+        } catch { return .init(problem: [error.localizedDescription, (error as NSError).localizedRecoverySuggestion].compactMap { $0 }.joined(separator: " ")) }
     }
 
     private func reply<T: Encodable>(_ answer: T, to request: CommandRequest, asJSON: Bool? = nil, remark: String? = nil, text: (T) -> String) throws -> CommandReply {
@@ -430,10 +430,7 @@ final class CommandServer {
 
     private func rename(_ old: String, to name: String, from directory: String, in library: LibrarySnapshot) async throws -> Made {
         let url = try await item(old, from: directory, in: library)
-        workspace.flushDocuments()
-        let renamed = try workspace.rename(url, to: name)
-        windows.followMove(from: url, to: renamed)
-        return made(renamed)
+        return made(try await windows.files.rename(url, to: name))
     }
 
     private func move(_ notes: [String], into folder: String, from directory: String, in library: LibrarySnapshot) async throws -> [Made] {
@@ -451,12 +448,7 @@ final class CommandServer {
                 throw CommandProblem("There\u{2019}s already a \(address(of: target)). Nothing was moved.")
             }
         }
-        workspace.flushDocuments()
-        return try items.map { url in
-            let moved = try workspace.transfer(url, into: folder, copy: false)
-            windows.followMove(from: url, to: moved)
-            return made(moved)
-        }
+        return try await windows.files.transfer(items, into: folder, copy: false).map(made)
     }
 
     // MARK: What's open

@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import YomiCore
 
@@ -21,5 +22,10 @@ import Testing
     @Test func packagesStayPackages() {
         #expect(NoteKind.fileName(renaming: "Plan.rtfd", to: "Plan.txt", isPackage: true) == "Plan.txt.rtfd")
         #expect(NoteKind.fileName(renaming: "Plan.rtfd", to: "Ideas.rtfd", isPackage: true) == "Ideas.rtfd")
+    }
+
+    @Test func whatsInAFolderGoesWithIt() {
+        let urls = ["/n/a", "/n/a/x.md", "/n/a/b/y.md", "/n/ab.md", "/n/c/z.md"].map { URL(fileURLWithPath: $0) }
+        #expect(NoteAddress.outermost(urls).map(\.path) == ["/n/a", "/n/ab.md", "/n/c/z.md"])
     }
 }

@@ -689,6 +689,19 @@ final class ContentViewController: NSViewController {
         host.contentChanged(self)
     }
 
+    /// The file that's shown: in Neovim, the one it's on by now. Nothing
+    /// happens if that isn't a note.
+    func withCurrentFile(_ body: @escaping @MainActor (URL) -> Void) {
+        guard isShowingNeovim, let controller = neovim else {
+            if let fileURL { body(fileURL) }
+            return
+        }
+        controller.session.currentFile { [weak self] file in
+            guard let note = file.map(NeovimController.note(for:)), self?.workspace.contains(note) == true else { return NSSound.beep() }
+            body(self?.workspace.entry(for: note)?.url ?? note)
+        }
+    }
+
     /// Goes back to Yomi's own view so another tab can have the note in
     /// Neovim. Calls back once this tab has given up its Neovim.
     func giveUpNeovim(then done: @escaping @MainActor () -> Void) {

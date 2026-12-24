@@ -502,15 +502,16 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     }
 
     @objc func renameCurrent(_ sender: Any?) {
-        if let url = content.current?.fileURL { rename(url) }
+        content.withCurrentFile { [weak self] in self?.rename($0) }
     }
 
     @objc func trashCurrent(_ sender: Any?) {
-        if let url = content.current?.fileURL { trash([url]) }
+        content.withCurrentFile { [weak self] in self?.trash([$0]) }
     }
 
     @objc func revealInFinder(_ sender: Any?) {
-        if let url = content.current?.fileURL ?? workspace.folders.first?.url { reveal(url) }
+        if content.current?.fileURL != nil { content.withCurrentFile { [weak self] in self?.reveal($0) } }
+        else if let url = workspace.folders.first?.url { reveal(url) }
     }
 
     /// Hides or shows the sidebar pane (it isn't a system sidebar, so
@@ -622,12 +623,20 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     /// is now is committed first, or else the user is asked.
     private func restore(_ file: Comparison.File, in repository: GitRepository) {
         guard let commit = file.new, let committer = git.committer(for: repository.notesRoot) else { return }
-        panes.flush()
+        let target = repository.notesRoot.appendingPathComponent(Comparison.shownPath(file.target))
+        performSaved { files in
+            try await files.save([target])
+            self.restore(file, to: target, from: commit, in: repository, committer)
+        }
+    }
+
+    private func restore(_ file: Comparison.File, to target: URL, from commit: String, in repository: GitRepository, _ committer: AutoCommitter) {
         committer.commitBeforeReplacing { [weak self] result in
             guard let self else { return }
             @MainActor func write() {
-                self.perform {
-                    self.panes.flush()
+                // It may have been edited while the user was asked.
+                self.performSaved { files in
+                    try await files.save([target])
                     try committer.commitRestored(Comparison.shownPath(file.target)) {
                         try self.workspace.restore(file, at: commit, from: repository)
                     } then: { error in
@@ -776,27 +785,14 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
         }
     }
 
-    /// Saves open notes first, then renames, then tabs on it follow.
-    func rename(_ url: URL, to name: String) {
-        perform {
-            panes.flush()
-            let renamed = try workspace.rename(url, to: name)
-            windows.followMove(from: url, to: renamed)
-        }
-    }
+    func rename(_ url: URL, to name: String) { performSaved { _ = try await $0.rename(url, to: name) } }
 
     @objc private func noteReplaced(_ notification: Notification) {
         guard let old = notification.userInfo?["old"] as? URL, let new = notification.userInfo?["new"] as? URL else { return }
         panes.followMove(from: old, to: new)
     }
 
-    func trash(_ urls: [URL]) {
-        perform {
-            panes.flush()
-            try workspace.trash(urls)
-            windows.closeTabs(on: urls)
-        }
-    }
+    func trash(_ urls: [URL]) { performSaved { try await $0.trash(urls) } }
 
     func open(_ url: URL, in destination: PanesController.Destination) { open(url, line: nil, in: destination) }
 
@@ -805,12 +801,13 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     }
 
     func transfer(_ urls: [URL], into folder: URL, copy: Bool) {
-        perform {
-            panes.flush()
-            for url in urls {
-                let moved = try workspace.transfer(url, into: folder, copy: copy)
-                if !copy { windows.followMove(from: url, to: moved) }
-            }
+        performSaved { _ = try await $0.transfer(urls, into: folder, copy: copy) }
+    }
+
+    /// Something that first waits for Neovim to save.
+    private func performSaved(_ body: @escaping @MainActor (FileOperations) async throws -> Void) {
+        Task { @MainActor [weak self, files = windows.files] in
+            do { try await body(files) } catch { self?.perform { throw error } }
         }
     }
 

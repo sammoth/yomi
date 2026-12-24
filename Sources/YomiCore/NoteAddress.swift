@@ -138,3 +138,18 @@ extension LibrarySnapshot {
         return place.isEmpty ? name : place + "/" + name
     }
 }
+
+extension NoteAddress {
+    /// Without what's inside another of them, which goes along with it.
+    public static func outermost(_ urls: [URL]) -> [URL] {
+        let paths = Set(urls.map(\.standardizedFileURL.path))
+        return urls.filter { url in
+            var path = (url.standardizedFileURL.path as NSString).deletingLastPathComponent
+            while path.count > 1 {
+                if paths.contains(path) { return false }
+                path = (path as NSString).deletingLastPathComponent
+            }
+            return true
+        }
+    }
+}
