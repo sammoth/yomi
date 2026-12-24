@@ -1,4 +1,5 @@
 import Foundation
+import UniformTypeIdentifiers
 
 /// What a file is, as far as the app cares: which view shows it and whether
 /// it counts as a note in the flat list.
@@ -25,6 +26,20 @@ public enum NoteKind: String, Sendable, CaseIterable {
         case .markdown, .plainText, .richText, .html, .diagram: true
         case .image, .pdf, .other: false
         }
+    }
+
+    /// The file name for a file that's given another name, which needn't have
+    /// an extension. "Plan v1.2" has none, so only those of files Yomi knows
+    /// count; for other files, those the system knows do too. A package
+    /// (`.rtfd`) always keeps its own.
+    public static func fileName(renaming old: String, to new: String, isPackage: Bool = false) -> String {
+        let ext = (old as NSString).pathExtension, newExt = (new as NSString).pathExtension
+        if ext.isEmpty || newExt.lowercased() == ext.lowercased() { return new }
+        if !isPackage, !newExt.isEmpty {
+            if NoteKind(url: URL(fileURLWithPath: new)) != .other { return new }
+            if NoteKind(url: URL(fileURLWithPath: old)) == .other, UTType(filenameExtension: newExt)?.isDynamic == false { return new }
+        }
+        return new + "." + ext
     }
 
     /// Kinds whose full text is kept in memory for previews and search. That

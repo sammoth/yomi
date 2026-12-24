@@ -353,19 +353,18 @@ final class Workspace {
     }
 
     func createFolder(in folder: URL, named name: String) throws -> URL {
-        let url = Self.uniqueURL(in: folder, name: Self.cleanName(name, fallback: "New Folder"))
+        let url = Self.uniqueURL(in: folder, name: Self.cleanName(name, fallback: "New Folder"), isFolder: true)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
         rescan()
         return url
     }
 
     /// Renames in place. A file keeps its extension when the new name has
-    /// none (`Plan` → `Plan.md`).
+    /// none (`Plan` → `Plan.md`): see `NoteKind.fileName`.
     func rename(_ url: URL, to newName: String) throws -> URL {
         var name = Self.cleanName(newName, fallback: url.lastPathComponent)
-        let isFolder = (try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])).map { ($0.isDirectory ?? false) && !($0.isPackage ?? false) } ?? false
-        if !isFolder, (name as NSString).pathExtension.isEmpty, !url.pathExtension.isEmpty {
-            name += "." + url.pathExtension
+        if !Self.isFolder(url) {
+            name = NoteKind.fileName(renaming: url.lastPathComponent, to: name, isPackage: NotesFolder.exists(url))
         }
         let target = url.deletingLastPathComponent().appendingPathComponent(name)
         if target.path == url.path { return url }
@@ -435,7 +434,7 @@ final class Workspace {
         if !copy, url.deletingLastPathComponent().standardizedFileURL.path == folder.standardizedFileURL.path {
             return url
         }
-        let target = Self.uniqueURL(in: folder, name: url.lastPathComponent)
+        let target = Self.uniqueURL(in: folder, name: url.lastPathComponent, isFolder: Self.isFolder(url))
         if copy {
             try FileManager.default.copyItem(at: url, to: target)
         } else {
@@ -485,9 +484,16 @@ final class Workspace {
         rescan()
     }
 
-    static func uniqueURL(in folder: URL, name: String) -> URL {
-        let ext = (name as NSString).pathExtension
-        let base = (name as NSString).deletingPathExtension
+    /// Not a package, which counts as a file.
+    private static func isFolder(_ url: URL) -> Bool {
+        let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+        return values?.isDirectory == true && values?.isPackage != true
+    }
+
+    /// A folder's name has no extension: "v1.2" becomes "v1.2 2".
+    static func uniqueURL(in folder: URL, name: String, isFolder: Bool = false) -> URL {
+        let ext = isFolder ? "" : (name as NSString).pathExtension
+        let base = isFolder ? name : (name as NSString).deletingPathExtension
         var url = folder.appendingPathComponent(name)
         var n = 2
         while FileManager.default.fileExists(atPath: url.path) {
