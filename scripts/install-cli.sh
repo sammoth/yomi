@@ -6,8 +6,11 @@
 #   CONFIGURATION=release scripts/install-cli.sh
 #   APP=/Applications/Yomi.app scripts/install-cli.sh    # the one in the app
 set -e
+# From where it's run, and links need full paths.
+full() { case $1 in /*) echo "$1" ;; *) echo "$PWD/$1" ;; esac; }
+folder=$(full "${1:-$HOME/.local/bin}")
+if [ -n "$APP" ]; then APP=$(full "$APP"); fi
 cd "$(dirname "$0")/.."
-folder=${1:-$HOME/.local/bin}
 configuration=${CONFIGURATION:-debug}
 if [ -n "$APP" ]; then
   program="$APP/Contents/MacOS/yomi-cli"
