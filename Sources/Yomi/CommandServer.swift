@@ -474,10 +474,11 @@ final class CommandServer {
         guard let content = windows.front?.content else { throw CommandProblem("No note is open.") }
         if let search = content.search { return Current(search: search.query.text) }
         if content.isShowingNeovim, let session = content.neovim?.session {
-            // Neovim may have gone to another file by itself.
+            // First, as a new file is only there once it's saved. Fails if
+            // Neovim doesn't answer.
+            try await windows.files.save([])
+            // It may have gone to another file by itself.
             guard let file = await withCheckedContinuation({ done in session.currentFile { done.resume(returning: $0) } }) else {
-                // Says so if it doesn't answer.
-                try await windows.files.save([])
                 throw CommandProblem("What\u{2019}s open in Neovim isn\u{2019}t a saved file.")
             }
             let note = NeovimController.note(for: file), url = workspace.entry(for: note)?.url ?? note
