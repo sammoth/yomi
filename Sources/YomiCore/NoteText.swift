@@ -8,6 +8,8 @@ public enum NoteText {
     }
 
     static let previewLimit = 240
+    /// A whole paragraph can be on the first line.
+    static let titleLimit = 200
 
     /// Title = the first line of content (a heading's text, or the first
     /// line with markdown symbols removed); preview = the lines after it.
@@ -40,7 +42,7 @@ public enum NoteText {
                 if preview.count >= previewLimit { break }
             }
         }
-        return Summary(title: title ?? fallbackTitle, preview: String(preview.prefix(previewLimit)))
+        return Summary(title: title.map { String($0.prefix(titleLimit)) } ?? fallbackTitle, preview: String(preview.prefix(previewLimit)))
     }
 
     /// Plain text gets the same first-line title, without markdown cleanup.
@@ -55,7 +57,7 @@ public enum NoteText {
             preview += line
             if preview.count >= previewLimit { break }
         }
-        return Summary(title: title.map { String($0.prefix(200)) } ?? fallbackTitle,
+        return Summary(title: title.map { String($0.prefix(titleLimit)) } ?? fallbackTitle,
                        preview: String(preview.prefix(previewLimit)))
     }
 
@@ -80,7 +82,7 @@ public enum NoteText {
         if let titleTag, !titleTag.isEmpty {
             var body = text.replacingOccurrences(of: "\n", with: " ")
             if body.hasPrefix(titleTag) { body = String(body.dropFirst(titleTag.count)) }
-            return Summary(title: titleTag, preview: String(collapseSpaces(body).prefix(previewLimit)))
+            return Summary(title: String(titleTag.prefix(titleLimit)), preview: String(collapseSpaces(body).prefix(previewLimit)))
         }
         return summary
     }

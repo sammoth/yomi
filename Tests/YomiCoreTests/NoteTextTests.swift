@@ -21,6 +21,14 @@ import Testing
         #expect(s.preview == "See Plan and now")
     }
 
+    @Test func longTitlesAreCut() {
+        let long = String(repeating: "word ", count: 1000)
+        for summary in [NoteText.summarizeMarkdown("# " + long, fallbackTitle: "x"), NoteText.summarizePlain(long, fallbackTitle: "x"),
+                        NoteText.summarizeHTML("<title>\(long)</title>", fallbackTitle: "x")] {
+            #expect(summary.title.count == 200 && summary.title.hasPrefix("word word"))
+        }
+    }
+
     @Test func emptyNoteFallsBackToFileName() {
         let s = NoteText.summarizeMarkdown("\n\n", fallbackTitle: "Untitled")
         #expect(s.title == "Untitled")
