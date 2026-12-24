@@ -1,4 +1,5 @@
 // swift-tools-version: 6.2
+import Foundation
 import PackageDescription
 
 // Yomi: a personal notes app over one folder of plain files.
@@ -109,3 +110,10 @@ let package = Package(
         ),
     ]
 )
+
+// Only what the tests need, without building Ghostty's core first:
+//
+//   YOMI_CORE_ONLY=1 swift test
+if ProcessInfo.processInfo.environment["YOMI_CORE_ONLY"] != nil {
+    package.targets.removeAll { !["YomiCore", "yomi-cli", "YomiCoreTests"].contains($0.name) }
+}
