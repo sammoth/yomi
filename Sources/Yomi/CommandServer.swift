@@ -55,7 +55,7 @@ final class CommandServer {
             case .rename(let old, let name): return try reply(await rename(old, to: name, from: request.directory, in: library), to: request, text: \.path)
             case .move(let notes, let folder):
                 return try reply(await move(notes, into: folder, from: request.directory, in: library), to: request) { $0.map(\.path).joined(separator: "\n") }
-            case .current: return try reply(current(in: library), to: request, text: \.text)
+            case .current: return try reply(await current(), to: request, text: \.text)
             }
         } catch let failure as NoteAddress.Failure {
             return .init(problem: Self.message(failure))
@@ -455,7 +455,7 @@ final class CommandServer {
     struct Current: Encodable {
         var note: String?
         var path: String?
-        /// Counted from 1; nil where there's no caret, and in Neovim.
+        /// Counted from 1; nil where there's no caret.
         var line: Int?
         var selection: String?
         var isInNeovim: Bool?
@@ -468,16 +468,28 @@ final class CommandServer {
         }
     }
 
-    private func current(in library: LibrarySnapshot) throws -> Current {
-        // The file is what's read next.
-        workspace.flushDocuments()
+    /// Saves it first, as the file is what's read next.
+    private func current() async throws -> Current {
         guard let content = windows.front?.content else { throw CommandProblem("No note is open.") }
         if let search = content.search { return Current(search: search.query.text) }
+        if content.isShowingNeovim, let session = content.neovim?.session {
+            // Neovim may have gone to another file by itself.
+            guard let file = await withCheckedContinuation({ done in session.currentFile { done.resume(returning: $0) } }) else {
+                // Says so if it doesn't answer.
+                try await windows.files.save([])
+                throw CommandProblem("What\u{2019}s open in Neovim isn\u{2019}t a saved file.")
+            }
+            let note = NeovimController.note(for: file), url = workspace.entry(for: note)?.url ?? note
+            try await windows.files.save([url])
+            var current = Current(note: address(of: url), path: url.path, isInNeovim: true)
+            // In a rich text note, that's a line of its source.
+            if note == file { current.line = await withCheckedContinuation { done in session.cursor { done.resume(returning: $0.map { $0.caret.line + 1 }) } } }
+            return current
+        }
         guard let url = content.fileURL else { throw CommandProblem("No note is open.") }
+        try await windows.files.save([url])
         var current = Current(note: address(of: url), path: url.path)
-        if content.isShowingNeovim {
-            current.isInNeovim = true
-        } else if let textView = content.current.flatMap({ SearchHighlight.findTextView(in: $0.view) }) {
+        if let textView = content.current.flatMap({ SearchHighlight.findTextView(in: $0.view) }) {
             current.line = TextCaret.of(textView).line + 1
             let selected = (textView.string as NSString).substring(with: textView.selectedRange()).replacingOccurrences(of: "\u{FFFC}", with: "")
             if !selected.isEmpty { current.selection = selected }

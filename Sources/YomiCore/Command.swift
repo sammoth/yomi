@@ -195,7 +195,7 @@ public enum CommandLineCall: Equatable, Sendable {
             Usage: yomi current [--json]
 
             Prints the open note with the caret's line, as in Plan.md:42, then the
-            selected text, if there is any. What\u{2019}s been typed is saved first. With --json: note, path, line, selection,
+            selected text, if there is any. What\u{2019}s been typed is saved first, also in Neovim. With --json: note, path, line, selection,
             isInNeovim, search.
             """),
         Guide(name: "search", summary: "Find notes by what\u{2019}s in them", details: """
