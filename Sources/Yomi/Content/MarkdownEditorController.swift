@@ -198,7 +198,7 @@ final class MarkdownEditorModel: ObservableObject, TextDocumentObserver {
 
     private var links: WorkspaceWikiLinkResolver {
         let root = root ?? URL(fileURLWithPath: "/")
-        return WorkspaceWikiLinkResolver(snapshot: workspace.snapshot, root: root, noteFolder: relativeFolder(of: url?.deletingLastPathComponent() ?? root, in: root),
+        return WorkspaceWikiLinkResolver(links: workspace.links(from: root), noteFolder: relativeFolder(of: url?.deletingLastPathComponent() ?? root, in: root),
                                          note: url, version: servicesVersion)
     }
 

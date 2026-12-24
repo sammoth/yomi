@@ -19,7 +19,12 @@ final class Workspace {
     /// In the order they're shown.
     private(set) var folders: [NotesFolder] = []
     /// What's in them. Nil until one has been read.
-    private(set) var snapshot: LibrarySnapshot?
+    private(set) var snapshot: LibrarySnapshot? {
+        didSet { links = [:]; entriesByPath = nil }
+    }
+    /// Made when they're first asked for, as each goes through all the notes.
+    private var links: [String: NoteLinks] = [:]
+    private var entriesByPath: [String: NoteEntry]?
 
     /// The notes being edited, shared by every tab and pane showing them.
     private(set) lazy var textDocuments = DocumentStore { [unowned self] url in
@@ -298,7 +303,17 @@ final class Workspace {
 
     func entry(for url: URL) -> NoteEntry? {
         let path = url.standardizedFileURL.resolvingSymlinksInPath().path
-        return snapshot?.entries.first { $0.url.path == path }
+        if entriesByPath == nil { entriesByPath = Dictionary((snapshot?.entries ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
+        return entriesByPath?[path]
+    }
+
+    /// Where links go from the notes in a notes folder.
+    func links(from root: URL?) -> NoteLinks {
+        let key = root?.path ?? ""
+        if let known = links[key] { return known }
+        let new = NoteLinks(snapshot: snapshot, root: root)
+        links[key] = new
+        return new
     }
 
     // MARK: Writing

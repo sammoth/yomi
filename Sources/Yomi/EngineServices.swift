@@ -13,9 +13,9 @@ struct WorkspaceWikiLinkResolver: WikiLinkResolver {
     /// Its id.
     private let note: String?
 
-    /// `root` is the notes folder of the note with the links.
-    init(snapshot: LibrarySnapshot?, root: URL?, noteFolder: String, note: URL?, version: Int) {
-        links = NoteLinks(snapshot: snapshot, root: root)
+    /// `links` are those from the notes folder of the note.
+    init(links: NoteLinks, noteFolder: String, note: URL?, version: Int) {
+        self.links = links
         self.noteFolder = noteFolder
         self.note = note.flatMap { [links] in links.id(forPath: NotesFolder.resolved($0).path) }
         self.version = version
