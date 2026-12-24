@@ -61,7 +61,7 @@ final class StorageDocument: OpenDocument {
         self.url = url
         self.workspace = workspace
         isRich = NoteKind(url: url) == .richText
-        isWritable = !isRich || ["rtf", "rtfd"].contains(url.pathExtension.lowercased())
+        isWritable = Self.isWritable(url)
         reload()
         // Undo can change the text through a view that has since closed, so
         // no view would report it.
@@ -70,6 +70,10 @@ final class StorageDocument: OpenDocument {
                 MainActor.assumeIsolated { self?.edited(in: nil) }
             })
         }
+    }
+
+    private static func isWritable(_ url: URL) -> Bool {
+        NoteKind(url: url) != .richText || ["rtf", "rtfd"].contains(url.pathExtension.lowercased())
     }
 
     deinit { undoObservers.forEach(NotificationCenter.default.removeObserver) }
@@ -260,4 +264,5 @@ final class StorageDocument: OpenDocument {
     }
 
     func move(to newURL: URL) { url = newURL }
+    func canMove(to newURL: URL) -> Bool { isRich == (NoteKind(url: newURL) == .richText) && isWritable == Self.isWritable(newURL) }
 }

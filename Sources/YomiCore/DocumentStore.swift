@@ -9,6 +9,8 @@ public protocol OpenDocument: AnyObject {
     func fileMayHaveChanged()
     /// The file moved on disk: save there from now on.
     func move(to url: URL)
+    /// Whether it can go on as a file of that name: its format can be another.
+    func canMove(to url: URL) -> Bool
 
     var url: URL { get }
     /// What the user has to know, or decide.
@@ -23,6 +25,10 @@ public protocol OpenDocument: AnyObject {
     /// After `changedOnDisk`: which one to keep.
     func keepEdits()
     func takeDisk()
+}
+
+extension OpenDocument {
+    public func canMove(to url: URL) -> Bool { true }
 }
 
 public enum DocumentProblem: Equatable, Sendable {
@@ -93,8 +99,11 @@ public final class DocumentStore<Document: OpenDocument> {
             else if key.hasPrefix(oldKey + "/") { suffix = String(key.dropFirst(oldKey.count)) }
             else { continue }
             documents[key] = nil
+            let target = suffix.isEmpty ? new : URL(fileURLWithPath: new.path + suffix)
+            // Whoever asks for it there gets a new one.
+            guard document.canMove(to: target) else { continue }
             documents[newKey + suffix] = entry
-            document.move(to: suffix.isEmpty ? new : URL(fileURLWithPath: new.path + suffix))
+            document.move(to: target)
         }
     }
 }

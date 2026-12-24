@@ -88,4 +88,30 @@ import YomiCore
             try #expect(onDisk(url) == "Other mine")
         }
     }
+
+    /// A name of another format takes a document that reads and saves it so.
+    @Test func anotherFormatIsAnotherDocument() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("yomi-storage-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let workspace = Workspace()
+        func renamed(_ old: String, _ new: String) throws -> (same: Bool, document: StorageDocument) {
+            let (from, to) = (folder.appendingPathComponent(old), folder.appendingPathComponent(new))
+            try write("One", to: from)
+            let document = workspace.storageDocuments.document(for: from)
+            try FileManager.default.moveItem(at: from, to: to)
+            workspace.storageDocuments.moved(from: from, to: to)
+            let after = workspace.storageDocuments.document(for: to)
+            return (after === document, after)
+        }
+        #expect(try renamed("a.rtf", "b.rtf").same)
+        #expect(try renamed("a.txt", "b.text").same)
+        let word = try renamed("a.rtf", "b.docx")
+        #expect(!word.same && !word.document.isEditable)
+        let (same, plain) = try renamed("a.rtf", "b.txt")
+        #expect(!same && plain.isEditable && plain.storage.string.hasPrefix("{\\rtf"))
+        type(" more", in: plain)
+        plain.flush()
+        try #expect(onDisk(plain.url) == plain.storage.string)
+    }
 }

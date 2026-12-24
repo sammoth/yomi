@@ -224,11 +224,21 @@ final class ContentViewController: NSViewController {
         }
         guard let url = fileURL, let folder = workspace.folder(of: url), let path = folder.relativePath(of: url), !path.isEmpty else { return nil }
         if let restoring, restoring.path == path, restoring.root == root(folder) { return restoring }
-        let textView = isShowingNeovim ? nil : current.flatMap { SearchHighlight.findTextView(in: $0.view) }
-        var tab = SavedLayout.Tab(path: path, isNeovim: isShowingNeovim, place: (current as? MarkdownEditorController)?.placeLeft ?? textView.flatMap(SearchHighlight.place(in:)))
+        var tab = SavedLayout.Tab(path: path, isNeovim: isShowingNeovim, place: place)
         tab.root = root(folder)
         if let noteDiagram { tab.diagram = .init(fingerprint: noteDiagram.fingerprint, index: noteDiagram.index) }
         return tab
+    }
+
+    /// Where the caret is in Yomi's own editor.
+    private var place: SavedLayout.Place? {
+        guard !isShowingNeovim, let current else { return nil }
+        return (current as? MarkdownEditorController)?.placeLeft ?? SearchHighlight.findTextView(in: current.view).flatMap(SearchHighlight.place(in:))
+    }
+
+    private func go(to place: SavedLayout.Place) {
+        view.layoutSubtreeIfNeeded()
+        current?.placeCaret(TextCaret(line: place.line, byteColumn: place.column), atFraction: place.fraction)
     }
 
     func restore(_ tab: SavedLayout.Tab) {
@@ -262,8 +272,7 @@ final class ContentViewController: NSViewController {
         if tab.isNeovim {
             if !isShowingNeovim { enterNeovim(atCaret: false, focus: host?.isActive(self) ?? false) }
         } else if let place = tab.place {
-            view.layoutSubtreeIfNeeded()
-            current?.placeCaret(TextCaret(line: place.line, byteColumn: place.column), atFraction: place.fraction)
+            go(to: place)
         }
     }
 
@@ -381,23 +390,26 @@ final class ContentViewController: NSViewController {
         return Passage(selectedIn: textView, showing: url)
     }
 
+    private func controller(for url: URL) -> NoteContentController {
+        switch NoteKind(url: url) {
+        case .markdown: markdown
+        case .plainText: plainText
+        case .richText: richText
+        case .html: web
+        case .diagram: diagram
+        case .image where ImageController.canShow(url): image
+        case .pdf: pdf
+        default: quickLook
+        }
+    }
+
     /// Shows a file in Yomi's own view for its kind.
     private func load(_ url: URL) {
+        let next = controller(for: url)
         // Already showing it (Neovim showing the same file doesn't count).
-        if !isShowingNeovim, isShowing(url) { return }
+        if !isShowingNeovim, isShowing(url), next === current { return }
         current?.flush()
 
-        let next: NoteContentController
-        switch NoteKind(url: url) {
-        case .markdown: next = markdown
-        case .plainText: next = plainText
-        case .richText: next = richText
-        case .html: next = web
-        case .diagram: next = diagram
-        case .image where ImageController.canShow(url): next = image
-        case .pdf: next = pdf
-        default: next = quickLook
-        }
         // In the tab and laid out at full size before loading, so loading
         // and any jump to a search match happen at the real geometry while
         // the view is still hidden.
@@ -470,9 +482,24 @@ final class ContentViewController: NSViewController {
             // Text notes know: their shared document moved, taking its views
             // along. The others would load again, losing the page and zoom.
             let knows = current is MarkdownEditorController || current is PlainTextController || current is RichTextController || current is DiagramController
-            if let target = moved(current.fileURL) ?? (knows ? current.fileURL : nil) { current.load(target); load(target) }
+            if let target = moved(current.fileURL) ?? (knows ? current.fileURL : nil) {
+                if controller(for: target) === current { current.load(target); load(target) } else { change(to: target) }
+            }
         }
         host?.contentChanged(self)
+    }
+
+    /// The tab's file has a name of another kind now, and with it another view:
+    /// one note open in two kinds of them would be two documents, each saving
+    /// over the other.
+    private func change(to url: URL) {
+        let old = current, place = place
+        let hadFocus = (view.window?.firstResponder as? NSView).map { responder in old.map { responder.isDescendant(of: $0.view) } ?? false } ?? false
+        load(url)
+        if let place { go(to: place) }
+        if hadFocus { focusCurrentEditor() }
+        // They'd keep a document that nothing else uses.
+        if old is PlainTextController || old is RichTextController { old?.close() }
     }
 
     /// Makes `controller` current, then puts it on screen once its file
