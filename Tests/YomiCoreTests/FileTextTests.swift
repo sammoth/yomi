@@ -164,17 +164,26 @@ import Testing
         return rep.representation(using: .png, properties: [:])!
     }
 
-    @Test func wordsInPicturesAreRecognised() throws {
-        let text = try #require(FileText.read(picture(height: 800, lines: [("Garlic and leeks", 100), ("from the harbour", 600)]), kind: .image))
+    /// Vision waits for work that it has Swift's own threads do. Tests run on
+    /// those, one for each core, so with few cores they could all be waiting,
+    /// for good: this waits on another thread.
+    private func recognised(_ picture: Data) async -> FileText? {
+        await withCheckedContinuation { done in
+            Thread.detachNewThread { done.resume(returning: FileText.read(picture, kind: .image)) }
+        }
+    }
+
+    @Test func wordsInPicturesAreRecognised() async throws {
+        let text = try #require(await recognised(picture(height: 800, lines: [("Garlic and leeks", 100), ("from the harbour", 600)])))
         #expect(text.text == "Garlic and leeks\nfrom the harbour")
         let box = try #require(text.boxes(for: (text.text as NSString).range(of: "harbour")).first)
         #expect(box.minX > 0.1 && box.maxX < 0.3 && box.minY > 0.74 && box.maxY < 0.8)
         #expect(FileText.read(Data("nothing".utf8), kind: .image) == nil)
     }
 
-    @Test func tallPicturesAreReadInPieces() throws {
+    @Test func tallPicturesAreReadInPieces() async throws {
         let rows = (0..<200).map { ("Row number \($0 + 1000) of the list", $0 * 60 + 10) }
-        let text = try #require(FileText.read(picture(height: 12_020, lines: rows), kind: .image))
+        let text = try #require(await recognised(picture(height: 12_020, lines: rows)))
         let lines = text.text.components(separatedBy: "\n")
         #expect(lines.count == 200)
         #expect(lines == rows.map(\.0))
@@ -182,9 +191,9 @@ import Testing
         #expect(abs(box.midY - (150 * 60 + 27) / 12_020) < 0.002)
     }
 
-    @Test func screensOfTextAreReadInColumns() throws {
+    @Test func screensOfTextAreReadInColumns() async throws {
         let rows = (0..<70).map { ("Row \($0 + 1000) " + String(repeating: "of the garlic list ", count: 18), $0 * 40 + 4) }
-        let text = try #require(FileText.read(picture(width: 5120, height: 2880, lines: rows), kind: .image))
+        let text = try #require(await recognised(picture(width: 5120, height: 2880, lines: rows)))
         // Nothing's missing where the pieces meet, or there twice.
         let count = text.text.components(separatedBy: "garlic").count - 1
         #expect(abs(count - 70 * 18) < 40)
