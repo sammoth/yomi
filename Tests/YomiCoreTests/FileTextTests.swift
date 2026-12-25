@@ -164,6 +164,9 @@ import Testing
         return rep.representation(using: .png, properties: [:])!
     }
 
+    /// On GitHub's virtual Macs, Vision fails for any picture.
+    private static let canRecognise = ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == nil
+
     /// Vision waits for work that it has Swift's own threads do. Tests run on
     /// those, one for each core, so with few cores they could all be waiting,
     /// for good: this waits on another thread.
@@ -173,7 +176,7 @@ import Testing
         }
     }
 
-    @Test func wordsInPicturesAreRecognised() async throws {
+    @Test(.enabled(if: Self.canRecognise, "Vision doesn't work on GitHub's Macs")) func wordsInPicturesAreRecognised() async throws {
         let text = try #require(await recognised(picture(height: 800, lines: [("Garlic and leeks", 100), ("from the harbour", 600)])))
         #expect(text.text == "Garlic and leeks\nfrom the harbour")
         let box = try #require(text.boxes(for: (text.text as NSString).range(of: "harbour")).first)
@@ -181,7 +184,7 @@ import Testing
         #expect(FileText.read(Data("nothing".utf8), kind: .image) == nil)
     }
 
-    @Test func tallPicturesAreReadInPieces() async throws {
+    @Test(.enabled(if: Self.canRecognise, "Vision doesn't work on GitHub's Macs")) func tallPicturesAreReadInPieces() async throws {
         let rows = (0..<200).map { ("Row number \($0 + 1000) of the list", $0 * 60 + 10) }
         let text = try #require(await recognised(picture(height: 12_020, lines: rows)))
         let lines = text.text.components(separatedBy: "\n")
@@ -191,7 +194,7 @@ import Testing
         #expect(abs(box.midY - (150 * 60 + 27) / 12_020) < 0.002)
     }
 
-    @Test func screensOfTextAreReadInColumns() async throws {
+    @Test(.enabled(if: Self.canRecognise, "Vision doesn't work on GitHub's Macs")) func screensOfTextAreReadInColumns() async throws {
         let rows = (0..<70).map { ("Row \($0 + 1000) " + String(repeating: "of the garlic list ", count: 18), $0 * 40 + 4) }
         let text = try #require(await recognised(picture(width: 5120, height: 2880, lines: rows)))
         // Nothing's missing where the pieces meet, or there twice.
