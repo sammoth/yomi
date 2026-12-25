@@ -25,8 +25,24 @@ Mermaid.
   hidden lines.
 - `NativeTextView+PictureClick.swift` (new), `NativeTextView+DragSelectBoost.swift`,
   `NativeTextViewCoordinator.swift`, `NativeTextViewWrapper.swift`:
-  `onDoubleClickPicture`.
+  `onDoubleClickPicture`, with the event.
 - `Tests/MarkdownEngineTests/DrawnCodeBlockTests.swift` (new).
+
+Images have a size, and can be wider than the text.
+
+- `Styling/MarkdownStyler+Images.swift`: `imageBounds`, for both kinds of
+  image; `![text|600](path)`, which `Renderer/EmbeddedImageCache.swift` reads,
+  and `600x400`, whose height isn't used. `Renderer/MarkdownHTMLRenderer.swift`
+  makes it a `width` (and one of `GoldenCorpusTests.swift` has it).
+- `ImageEmbedStyle.extendsPastReadingColumn`: wider ones are centred on the
+  column. `MarkdownStyler.swift` and `MarkdownTextLayoutFragment.swift` take the
+  offset from `latexBounds`. `NativeTextView.swift` has AppKit's own subview for
+  the text not cut them off, and `NativeTextViewContainer.swift` gives the text
+  view the clicks on them.
+- `NativeTextView+PictureResize.swift` (new): dragging the right edge, for
+  `onResizePicture`; `StoredText`, to read and replace text as it's saved.
+  `NativeTextView+CursorRects.swift` has the cursor for it.
+- `Tests/MarkdownEngineTests/ImageSizeTests.swift` (new).
 
 Scroll bars can be the app's own: `ScrollersPolicy.makeScroller` in
 `MarkdownEditorConfiguration.swift`, used in `NativeTextViewWrapper.swift` and

@@ -17,6 +17,9 @@ extension NSAttributedString.Key {
     static let latexImage = NSAttributedString.Key("LatexRenderedImage")
     static let latexBounds = NSAttributedString.Key("LatexImageBounds")
     static let latexIsBlock = NSAttributedString.Key("LatexIsBlock")
+    /// CGFloat — the width an embedded image has of itself. Only on images, not
+    /// on formulas, tables and drawn code.
+    static let imageNaturalWidth = NSAttributedString.Key("ImageNaturalWidth")
     static let latexBlockOffsetY = NSAttributedString.Key("LatexBlockOffsetY")
     static let thematicBreak = NSAttributedString.Key("ThematicBreak")
     /// String — the mark to draw CENTERED in place of the full-width rule on a
@@ -553,14 +556,14 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
         } else {
             yPosition = firstLineMinY + (lineHeight - imageBounds.height) / 2
         }
-        return CGRect(x: pos.x, y: yPosition,
+        return CGRect(x: pos.x + min(0, imageBounds.minX), y: yPosition,
                        width: imageBounds.width, height: imageBounds.height)
     }
 
     /// Returns the rects of all block images in this fragment, relative to
     /// `point`.  Used by `renderingSurfaceBounds` (with `.zero`) to extend
     /// the surface so images drawn in paragraphSpacing aren't clipped.
-    private func blockImageRects(at point: CGPoint) -> [CGRect] {
+    func blockImageRects(at point: CGPoint) -> [CGRect] {
         guard let ts = textStorage, let range = fragmentNSRange, range.length > 0 else { return [] }
         var rects: [CGRect] = []
         ts.enumerateAttribute(.latexImage, in: range, options: []) { value, attrRange, _ in

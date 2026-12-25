@@ -505,6 +505,9 @@ public struct ImageEmbedStyle: Sendable {
     public var fallbackMaxWidth: CGFloat
     /// Sanity bound — container widths above this are treated as invalid.
     public var unreasonableMaxWidth: CGFloat
+    /// Whether images wider than the reading column (`readingWidth`) extend past
+    /// it on both sides, up to the width of the view less `textInsets`.
+    public var extendsPastReadingColumn: Bool
     /// Vertical paragraph spacing above/below the image paragraph.
     public var paragraphSpacing: CGFloat
     /// Gap between the source line and the rendered image (visibleSource mode).
@@ -515,8 +518,10 @@ public struct ImageEmbedStyle: Sendable {
         fallbackMaxWidth: CGFloat = 650,
         unreasonableMaxWidth: CGFloat = 1_000_000,
         paragraphSpacing: CGFloat = 8,
-        imageGap: CGFloat = 8
+        imageGap: CGFloat = 8,
+        extendsPastReadingColumn: Bool = false
     ) {
+        self.extendsPastReadingColumn = extendsPastReadingColumn
         self.minimumWidth = minimumWidth
         self.fallbackMaxWidth = fallbackMaxWidth
         self.unreasonableMaxWidth = unreasonableMaxWidth

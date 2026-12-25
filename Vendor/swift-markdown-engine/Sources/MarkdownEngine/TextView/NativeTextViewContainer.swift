@@ -31,6 +31,36 @@ final class NativeTextViewContainer: NSView {
         didSet { updateFileDropRegistration() }
     }
 
+    // MARK: - Images that extend past the text
+
+    /// Those are the text view's all over, though it's only as wide as the column.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        guard hit === self, let textView, let superview else { return hit }
+        let point = textView.convert(point, from: superview)
+        // The edge can be taken from a little beside the image, where the cursor says so.
+        return textView.picture(at: point) != nil || textView.pictureEdge(at: point) != nil ? textView : hit
+    }
+
+    private var edgeArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let edgeArea { removeTrackingArea(edgeArea) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        edgeArea = area
+    }
+
+    /// Beside the text view, which sees to the cursor over itself.
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        guard let textView else { return }
+        let point = textView.convert(event.locationInWindow, from: nil)
+        guard !textView.bounds.contains(point), textView.isCursorExcluded?(event.locationInWindow) != true else { return }
+        (textView.pictureEdge(at: point) == nil ? NSCursor.arrow : .resizeLeftRight).set()
+    }
+
     // MARK: - File drops beside the text
 
     /// With an `EditorFileDrop`, the whole document takes file drops: over the margins

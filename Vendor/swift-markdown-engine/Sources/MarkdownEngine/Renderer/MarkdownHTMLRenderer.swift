@@ -269,6 +269,8 @@ public enum MarkdownHTMLRenderer {
         return out
     }
 
+    private static func widthAttribute(_ width: CGFloat?) -> String { width.map { " width=\"\(Int($0.rounded()))\"" } ?? "" }
+
     private static func renderInline(_ node: InlineNode, ns: NSString, env: Env, linkable: Bool = true) -> String {
         switch node {
         case .text(let r):
@@ -290,14 +292,18 @@ public enum MarkdownHTMLRenderer {
             return "<a href=\"\(escape(ns.substring(with: url)))\">\(renderInlines(children, ns: ns, env: env, linkable: false))</a>"
 
         case .image(_, let alt, let url, _):
-            return "<img src=\"\(escape(ns.substring(with: url)))\" alt=\"\(escape(ns.substring(with: alt)))\">"
+            let text = ns.substring(with: alt)
+            let width = ImageEmbedReference.requestedWidth(inAlt: text)
+            let shown = width == nil ? text : String(text[..<text.lastIndex(of: "|")!])
+            return "<img src=\"\(escape(ns.substring(with: url)))\" alt=\"\(escape(shown))\"\(widthAttribute(width))>"
 
         case .wikiLink(_, let name, _, _):
             return escape(ns.substring(with: name))
 
         case .imageEmbed(_, let target, _):
-            let t = escape(ns.substring(with: target))
-            return "<img src=\"\(t)\" alt=\"\(t)\">"
+            let reference = ImageEmbedReference(content: ns.substring(with: target))
+            let t = escape(reference?.name ?? ns.substring(with: target))
+            return "<img src=\"\(t)\" alt=\"\(t)\"\(widthAttribute(reference?.requestedWidth))>"
 
         case .ext(let node):
             // A self-contained directive has no body; a container's body is

@@ -64,7 +64,8 @@ final class ContentViewController: NSViewController {
         controller.model.onEditDiagram = { [weak self] index in
             if let self, let url = self.fileURL { self.host?.content(self, editDiagram: index, in: url) }
         }
-        controller.model.onOpenDiagramFile = { [weak self] url in self.map { $0.host?.content($0, open: url, at: nil, from: nil, in: .newTab) } }
+        controller.model.onOpenFile = { [weak self] url in self.map { $0.host?.content($0, open: url, at: nil, from: nil, in: .newTab) } }
+        controller.model.onViewImages = { [weak self] files, index in self?.viewImages(files, at: index) }
         return controller
     }()
     private lazy var plainText = PlainTextController(workspace: workspace)
@@ -151,7 +152,7 @@ final class ContentViewController: NSViewController {
     var isShowingResults: Bool { current is SearchResultsController }
     var isShowingNeovim: Bool { current is NeovimController }
     var isEmpty: Bool { current == nil && missing == nil }
-    var imageController: ImageController? { current as? ImageController }
+    var imageController: ImageController? { overlay?.image ?? current as? ImageController }
 
     /// The search, in a search tab.
     var search: SearchResultsController? { current as? SearchResultsController }
@@ -186,11 +187,44 @@ final class ContentViewController: NSViewController {
     /// Focuses the current editor now if it's on screen, else when it is
     /// (a hidden view can't take focus). Opening anything else cancels it.
     func focusCurrentEditor() {
+        // Not the note behind it.
+        if let overlay { return overlay.image.focusEditor() }
         if let current, current === displayed {
             current.focusEditor()
         } else {
             focusWhenDisplayed = true
         }
+    }
+
+    // MARK: Images over a note
+
+    private var overlay: ImageOverlay?
+
+    /// Shows a note's images over it, starting with one of them.
+    func viewImages(_ files: [URL], at index: Int) {
+        closeOverlay()
+        let overlay = ImageOverlay(files, at: index, workspace: workspace, openInTab: { [weak self] file in
+            guard let self else { return }
+            self.closeOverlay()
+            self.host?.content(self, open: file, at: nil, from: nil, in: .newTab)
+        }, close: { [weak self] in
+            self?.closeOverlay()
+            self?.focusCurrentEditor()
+        })
+        self.overlay = overlay
+        addChild(overlay)
+        pin(overlay.view, to: view)
+        view.layoutSubtreeIfNeeded()
+        overlay.image.focusEditor()
+    }
+
+    private func closeOverlay() {
+        guard let overlay else { return }
+        self.overlay = nil
+        // Else the window would have it, and hold what's typed.
+        if let responder = view.window?.firstResponder as? NSView, responder.isDescendant(of: overlay.view) { view.window?.makeFirstResponder(nil) }
+        overlay.view.removeFromSuperview()
+        overlay.removeFromParent()
     }
 
     // MARK: Saving the layout
@@ -285,6 +319,7 @@ final class ContentViewController: NSViewController {
     /// `place` is where a link goes.
     func open(_ url: URL, line: Int? = nil, at place: NotePlace? = nil, returningTo spot: SearchHighlight.Spot? = nil,
               from search: SearchResultsController? = nil) {
+        closeOverlay()
         foundBy = search
         missing = nil
         prefersSidebarSearch = false
@@ -462,6 +497,7 @@ final class ContentViewController: NSViewController {
 
     /// The tab closed.
     func close() {
+        closeOverlay()
         keepDeletedNote()
         displayGeneration += 1
         current = nil
@@ -522,6 +558,7 @@ final class ContentViewController: NSViewController {
     private func show(_ controller: NoteContentController?) {
         if current !== controller { keepDeletedNote() }
         current = controller
+        closeOverlay()
         focusWhenDisplayed = false
         displayGeneration += 1
         let generation = displayGeneration

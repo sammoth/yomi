@@ -455,6 +455,7 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
     @objc func newPlainTextNote(_ sender: Any?) { newNote(kind: .plainText) }
     @objc func newRichTextNote(_ sender: Any?) { newNote(kind: .richText) }
     /// In the note, or edits the one the caret is in.
+    @objc func viewImage(_ sender: Any?) { (content.current as? MarkdownEditorController)?.viewImageAtCaret() }
     @objc func insertDiagram(_ sender: Any?) { (content.current as? MarkdownEditorController)?.insertDiagram() }
     @objc func newDiagram(_ sender: Any?) { newNote(kind: .diagram) }
 
@@ -674,6 +675,11 @@ final class MainWindowController: NSWindowController, NSToolbarDelegate, NSWindo
             let editor = content.current as? MarkdownEditorController
             item.title = editor?.isInDiagram == true ? "Edit Diagram" : "Insert Diagram"
             return editor != nil && !MarkdownDisplay.shared.rawSource
+        case #selector(viewImage(_:)):
+            return (content.current as? MarkdownEditorController)?.isAtImage ?? false
+        case #selector(makeTextStandardSize(_:)):
+            item.title = content.imageController == nil ? "Actual Size" : "Zoom to Fit"
+            return true
         case #selector(newNoteFromClipboard(_:)):
             return !workspace.folders.isEmpty && ClipboardNote.isAvailable
         case #selector(selectNumberedTab(_:)):

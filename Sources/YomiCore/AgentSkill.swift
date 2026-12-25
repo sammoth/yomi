@@ -98,7 +98,8 @@ public enum AgentSkill {
           folder, and `[[Plan#Next steps]]` to a heading. `[text](Plan.md)` works too,
           with a path from the note it's in.
         - Images and other files go in a folder called `attachments` beside the note, as
-          in `![](attachments/photo.png)`.
+          in `![](attachments/photo.png)`. `![|600](attachments/photo.png)` shows one 600
+          points wide.
         - Leave files whose names start with a dot alone. Yomi keeps pins in them.
         - A notes folder may be a git repository, which Yomi may commit by itself. Don't
           commit, pull or push there unless the user asks.

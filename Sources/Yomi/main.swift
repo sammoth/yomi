@@ -420,6 +420,7 @@ final class OffscreenWindow: NSWindow {
 ///   addfolder <absolute path>, removefolder <name>, movefolder <name>|<index>, mv <from>|<to> (absolute)
 ///   transfer <path>|<folder>, newnote, link <path>|<link text>; `Name:path` is in that notes folder
 ///   write <path>|<text>, rename <path>|<name>, trash or delete <path>, search <query>, results
+///   image                      which is shown, and its zoom; cmddoubleclick <x>,<y>; paste <as for clip>
 ///   newdiagram, insertdiagram, doubleclick <x>,<y>, pageawake (so a diagram's page draws), pagejs <JavaScript without semicolons>, pagetyping
 ///   typeopen <path>|<text>, pagecrash, drawcrash <Mermaid>  a note opened right after typing; the end of the pages' processes
 ///   sidebar list|tree, tree [open|close|closeall <path>, scroll <y>]  the rows of the folder tree
@@ -580,13 +581,13 @@ struct PaneScript {
         case "redo": (window.firstResponder as? NSTextView)?.undoManager?.redo()
         case "keys": controller.content.neovim?.session.sendText(argument.replacingOccurrences(of: "\\e", with: "\u{1b}").replacingOccurrences(of: "\\r", with: "\r"))
         case "insertdiagram": controller.insertDiagram(nil)
-        case "doubleclick":
+        case "doubleclick", "cmddoubleclick":
             // <x>,<y>, with the first click's changes on screen before the second.
             let numbers = argument.split(separator: ",").compactMap { Double($0) }
             let point = NSPoint(x: numbers[0], y: window.contentView!.bounds.height - numbers[1])
             for count in 1...2 {
                 func event(_ type: NSEvent.EventType) -> NSEvent {
-                    NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    NSEvent.mouseEvent(with: type, location: point, modifierFlags: step == "doubleclick" ? [] : .command, timestamp: ProcessInfo.processInfo.systemUptime,
                                        windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: count, pressure: 1)!
                 }
                 NSApp.postEvent(event(.leftMouseUp), atStart: true)
@@ -673,7 +674,12 @@ struct PaneScript {
             while menu == nil, let next = view?.superview { view = next; menu = next.menu(for: event) }
             if let menu { menu.delegate?.menuNeedsUpdate?(menu) }
             NSLog("%@", "Yomi do: menu \(menu?.items.map { "\($0.title)\($0.action.map { " \($0)" } ?? "")" } ?? [])")
-            if pair.count > 1, let index = menu?.items.firstIndex(where: { $0.title == pair[1] }) { menu?.performActionForItem(at: index) }
+            // In a submenu too, by the start of its title.
+            for menu in [menu].compactMap({ $0 }) + (menu?.items.compactMap(\.submenu) ?? []) where pair.count > 1 {
+                guard let index = menu.items.firstIndex(where: { $0.title.hasPrefix(pair[1]) }) else { continue }
+                menu.performActionForItem(at: index)
+                break
+            }
         case "top":
             // What's at the top of the view, and how large the images are.
             guard let textView = controller.content.current.flatMap({ SearchHighlight.findTextView(in: $0.view) }), let scroll = textView.enclosingScrollView else { break }
@@ -802,7 +808,7 @@ struct PaneScript {
             func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
             guard let page = controller.content.current.flatMap({ views($0.view).lazy.compactMap { $0 as? WKWebView }.first }) else { return }
             page.callAsyncJavaScript(argument, arguments: [:], in: nil, in: .page) { NSLog("%@", "Yomi do: page \($0)") }
-        case "clip":
+        case "clip", "paste":
             // <type>|<text>, more after |||; type is string, html, rtf or a file's path (as file, png or tiff). With its shortcut.
             let board = NSPasteboard(name: .init("yomi-test-clip-\(getpid())"))
             ClipboardNote.pasteboard = board
@@ -818,7 +824,7 @@ struct PaneScript {
                 default: break
                 }
             }
-            perform("press", "shift+cmd+n")
+            if step == "clip" { perform("press", "shift+cmd+n") } else { textView?.paste(nil) }
         case "link": NSLog("Yomi do: \((controller.content.current as? MarkdownEditorController).map { "\($0.model.link(to: url(pair[0]))) → \($0.model.target(ofLink: pair[1])?.url.path ?? "nothing")" } ?? "no note")")
         case "select":
             // <at>,<len>, or text: the last place that has it.
@@ -895,6 +901,9 @@ struct PaneScript {
             let sheet = window.attachedSheet?.contentView
             NSLog("Yomi do: asked \(sheet.map { FindText.all(in: $0) } ?? "nothing")")
             (sheet ?? window.contentView).map(buttons)?.first { $0.title == argument && !$0.isHiddenOrHasHiddenAncestor }?.performClick(nil)
+        case "image":
+            // How the image that's shown is zoomed.
+            NSLog("Yomi do: image \(controller.content.imageController.map { "\($0.fileURL?.lastPathComponent ?? "none") zoom=\($0.zoom) overlay=\($0 !== controller.content.current)" } ?? "none")")
         case "log": log()
         default: break
         }

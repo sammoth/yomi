@@ -4,7 +4,7 @@ import Foundation
 public enum MarkdownLink {
     /// `![name](path)`, with the path from the note's folder.
     public static func image(_ file: URL, from folder: URL) -> String {
-        let name = file.deletingPathExtension().lastPathComponent.filter { !"[]\\".contains($0) }
+        let name = file.deletingPathExtension().lastPathComponent.filter { !"[]\\|".contains($0) }
         return "![\(name)](\(escaped(relativePath(of: file, from: folder))))"
     }
 

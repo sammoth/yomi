@@ -15,7 +15,7 @@ extension NativeTextView {
         guard let coordinator = delegate as? NativeTextViewCoordinator else { return false }
         if event.clickCount == 2, let clicked = coordinator.clickedPicture {
             coordinator.clickedPicture = nil
-            guard coordinator.onDoubleClickPicture?(clicked.location) == true else { return false }
+            guard coordinator.onDoubleClickPicture?(clicked.location, event) == true else { return false }
             let length = (string as NSString).length
             let start = min(clicked.selection.location, length)
             setSelectedRange(NSRange(location: start, length: min(clicked.selection.length, length - start)))
@@ -39,7 +39,8 @@ extension NativeTextView {
         storage.enumerateAttribute(.latexIsBlock, in: NSRange(location: start, length: length)) { value, range, stop in
             guard value as? Bool == true, let bounds = storage.attribute(.latexBounds, at: range.location, effectiveRange: nil) as? NSValue else { return }
             let x = point.x - fragment.layoutFragmentFrame.minX
-            if x >= 0, x <= bounds.rectValue.width { found = range.location }
+            let left = min(0, bounds.rectValue.minX)
+            if x >= left, x <= left + bounds.rectValue.width { found = range.location }
             stop.pointee = true
         }
         return found

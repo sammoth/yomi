@@ -26,7 +26,11 @@ enum ClipboardNote {
 
     /// Nil if there's nothing to make a note of.
     @MainActor
-    static func read() -> ClipboardNote? {
+    static func read() -> ClipboardNote? { picture() ?? text() }
+
+    /// Files or a picture, if that's what was copied, and not text.
+    @MainActor
+    static func picture() -> ClipboardNote? {
         let files = (pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? [])
             .filter { !NotesFolder.exists($0) || (try? $0.resourceValues(forKeys: [.isPackageKey]))?.isPackage == true }
         if !files.isEmpty { return .files(files) }
@@ -34,8 +38,12 @@ enum ClipboardNote {
         let plain = lines(pasteboard.string(forType: .string))
         // A picture copied in a browser may have its address as text.
         let isAddress = plain.map { $0.range(of: #"^\s*[a-z]+:\S+\s*$"#, options: .regularExpression) != nil } ?? true
-        if isAddress, let image = image() { return image }
+        return isAddress ? image() : nil
+    }
 
+    @MainActor
+    private static func text() -> ClipboardNote? {
+        let plain = lines(pasteboard.string(forType: .string))
         if let markdown = lines(pasteboard.string(forType: markdownType)) { return .text(markdown, copied: nil) }
         if let plain {
             let note = CopiedText.markdown(plain)

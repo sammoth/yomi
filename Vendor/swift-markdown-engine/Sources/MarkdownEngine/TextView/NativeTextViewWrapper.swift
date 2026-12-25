@@ -111,7 +111,10 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
 
     /// A picture was double-clicked: an image, or drawn code. Given the
     /// character it's at; `false` leaves the click to the editor. (Added by Yomi.)
-    public var onDoubleClickPicture: ((Int) -> Bool)?
+    public var onDoubleClickPicture: ((Int, NSEvent) -> Bool)?
+    /// Called when the edge of an embedded image was dragged, with a character of
+    /// its source and its new width. Without it, images can't be resized.
+    public var onResizePicture: ((Int, CGFloat) -> Void)?
     /// Fires when the caret enters or leaves a `[[Name]]` or `![[…]]`
     /// token. `nil` means the caret is no longer inside such a token.
     public var onInlineSelectionChange: ((InlineSelectionState?) -> Void)?
@@ -188,7 +191,8 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         onCaretRectChange: ((CGRect) -> Void)? = nil,
         onTextMutation: ((MarkdownTextMutation) -> Void)? = nil,
         onBuildContextMenu: ((NSMenu, NSRange) -> NSMenu)? = nil,
-        onDoubleClickPicture: ((Int) -> Bool)? = nil,
+        onDoubleClickPicture: ((Int, NSEvent) -> Bool)? = nil,
+        onResizePicture: ((Int, CGFloat) -> Void)? = nil,
         onInlineSelectionChange: ((InlineSelectionState?) -> Void)? = nil,
         onInlinePreviewKey: ((InlinePreviewKey) -> Bool)? = nil,
         onDirectiveCompletion: ((DirectiveCompletionContext?) -> Void)? = nil,
@@ -221,6 +225,7 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         self.onTextMutation = onTextMutation
         self.onBuildContextMenu = onBuildContextMenu
         self.onDoubleClickPicture = onDoubleClickPicture
+        self.onResizePicture = onResizePicture
         self.onInlineSelectionChange = onInlineSelectionChange
         self.onInlinePreviewKey = onInlinePreviewKey
         self.onDirectiveCompletion = onDirectiveCompletion
@@ -392,6 +397,7 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         context.coordinator.onTextMutation = onTextMutation
         context.coordinator.onBuildContextMenu = onBuildContextMenu
         context.coordinator.onDoubleClickPicture = onDoubleClickPicture
+        context.coordinator.onResizePicture = onResizePicture
         context.coordinator.onInlineSelectionChange = onInlineSelectionChange
         context.coordinator.onInlinePreviewKey = onInlinePreviewKey
         context.coordinator.onDirectiveCompletion = onDirectiveCompletion
@@ -810,6 +816,7 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         context.coordinator.onTextMutation = onTextMutation
         context.coordinator.onBuildContextMenu = onBuildContextMenu
         context.coordinator.onDoubleClickPicture = onDoubleClickPicture
+        context.coordinator.onResizePicture = onResizePicture
         context.coordinator.onInlineSelectionChange = onInlineSelectionChange
         context.coordinator.onInlinePreviewKey = onInlinePreviewKey
         context.coordinator.onDirectiveCompletion = onDirectiveCompletion

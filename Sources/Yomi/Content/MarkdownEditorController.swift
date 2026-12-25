@@ -202,9 +202,18 @@ final class MarkdownEditorModel: ObservableObject, TextDocumentObserver {
     /// To edit a diagram on the canvas: one in the note, counted from 0, or a
     /// file it embeds.
     var onEditDiagram: ((Int) -> Void)?
-    var onOpenDiagramFile: ((URL) -> Void)?
-    var onDoubleClickPicture: ((Int) -> Bool)?
-    var onContextMenu: ((NSMenu) -> Void)?
+    /// In a new tab.
+    var onOpenFile: ((URL) -> Void)?
+    /// To look at a note's images over it, from one of them.
+    var onViewImages: (([URL], Int) -> Void)?
+    var onDoubleClickPicture: ((Int, NSEvent) -> Bool)?
+    var onResizePicture: ((Int, CGFloat) -> Void)?
+    var onPasteImage: (() -> String?)?
+    var onContextMenu: ((NSMenu, NSEvent?) -> Void)?
+
+    /// The file that the path or name of an image in the note stands for.
+    func imageFile(for target: String) -> URL? { images?.file(for: target) }
+    private var images: WorkspaceImageProvider?
 
     private var links: WorkspaceWikiLinkResolver {
         let root = root ?? URL(fileURLWithPath: "/")
@@ -232,14 +241,19 @@ final class MarkdownEditorModel: ObservableObject, TextDocumentObserver {
 
     /// Images show, other files are links. Files from outside the notes
     /// folder are copied into the note's attachments.
-    private func markdown(for files: [URL]) -> String? {
+    func markdown(for files: [URL]) -> String? {
         guard let url else { return nil }
-        do {
-            return try files.map { file in
+        return attaching { workspace in
+            try files.map { file in
                 let file = workspace.contains(file) ? file : try workspace.attach(file, to: url)
                 return NoteKind(url: file) == .image ? MarkdownLink.image(file, from: url.deletingLastPathComponent()) : link(to: file)
             }.joined(separator: "\n")
-        } catch {
+        }
+    }
+
+    /// Tells the user if it fails.
+    func attaching(_ markdown: (Workspace) throws -> String) -> String? {
+        do { return try markdown(workspace) } catch {
             onError?(error)
             return nil
         }
@@ -255,10 +269,13 @@ final class MarkdownEditorModel: ObservableObject, TextDocumentObserver {
         let root = root ?? URL(fileURLWithPath: "/")
         let folder = url?.deletingLastPathComponent() ?? root
 
+        let images = WorkspaceImageProvider(noteFolder: folder, root: root, snapshot: snapshot, version: servicesVersion, fitting: imageFitting, diagrams: diagrams,
+                                            scale: PictureSize.screenScale)
+        self.images = images
         var config = MarkdownEditorConfiguration.default
         config.services = MarkdownEditorServices(
             wikiLinks: links,
-            images: WorkspaceImageProvider(noteFolder: folder, root: root, snapshot: snapshot, version: servicesVersion, fitting: imageFitting, diagrams: diagrams),
+            images: images,
             syntaxHighlighter: highlighter,
             latex: latex,
             codeBlocks: diagrams
@@ -275,6 +292,7 @@ final class MarkdownEditorModel: ObservableObject, TextDocumentObserver {
         // The engine's centred reading column (content such as wide tables
         // can still extend past it).
         config.readingWidth = Settings.columnWidth
+        config.imageEmbed.extendsPastReadingColumn = true
         config.scrollers.makeScroller = { ThemedScroller() }
         config.textInsets.horizontal = Self.margin
         config.spellChecking.continuousSpellChecking = appliedSpelling.checkSpelling
@@ -358,15 +376,18 @@ struct MarkdownEditorView: View {
             documentId: model.documentId,
             parkingKey: "\(model.editorKey)-\(model.viewIdentity)",
             isEditable: model.isEditable,
+            onPasteImage: { _ in model.onPasteImage?() },
             fileDrop: model.fileDrop,
             onLinkClick: { link in model.onOpenLink?(link, .currentTab, nil) },
             onBuildContextMenu: { menu, _ in
+                let event = PathLinks.menuEvent
                 Passage.addItems(to: menu)
                 PathLinks.addItems(to: menu)
-                model.onContextMenu?(menu)
+                model.onContextMenu?(menu, event ?? NSApp.currentEvent)
                 return menu
             },
-            onDoubleClickPicture: { index in model.onDoubleClickPicture?(index) ?? false },
+            onDoubleClickPicture: { index, event in model.onDoubleClickPicture?(index, event) ?? false },
+            onResizePicture: { index, width in model.onResizePicture?(index, width) },
             onSpellCheckingPolicyChanged: { policy in model.spellingChangedInEditor(policy) }
         )
         .id(model.viewIdentity)
@@ -386,8 +407,16 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
             if let window = self?.view.window { NSAlert(error: error).beginSheetModal(for: window) }
         }
         model.onDiagramFilesChange = { [weak self] in self?.styleAgain() }
-        model.onDoubleClickPicture = { [weak self] index in self?.editDiagram(at: index) ?? false }
-        model.onContextMenu = { [weak self] menu in self?.addDiagramItem(to: menu) }
+        model.onDoubleClickPicture = { [weak self] index, event in
+            guard let self else { return false }
+            return self.editDiagram(at: index) || self.viewImage(at: index, inNewTab: event.modifierFlags.contains(.command))
+        }
+        model.onResizePicture = { [weak self] index, width in self?.resizeImage(at: index, to: width) }
+        model.onPasteImage = { [weak self] in self?.markdownForPastedImage() }
+        model.onContextMenu = { [weak self] menu, event in
+            self?.addDiagramItem(to: menu, for: event)
+            self?.addImageItems(to: menu, for: event)
+        }
         model.onOutsideChange = { [weak self] replaceText in self?.keepingPosition(replaceText) ?? replaceText() }
         NotificationCenter.default.addObserver(self, selector: #selector(displayChanged),
                                                name: MarkdownDisplay.didChange, object: nil)
@@ -488,7 +517,14 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
     /// it's laid out.
     private weak var fitted: NSTextView?
     private var fittedAt = Date.distantPast
-    private var imageWidth: CGFloat = 0
+    private var imageWidths = Widths(column: 0, widest: 0)
+    private struct Widths { var column, widest: CGFloat }
+    private var imageFit: DispatchWorkItem?
+
+    /// Images can be wider than the text, as far as the pane goes.
+    var widestImage: CGFloat {
+        max((fitted?.enclosingScrollView?.contentView.bounds.width ?? view.bounds.width) - 2 * MarkdownEditorModel.margin, fitted?.textContainer?.size.width ?? 0).rounded(.down)
+    }
 
     /// For tests: as if the mouse button were down.
     static var isDraggingInTest = false
@@ -502,9 +538,9 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
             endResizing()
             fitted = textView
             PassageDrop.start(for: textView)
-            imageWidth = Settings.columnWidth
+            imageWidths = Widths(column: Settings.columnWidth, widest: Settings.columnWidth)
         }
-        guard abs(container.size.width - width) > 0.5 else { return }
+        guard abs(container.size.width - width) > 0.5 else { return fitImages(in: textView, after: 0.1) }
         if resizing == nil {
             let position = position()
             if !isNew, isDragging || Date().timeIntervalSince(fittedAt) < 0.2 { startResizing(textView, keeping: position) }
@@ -553,19 +589,30 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
         // The engine measures the note's height when its viewport changes.
         NotificationCenter.default.post(name: NSView.frameDidChangeNotification, object: clip)
         scroll(textView, to: position)
-        let width = container.size.width
-        guard abs(width - imageWidth) > 0.5 else { return }
+        fitImages(in: textView, after: 0)
+    }
+
+    /// Has images take up the space there is now, once it stays the same.
+    private func fitImages(in textView: NSTextView, after delay: TimeInterval) {
+        func isNew(_ widths: Widths) -> Bool { abs(widths.column - imageWidths.column) > 0.5 || abs(widths.widest - imageWidths.widest) > 0.5 }
+        func widths() -> Widths { Widths(column: textView.textContainer?.size.width ?? 0, widest: widestImage) }
+        imageFit?.cancel()
+        guard isNew(widths()) else { return }
         // Not while the view is being laid out: it's SwiftUI that has the
         // engine style the text again.
-        DispatchQueue.main.async { [weak self, weak textView] in
-            guard let self, let textView, textView === self.fitted, self.resizing == nil,
-                  abs((textView.textContainer?.size.width ?? 0) - width) < 0.5 else { return }
-            let old = self.imageWidth
-            self.imageWidth = width
-            // It takes a while in a long note.
-            guard Self.hasImages(in: textView, madeFor: old, thatChangeAt: width) else { return }
-            self.styleAgain(textView)
+        let work = DispatchWorkItem { [weak self, weak textView] in
+            MainActor.assumeIsolated {
+                guard let self, let textView, textView === self.fitted, self.resizing == nil else { return }
+                if self.isDragging { return self.fitImages(in: textView, after: 0.1) }
+                let old = self.imageWidths, new = Widths(column: textView.textContainer?.size.width ?? 0, widest: self.widestImage)
+                self.imageWidths = new
+                // It takes a while in a long note.
+                guard Self.hasImages(in: textView, madeFor: old, thatChangeAt: new) else { return }
+                self.styleAgain(textView)
+            }
         }
+        imageFit = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     /// Its images can change size with that.
@@ -585,7 +632,17 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
         if model.hasDiagrams { styleAgain() }
     }
 
-    private func styleAgain() {
+    /// Changes the text with what's at the top of the view staying there.
+    func keepingTop(of textView: NSTextView, _ change: () -> Void) {
+        let top = textView.enclosingScrollView?.contentView.bounds.origin
+        change()
+        view.layoutSubtreeIfNeeded()
+        guard let top, let scroll = textView.enclosingScrollView, scroll.contentView.bounds.origin != top else { return }
+        scroll.contentView.scroll(to: top)
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    func styleAgain() {
         // While the pane's width changes, the text is laid out roughly.
         if resizing == nil, isViewLoaded, let textView = SearchHighlight.findTextView(in: view) { styleAgain(textView) } else { model.fitImages() }
     }
@@ -593,15 +650,20 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
     /// Whether there are images too wide for `width`, or ones that could be
     /// wider than what they were made for. The engine keeps the size with the
     /// text, under a name of its own.
-    private static func hasImages(in textView: NSTextView, madeFor old: CGFloat, thatChangeAt width: CGFloat) -> Bool {
+    private static func hasImages(in textView: NSTextView, madeFor old: Widths, thatChangeAt new: Widths) -> Bool {
         guard let storage = textView.textStorage else { return false }
         let text = storage.string as NSString
+        let columns = (old.column, new.column)
         var found = false
         storage.enumerateAttribute(.init("LatexImageBounds"), in: NSRange(location: 0, length: storage.length)) { value, range, stop in
-            guard let shown = (value as? NSValue)?.rectValue.width, shown > width + 0.5 || (width > old && shown > old - 0.5),
+            guard let shown = (value as? NSValue)?.rectValue.width else { return }
+            // Drawn code is no wider than the text.
+            let isCode = storage.attribute(.init("DrawnCode"), at: range.location, effectiveRange: nil) != nil
+            let (old, width) = isCode ? (old.column, new.column) : (old.widest, new.widest)
+            // One past the text is centred on it, wherever that ends now.
+            guard shown > width + 0.5 || (width > old && shown > old - 0.5) || (!isCode && shown > min(columns.0, columns.1) && columns.0 != columns.1),
                   // Not a formula or a table.
-                  storage.attribute(.init("DrawnCode"), at: range.location, effectiveRange: nil) != nil
-                      || text.substring(with: text.paragraphRange(for: range)).contains("![") else { return }
+                  isCode || text.substring(with: text.paragraphRange(for: range)).contains("![") else { return }
             found = true
             stop.pointee = true
         }
@@ -654,12 +716,12 @@ final class MarkdownEditorController: NSViewController, NoteContentController {
         let file = line.firstMatch(of: #/!\[\[([^\]|]+)/#).flatMap { model.target(ofLink: String($0.1))?.url }
             ?? line.firstMatch(of: #/!\[[^\]]*\]\(([^)]+)\)/#).flatMap { model.target(ofDestination: String($0.1)) }
         guard let file, NoteKind(url: file) == .diagram else { return nil }
-        return { [model] in model.onOpenDiagramFile?(file) }
+        return { [model] in model.onOpenFile?(file) }
     }
 
-    private func addDiagramItem(to menu: NSMenu) {
+    private func addDiagramItem(to menu: NSMenu, for event: NSEvent?) {
         guard let textView = SearchHighlight.findTextView(in: view), let window = textView.window, !menu.items.contains(where: { $0.action == #selector(editClickedDiagram(_:)) }),
-              let event = PathLinks.menuEvent ?? NSApp.currentEvent, event.window === window else { return }
+              let event, event.window === window else { return }
         let index = textView.characterIndexForInsertion(at: textView.convert(event.locationInWindow, from: nil))
         guard diagram(at: index, in: textView.string) != nil else { return }
         let item = NSMenuItem(title: "Edit Diagram", action: #selector(editClickedDiagram(_:)), keyEquivalent: "")

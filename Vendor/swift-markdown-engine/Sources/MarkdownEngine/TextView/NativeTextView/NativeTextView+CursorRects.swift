@@ -18,6 +18,8 @@ extension NativeTextView {
             // the cursor; stay silent — our tracking areas fire beneath it and
             // any set here fights the overlay's cursor (flicker).
             if isEditable { NSCursor.arrow.set() }
+        } else if pictureEdge(at: convert(event.locationInWindow, from: nil)) != nil {
+            NSCursor.resizeLeftRight.set()
         } else if isEditable, isOverTaskCheckboxBox(event) {
             // The box is a clickable control, not text. super sets the I-beam
             // on every move, so setting the arrow after it flickers — skip
@@ -39,6 +41,8 @@ extension NativeTextView {
     override func mouseEntered(with event: NSEvent) {
         if isInCursorExclusionZone(event) {
             if isEditable { NSCursor.arrow.set() }
+        } else if pictureEdge(at: convert(event.locationInWindow, from: nil)) != nil {
+            NSCursor.resizeLeftRight.set()
         } else if isEditable, isOverTaskCheckboxBox(event) {
             NSCursor.arrow.set()
         } else if isEditable, isOverWideTableOverlay(event) {

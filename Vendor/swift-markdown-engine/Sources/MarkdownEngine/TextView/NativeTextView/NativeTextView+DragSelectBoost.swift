@@ -20,6 +20,7 @@ extension NativeTextView {
             return ts.attribute(.link, at: idx, effectiveRange: nil) != nil
         }()
         if openPictureIfDoubleClicked(event: event) { return }
+        if resizePictureIfOnEdge(event: event) { return }
         if let toggled = toggleTaskCheckboxIfHit(event: event), toggled { return }
         if remapClickInParagraphSpacing(event: event) { return }
         dragStartMouseScreenLoc = NSEvent.mouseLocation

@@ -394,7 +394,8 @@ extension MarkdownStyler {
                 paragraphSpacing: paragraphSpacing,
                 para: para,
                 paraRange: paraRange,
-                advanceWidth: imageBounds.width,
+                // Of one that extends past the text, only what's in line with it.
+                advanceWidth: imageBounds.width + 2 * min(0, imageBounds.minX),
                 neededLineHeight: imageBounds.height,
                 extraAnchorAttrs: widthChangeAnchorAttrs,
                 markerTexts: markerTexts,

@@ -12,6 +12,26 @@ import Foundation
 
 extension MarkdownStyler {
 
+    // MARK: Size
+
+    /// How large an image shows, and how far left of the text it starts: one
+    /// that's wider than the text is centred on it.
+    static func imageBounds(for size: CGSize, requestedWidth: CGFloat?, minimumWidth: CGFloat, ctx: StylingContext) -> CGRect {
+        guard size.width > 0 else { return CGRect(origin: .zero, size: size) }
+        let style = ctx.configuration.imageEmbed
+        let container = ctx.layoutBridge?.firstTextContainer
+        let column: CGFloat = {
+            if let container {
+                let width = container.containerSize.width - container.lineFragmentPadding * 2
+                if width > 0, width < style.unreasonableMaxWidth { return width }
+            }
+            return style.fallbackMaxWidth
+        }()
+        let limit = (container?.textView as? NativeTextView)?.widestPicture(inColumn: column) ?? column
+        let width = min(max(requestedWidth ?? size.width, requestedWidth == nil ? minimumWidth : style.minimumWidth), limit)
+        return CGRect(x: min(0, ((column - width) / 2).rounded()), y: 0, width: width, height: size.height * width / size.width)
+    }
+
     // MARK: Markdown Image Links ![alt](url)
 
     /// Style standalone `![alt](url)` paragraphs by routing the URL through
@@ -47,21 +67,10 @@ extension MarkdownStyler {
             }
 
             let imageEmbedConfig = ctx.configuration.imageEmbed
-            let maxWidth: CGFloat = {
-                if let tc = ctx.layoutBridge?.firstTextContainer {
-                    let w = tc.containerSize.width - tc.lineFragmentPadding * 2
-                    if w > 0 && w < imageEmbedConfig.unreasonableMaxWidth { return w }
-                }
-                return imageEmbedConfig.fallbackMaxWidth
-            }()
-
-            let minWidth = imageEmbedConfig.minimumWidth
-            let imageSize = image.size
-            let targetWidth = min(max(imageSize.width, minWidth), maxWidth)
-            let scale = imageSize.width > 0 ? targetWidth / imageSize.width : 1
-            let displayWidth = imageSize.width * scale
-            let displayHeight = imageSize.height * scale
-            let imageBounds = CGRect(x: 0, y: 0, width: displayWidth, height: displayHeight)
+            let requested = ImageEmbedReference.requestedWidth(inAlt: ctx.nsText.substring(with: token.contentRange))
+            let imageBounds = imageBounds(for: image.size, requestedWidth: requested,
+                                          minimumWidth: imageEmbedConfig.minimumWidth, ctx: ctx)
+            attrs.append((token.range, [.imageNaturalWidth: image.size.width]))
 
             let rawContent = ctx.nsText.substring(with: token.range)
             let rendered: Bool
@@ -134,27 +143,8 @@ extension MarkdownStyler {
 
             if let image = EmbeddedImageCache.shared.image(for: reference, services: ctx.services) {
                 let imageEmbedConfig = ctx.configuration.imageEmbed
-                // Determine max width from text container
-                let maxWidth: CGFloat = {
-                    if let tc = ctx.layoutBridge?.firstTextContainer {
-                        let w = tc.containerSize.width - tc.lineFragmentPadding * 2
-                        if w > 0 && w < imageEmbedConfig.unreasonableMaxWidth { return w }
-                    }
-                    return imageEmbedConfig.fallbackMaxWidth
-                }()
-
-                let minWidth = imageEmbedConfig.minimumWidth
-                let imageSize = image.size
-                let targetWidth: CGFloat
-                if let rw = reference.requestedWidth, rw > 0 {
-                    targetWidth = min(max(rw, minWidth), maxWidth)
-                } else {
-                    targetWidth = min(imageSize.width, maxWidth)
-                }
-                let scale = targetWidth / imageSize.width
-                let displayWidth = imageSize.width * scale
-                let displayHeight = imageSize.height * scale
-                let imageBounds = CGRect(x: 0, y: 0, width: displayWidth, height: displayHeight)
+                let imageBounds = imageBounds(for: image.size, requestedWidth: reference.requestedWidth, minimumWidth: 0, ctx: ctx)
+                attrs.append((token.range, [.imageNaturalWidth: image.size.width]))
                 let rendered: Bool
                 if isActive {
                     rendered = appendRenderedStandaloneBlock(

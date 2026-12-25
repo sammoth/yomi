@@ -149,7 +149,7 @@ Verweis auf [[Mein Node|ABC-123]] fertig.
 ![[bild.png|ABC|300]]
 """#,
             baselineHTML: #"""
-<p><img src="bild.png|ABC|300" alt="bild.png|ABC|300"></p>
+<p><img src="bild.png" alt="bild.png" width="300"></p>
 """#
         ),
         GoldenEntry(

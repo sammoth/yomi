@@ -55,8 +55,11 @@ struct WorkspaceImageProvider: EmbeddedImageProvider {
     /// Changes when the engine is to fit them to the text's width again.
     let fitting: Int
     let diagrams: NoteDiagrams
+    /// The screen's pixels to a point.
+    let scale: CGFloat
 
-    init(noteFolder: URL, root: URL, snapshot: LibrarySnapshot?, version: Int, fitting: Int, diagrams: NoteDiagrams) {
+    init(noteFolder: URL, root: URL, snapshot: LibrarySnapshot?, version: Int, fitting: Int, diagrams: NoteDiagrams, scale: CGFloat) {
+        self.scale = scale
         self.diagrams = diagrams
         self.fitting = fitting
         self.noteFolder = noteFolder
@@ -72,26 +75,33 @@ struct WorkspaceImageProvider: EmbeddedImageProvider {
         self.version = version
     }
 
-    func image(for request: EmbeddedImageRequest) -> NSImage? {
-        let name = request.name.trimmingCharacters(in: .whitespaces)
+    func image(for request: EmbeddedImageRequest) -> NSImage? { file(for: request.name).flatMap(load) }
+
+    /// The file an image in the note is from.
+    func file(for name: String) -> URL? {
+        let name = name.trimmingCharacters(in: .whitespaces)
         if name.hasPrefix("http://") || name.hasPrefix("https://") { return nil }
-        if let url = URL(string: name), url.isFileURL { return load(url) }
+        if let url = URL(string: name), url.isFileURL { return url }
 
         let path = name.removingPercentEncoding ?? name
         let candidates: [URL] = path.hasPrefix("/")
             ? [URL(fileURLWithPath: path)]
             : [noteFolder.appendingPathComponent(path), root.appendingPathComponent(path)]
         for url in candidates where FileManager.default.fileExists(atPath: url.path) {
-            return load(url)
+            return url
         }
         if let found = byName[(path as NSString).lastPathComponent.lowercased()] {
-            return load(URL(fileURLWithPath: found))
+            return URL(fileURLWithPath: found)
         }
         return nil
     }
 
     private func load(_ url: URL) -> NSImage? {
-        NoteKind(url: url) == .diagram ? diagrams.picture(of: url) : NSImage(contentsOf: url)
+        if NoteKind(url: url) == .diagram { return diagrams.picture(of: url) }
+        guard let image = NSImage(contentsOf: url) else { return nil }
+        // By its pixels: files don't all say how dense they are.
+        image.size = PictureSize.natural(of: image, scale: scale)
+        return image
     }
 
     func fingerprint() -> AnyHashable { [noteFolder.path, String(version), String(fitting)] }

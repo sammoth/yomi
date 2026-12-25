@@ -39,12 +39,23 @@ public struct ImageEmbedReference: Sendable {
                 parsedID = id
                 continue
             }
-            if parsedWidth == nil, let value = Double(part), value > 0 {
-                parsedWidth = CGFloat(value)
-            }
+            if parsedWidth == nil { parsedWidth = Self.width(part) }
         }
 
         self.init(name: name, nodeID: parsedID, requestedWidth: parsedWidth)
+    }
+
+    /// `600`, or `600x400`, of which the height isn't used.
+    static func width(_ part: some StringProtocol) -> CGFloat? {
+        let part = part.trimmingCharacters(in: .whitespaces)
+        guard part.range(of: #"^[0-9]+(\.[0-9]+)?(x[0-9]+)?$"#, options: .regularExpression) != nil,
+              let value = Double(part.prefix { $0 != "x" }), value > 0 else { return nil }
+        return CGFloat(value)
+    }
+
+    /// The width in the text of `![text|600](path)`.
+    static func requestedWidth(inAlt alt: String) -> CGFloat? {
+        alt.lastIndex(of: "|").flatMap { width(alt[alt.index(after: $0)...]) }
     }
 
     public static func parse(markdown: String) -> ImageEmbedReference? {

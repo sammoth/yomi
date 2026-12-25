@@ -41,11 +41,24 @@ final class NativeTextView: NSTextView {
             overscrollPercent = configuration.overscroll.percent
             maxOverscrollPoints = configuration.overscroll.maxPoints
             minOverscrollPoints = configuration.overscroll.minPoints
+            showPicturesPastColumn()
         }
     }
     var overscrollPercent: CGFloat = MarkdownEditorConfiguration.default.overscroll.percent
     var maxOverscrollPoints: CGFloat = MarkdownEditorConfiguration.default.overscroll.maxPoints
     var minOverscrollPoints: CGFloat = MarkdownEditorConfiguration.default.overscroll.minPoints
+
+    /// AppKit draws the text in a subview of the text view's size, which would cut
+    /// off images that extend past the reading column. The container still clips.
+    override func didAddSubview(_ subview: NSView) {
+        super.didAddSubview(subview)
+        showPicturesPastColumn()
+    }
+
+    private func showPicturesPastColumn() {
+        guard configuration.imageEmbed.extendsPastReadingColumn else { return }
+        for view in subviews where NSStringFromClass(type(of: view)).contains("TextContentView") { view.clipsToBounds = false }
+    }
 
     // MARK: Editor wiring
     var onPasteImage: ((NSPasteboard) -> String?)?

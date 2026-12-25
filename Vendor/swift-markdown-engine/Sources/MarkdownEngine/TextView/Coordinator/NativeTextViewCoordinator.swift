@@ -153,7 +153,9 @@ public final class NativeTextViewCoordinator: NSObject, NSTextViewDelegate {
     /// Embedder hook to build the right-click menu (the engine ships none). Gets the
     /// default menu + current selection range, returns the menu to show.
     var onBuildContextMenu: ((NSMenu, NSRange) -> NSMenu)?
-    var onDoubleClickPicture: ((Int) -> Bool)?
+    var onDoubleClickPicture: ((Int, NSEvent) -> Bool)?
+    /// The user drags the edge of an image: the character it's at, and its new width.
+    var onResizePicture: ((Int, CGFloat) -> Void)?
     /// The picture the last single click was on, and the selection before it.
     /// That click may have turned it into its source, so a second one can't
     /// tell.
