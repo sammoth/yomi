@@ -5,7 +5,7 @@ import YomiCore
 @MainActor
 /// Subclasses Ghostty's app delegate, so Ghostty's terminal code finds its
 /// shared app and config through `NSApp.delegate`.
-final class AppDelegate: GhosttyUI.AppDelegate {
+final class AppDelegate: GhosttyUI.AppDelegate, NSMenuItemValidation {
     let workspace = Workspace()
     private(set) lazy var windows = AppWindows(workspace: workspace)
     private var commands: CommandServer?
@@ -39,7 +39,9 @@ final class AppDelegate: GhosttyUI.AppDelegate {
         if workspace.folders.isEmpty { openFolder(nil) }
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    /// Stays open, as Notes and Mail do. The Dock icon, a menu command or
+    /// `yomi` brings the last window back as it was.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationWillResignActive(_ notification: Notification) {
         windows.saveLayout()
@@ -49,7 +51,7 @@ final class AppDelegate: GhosttyUI.AppDelegate {
     /// Quitting would lose edits that couldn't be saved.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if windows.mayQuit() { return .terminateNow }
-        // The last window may have just been closed.
+        // To see to them in.
         if windows.all.isEmpty { windows.restoreLayout() }
         return .terminateCancel
     }
@@ -59,8 +61,7 @@ final class AppDelegate: GhosttyUI.AppDelegate {
         windows.stop()
     }
 
-    /// The Dock icon was clicked. All the windows may be closed with only
-    /// Settings open.
+    /// The Dock icon was clicked.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         guard windows.all.isEmpty else { return true }
         windows.restoreLayout()
@@ -77,6 +78,42 @@ final class AppDelegate: GhosttyUI.AppDelegate {
 
     /// ⌘W in a window without tabs (Settings).
     @objc func closeTab(_ sender: Any?) { NSApp.keyWindow?.performClose(sender) }
+
+    // MARK: With no window open
+
+    // These are the window's own, and only come here when it isn't there.
+    @objc func newTab(_ sender: Any?) { windows.restore(andDo: #selector(MainWindowController.newTab(_:)), sender) }
+    @objc func newNote(_ sender: Any?) { windows.restore(andDo: #selector(MainWindowController.newNote(_:)), sender) }
+    @objc func newNoteFromClipboard(_ sender: Any?) { windows.restore(andDo: #selector(MainWindowController.newNoteFromClipboard(_:)), sender) }
+    @objc func newPlainTextNote(_ sender: Any?) { windows.restore(andDo: #selector(MainWindowController.newPlainTextNote(_:)), sender) }
+    @objc func newRichTextNote(_ sender: Any?) { windows.restore(andDo: #selector(MainWindowController.newRichTextNote(_:)), sender) }
+    @objc func newDiagram(_ sender: Any?) { windows.restore(andDo: #selector(MainWindowController.newDiagram(_:)), sender) }
+    @objc func newFolder(_ sender: Any?) { windows.restore(andDo: #selector(MainWindowController.newFolder(_:)), sender) }
+    @objc func goToNote(_ sender: Any?) { windows.restore(andDo: #selector(MainWindowController.goToNote(_:)), sender) }
+    @objc func searchAllNotes(_ sender: Any?) { windows.restore(andDo: #selector(MainWindowController.searchAllNotes(_:)), sender) }
+    @objc func newSearchTab(_ sender: Any?) { windows.restore(andDo: #selector(MainWindowController.newSearchTab(_:)), sender) }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(closeTab(_:)):
+            return NSApp.keyWindow != nil
+        case #selector(newNoteFromClipboard(_:)):
+            return windows.all.isEmpty && !workspace.folders.isEmpty && ClipboardNote.isAvailable
+        case #selector(newTab(_:)),
+             #selector(newNote(_:)),
+             #selector(newPlainTextNote(_:)),
+             #selector(newRichTextNote(_:)),
+             #selector(newDiagram(_:)),
+             #selector(newFolder(_:)),
+             #selector(goToNote(_:)),
+             #selector(searchAllNotes(_:)),
+             #selector(newSearchTab(_:)):
+            // Not with only Settings in front of a window.
+            return windows.all.isEmpty && !workspace.folders.isEmpty
+        default:
+            return true
+        }
+    }
 
     // MARK: Folder
 
@@ -103,8 +140,9 @@ final class AppDelegate: GhosttyUI.AppDelegate {
     }
 
     private func add(_ urls: [URL]) {
+        // First: with another folder, it's another set of windows.
+        if !urls.isEmpty, windows.all.isEmpty { windows.restoreLayout() }
         do { try urls.forEach(windows.add(folder:)) } catch { NSAlert(error: error).runModal() }
-        if windows.all.isEmpty { windows.restoreLayout() }
     }
 
     /// Dropped on the Dock icon, say.

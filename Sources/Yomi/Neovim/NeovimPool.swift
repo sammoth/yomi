@@ -131,6 +131,17 @@ final class NeovimPool {
         }
     }
 
+    /// On a window, or by itself if the last one was closed.
+    private func show(_ alert: NSAlert, then answered: @escaping @MainActor (NSApplication.ModalResponse) -> Void) {
+        if let window = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: { $0.isVisible && $0.canBecomeKey }) {
+            alert.beginSheetModal(for: window) { response in MainActor.assumeIsolated { answered(response) } }
+        } else {
+            // From the run loop: in a block of the main queue, the queue would
+            // stand still until the alert is answered.
+            RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { answered(alert.runModal()) } }
+        }
+    }
+
     /// There's no telling what's unsaved in it.
     private func askAboutNoAnswer(from controller: NeovimController) {
         guard !isAsking else { return }
@@ -138,14 +149,13 @@ final class NeovimPool {
         guard ProcessInfo.processInfo.environment["YOMI_SNAPSHOT"] == nil else {
             return NSLog("Yomi: asks about no answer for \(name)")
         }
-        guard let window = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: \.isVisible) else { return }
         isAsking = true
         let alert = NSAlert()
         alert.messageText = "\(name) may have changes in Neovim that aren\u{2019}t saved"
         alert.informativeText = "Neovim couldn\u{2019}t be asked to save. It may be waiting for a key: to see it, open the note and choose Edit in Neovim."
         alert.addButton(withTitle: "Try Again")
         alert.addButton(withTitle: "Not Now")
-        alert.beginSheetModal(for: window) { [weak self] response in
+        show(alert) { [weak self] response in
             self?.isAsking = false
             if response == .alertFirstButtonReturn { self?.saveOrAsk(controller) }
         }
@@ -160,7 +170,6 @@ final class NeovimPool {
         guard ProcessInfo.processInfo.environment["YOMI_SNAPSHOT"] == nil else {
             return NSLog("Yomi: asks about \(name), changed=\(file.changed)")
         }
-        guard let window = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: \.isVisible) else { return }
         isAsking = true
         let alert = NSAlert()
         alert.messageText = "\u{201C}\(name)\u{201D} has changes in Neovim that aren\u{2019}t saved"
@@ -168,7 +177,7 @@ final class NeovimPool {
         alert.addButton(withTitle: file.changed ? "Neovim\u{2019}s Version" : "Try Again")
         alert.addButton(withTitle: file.changed ? "The One on Disk" : "Discard Changes").hasDestructiveAction = true
         alert.addButton(withTitle: "Not Now")
-        alert.beginSheetModal(for: window) { [weak self] response in
+        show(alert) { [weak self] response in
             self?.isAsking = false
             guard response != .alertThirdButtonReturn else { self?.ask(about: rest, in: session); return }
             session.choose(file, keeping: response == .alertFirstButtonReturn) { left in

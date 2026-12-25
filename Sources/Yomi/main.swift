@@ -410,6 +410,7 @@ final class OffscreenWindow: NSWindow {
 ///   savelayout                 what's done a second after each change of the tabs
 ///   relaunch [layout]          save the layout, close everything, restore it (or the JSON given)
 ///   newwindow [path], window <n> (to the front), closewindow
+///   lastwindow [menu title]    closes them all, then that command (or the Dock icon) brings the last back
 ///   detach [x,y]               the tab to a new window, or let go at a point on screen
 ///   movetab <n> <x>,<y>        the tab, dragged to window n and dropped there
 ///   query [/|~]<text>          in the search tab, as a regular expression or allowing typos (search too);
@@ -501,6 +502,15 @@ struct PaneScript {
                     MainActor.assumeIsolated { NSLog("Yomi do: closed \(name) after \(delay) s: released=\(released == nil) panes released=\(panes == nil)") }
                 }
             }
+        case "lastwindow":
+            windows.layoutDefaults = MemoryDefaults()
+            for controller in windows.all { controller.close() }
+            NSLog("Yomi do: closed all, windows=\(windows.all.count)")
+            func items(_ menu: NSMenu) -> [NSMenuItem] { menu.items.flatMap { [$0] + ($0.submenu.map(items) ?? []) } }
+            if let item = NSApp.mainMenu.map(items)?.first(where: { $0.title == argument }), let action = item.action {
+                windows.restore(andDo: action, item)
+            } else { windows.restoreLayout() }
+            windows.layoutDefaults = nil
         case "press":
             // Such as cmd+opt+left: to the window, then the menus.
             var names = argument.split(separator: "+").map(String.init)

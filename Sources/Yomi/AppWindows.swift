@@ -6,7 +6,7 @@ import YomiCore
 /// git commits and the Neovims. Each has its own sidebar, tabs and panes.
 ///
 /// They're remembered for each set of notes folders. Closing one forgets it, except
-/// the last, which is as good as quitting.
+/// the last, which comes back when a window is next wanted.
 @MainActor
 final class AppWindows {
     let workspace: Workspace
@@ -242,6 +242,19 @@ final class AppWindows {
             controller.sidebar.tree.restore(window.folderTree)
         }
         isReplacing = false
+    }
+
+    /// A menu command of a window's, chosen when all are closed: brings back the
+    /// last one and does it there.
+    func restore(andDo action: Selector, _ sender: Any?) {
+        guard all.isEmpty else { return }
+        restoreLayout()
+        guard let front else { return }
+        // These take the keyboard, which the active tab would get in a moment.
+        let elsewhere = [#selector(MainWindowController.goToNote(_:)), #selector(MainWindowController.searchAllNotes(_:)),
+                         #selector(MainWindowController.newFolder(_:))]
+        if elsewhere.contains(action) { front.panes.cancelFocus() }
+        front.perform(action, with: sender)
     }
 
     // MARK: Files
