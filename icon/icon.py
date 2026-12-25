@@ -1,13 +1,10 @@
-"""Yomi's icon: the underworld, as a demo from around 2000 would have shown it.
+"""Yomi's icon: the underworld, in glitter.
 
     blender --background --factory-startup --python icon/icon.py -- <file.png>
 
-Builds a dead silver tree on purple hills, renders it with Cycles, draws that
-in big pixels from a small palette with ordered dithering, and shows it as on
-an old screen. 1024 px and full bleed: the system rounds the corners.
-
-Everything is coarse, to still be there when the icon is the size it has in
-the Dock: 1/64 of the width is 2 pixels then.
+Builds a dead silver tree on purple hills, all of it covered in metal flakes,
+renders that with Cycles, and paints some stars over it. 1024 px and full
+bleed: the system rounds the corners.
 """
 import math
 import os
@@ -19,20 +16,88 @@ import numpy as np
 from mathutils import Euler, Vector, noise
 
 SIZE = 1024
-PIXELS = 48
+SAMPLES = 256
 
-# Dark to light. Before the screen, pixels only ever have one of these colours.
-PURPLES = ["000000", "2a0b52", "6a1fc4", "c468ff"]
-SILVERS = ["6d7390", "c3c8da", "ffffff"]
-DITHER = 0.7
+# How many flakes fit across the icon.
+FLAKES = 300
 
 # Other numbers make other hills and trees.
 HILLS = 12
 TREE = 17
 # Thick, so it shows when the icon is small.
-THICKNESS = 2.7
+THICKNESS = 3.1
 # Degrees, to its best side.
 TURN = 20
+
+
+# MARK: Glitter
+
+def glitter(name, color, spread, metallic, lit):
+    """Metal flakes, each with its own tilt and lightness. The share `lit` of
+    them shines, for the glare to make small stars of. Without a color, it's
+    the mesh's own."""
+    material = bpy.data.materials.new(name)
+    material.use_nodes = True
+    nodes, links = material.node_tree.nodes, material.node_tree.links
+    shader = nodes["Principled BSDF"]
+
+    def node(kind, operation=None, *inputs):
+        made = nodes.new("ShaderNode" + kind)
+        if operation:
+            made.operation = operation
+        for socket, value in zip(made.inputs, inputs):
+            if isinstance(value, bpy.types.NodeSocket):
+                links.new(value, socket)
+            else:
+                socket.default_value = value
+        return made
+
+    # As seen on the icon, so they're the same size near and far.
+    cells = node("TexVoronoi")
+    cells.voronoi_dimensions = "2D"
+    cells.inputs["Scale"].default_value = FLAKES
+    links.new(node("TexCoord").outputs["Window"], cells.inputs["Vector"])
+    # Three random numbers for each flake.
+    chance = cells.outputs["Color"]
+    one = node("SeparateColor", None, chance)
+
+    tilt = node("VectorMath", "SUBTRACT", chance, (0.5, 0.5, 0.5))
+    tilt = node("VectorMath", "MULTIPLY", tilt.outputs[0], (spread * 2,) * 3)
+    normal = node("VectorMath", "ADD", node("NewGeometry").outputs["Normal"], tilt.outputs[0])
+    links.new(node("VectorMath", "NORMALIZE", normal.outputs[0]).outputs[0], shader.inputs["Normal"])
+
+    if color:
+        base = node("RGB").outputs[0]
+        base.default_value = (*color, 1)
+    else:
+        own = node("VertexColor")
+        own.layer_name = "Col"
+        base = own.outputs["Color"]
+    lightness = node("Math", "MULTIPLY_ADD", one.outputs["Blue"], 0.9, 0.45)
+    shade = node("VectorMath", "SCALE", base)
+    links.new(lightness.outputs[0], shade.inputs["Scale"])
+    links.new(shade.outputs[0], shader.inputs["Base Color"])
+
+    shines = node("Math", "GREATER_THAN", one.outputs["Red"], 1 - lit)
+    links.new(node("Math", "MULTIPLY", shines.outputs[0], 30).outputs[0], shader.inputs["Emission Strength"])
+    shader.inputs["Emission Color"].default_value = (0.90, 0.84, 1.0, 1)
+    shader.inputs["Metallic"].default_value = metallic
+    shader.inputs["Roughness"].default_value = 0.25
+
+    if not color:
+        # That shader's metal is white when seen from the side, as the far
+        # hills are. This one keeps its colour.
+        metal, glow, both = (node(kind) for kind in ("BsdfAnisotropic", "Emission", "AddShader"))
+        metal.inputs["Roughness"].default_value = 0.25
+        glow.inputs["Color"].default_value = shader.inputs["Emission Color"].default_value
+        links.new(shade.outputs[0], metal.inputs["Color"])
+        links.new(shader.inputs["Normal"].links[0].from_socket, metal.inputs["Normal"])
+        links.new(shader.inputs["Emission Strength"].links[0].from_socket, glow.inputs["Strength"])
+        links.new(metal.outputs[0], both.inputs[0])
+        links.new(glow.outputs[0], both.inputs[1])
+        links.new(both.outputs[0], nodes["Material Output"].inputs["Surface"])
+        nodes.remove(shader)
+    return material
 
 
 # MARK: Terrain
@@ -52,7 +117,7 @@ def height(x, y):
 def purple(x, y, z):
     """By height, going dark with the distance."""
     t = min(1, max(0, (z + 1.6) / 4.2))
-    low, high = Vector((0.10, 0.016, 0.34)), Vector((0.62, 0.20, 1.0))
+    low, high = Vector((0.10, 0.012, 0.38)), Vector((0.50, 0.12, 1.0))
     fade = min(1, max(0, 1 - (y - 4) / 15))
     side = min(1, max(0, 1.35 - abs(x) / 13))
     return (*(low.lerp(high, t) * fade * side), 1)
@@ -82,25 +147,18 @@ def terrain():
         for i in polygon.loop_indices:
             colors.data[i].color = color
 
-    material = bpy.data.materials.new("ground")
-    material.use_nodes = True
-    nodes, links = material.node_tree.nodes, material.node_tree.links
-    nodes.clear()
-    color, shader, out = (nodes.new("ShaderNode" + kind) for kind in ("VertexColor", "BsdfDiffuse", "OutputMaterial"))
-    color.layer_name = "Col"
-    links.new(color.outputs["Color"], shader.inputs["Color"])
-    links.new(shader.outputs[0], out.inputs["Surface"])
-    mesh.materials.append(material)
+    mesh.materials.append(glitter("ground", None, spread=0.6, metallic=1, lit=0.0015))
     bpy.context.collection.objects.link(bpy.data.objects.new("terrain", mesh))
 
 
 # MARK: Tree
 
 def tree(base):
-    """Dead: crooked, bare, and thin at the ends. Returns its material."""
+    """Dead: crooked, bare, and thin at the ends."""
     rng = random.Random(TREE)
     curve = bpy.data.curves.new("tree", "CURVE")
-    curve.dimensions, curve.bevel_depth, curve.bevel_resolution = "3D", 1.0, 2
+    curve.dimensions, curve.bevel_depth, curve.bevel_resolution = "3D", 1.0, 6
+    curve.use_fill_caps = True
 
     def branch(start, way, length, radius, depth):
         points, p, way = [(start, radius)], start.copy(), way.normalized()
@@ -114,13 +172,16 @@ def tree(base):
             if depth < 3 and k >= (3 if depth == 0 else 2) and (depth == 0 or rng.random() < 0.62):
                 side = way.cross(Vector((rng.gauss(0, 0.45), -1, rng.gauss(0, 0.3)))).normalized() * (1 if (k + depth) % 2 else -1)
                 branch(p.copy(), way * 0.62 + side * rng.uniform(0.7, 1.15), length * rng.uniform(0.48, 0.72), r * 0.7, depth + 1)
+        # To a point.
+        points[-1] = (p, points[-1][1] * 0.4)
         line(points)
 
     def line(points):
-        spline = curve.splines.new("POLY")
-        spline.points.add(len(points) - 1)
-        for point, (at, r) in zip(spline.points, points):
-            point.co, point.radius = (*at, 1), r
+        spline = curve.splines.new("BEZIER")
+        spline.bezier_points.add(len(points) - 1)
+        for point, (at, r) in zip(spline.bezier_points, points):
+            point.co, point.radius = at, r
+            point.handle_left_type = point.handle_right_type = "AUTO"
 
     branch(Vector((0, 0, base - 0.25)), Vector((0.06, 0, 1)), 2.7, 0.125 * THICKNESS, 0)
     # Roots.
@@ -129,17 +190,10 @@ def tree(base):
         out = Vector((math.cos(a), math.sin(a), 0)) * THICKNESS ** 0.5
         line([(out * d + Vector((0, 0, base + z)), r * THICKNESS) for d, z, r in ((0, 0.12, 0.10), (0.22, 0.0, 0.06), (0.5, -0.16, 0.02))])
 
-    silver = bpy.data.materials.new("silver")
-    silver.use_nodes = True
-    shader = silver.node_tree.nodes["Principled BSDF"]
-    shader.inputs["Base Color"].default_value = (0.80, 0.82, 0.88, 1)
-    shader.inputs["Metallic"].default_value = 0.35
-    shader.inputs["Roughness"].default_value = 0.4
-    curve.materials.append(silver)
+    curve.materials.append(glitter("silver", (1.0, 1.0, 1.0), spread=0.35, metallic=0.4, lit=0.005))
     obj = bpy.data.objects.new("tree", curve)
     obj.rotation_euler.z = math.radians(TURN)
     bpy.context.collection.objects.link(obj)
-    return silver
 
 
 # MARK: Rendering
@@ -166,95 +220,103 @@ def set_up(base):
     target = Vector((-0.35, 0, 1.42 + base))
     camera.rotation_euler = (target - camera.location).to_track_quat("-Z", "Y").to_euler()
 
-    world = bpy.data.worlds.new("black")
+    # Something for the metal to reflect: light above, dark below. The sky
+    # itself is black.
+    world = bpy.data.worlds.new("sky")
     world.use_nodes = True
-    world.node_tree.nodes["Background"].inputs["Strength"].default_value = 0
+    nodes, links = world.node_tree.nodes, world.node_tree.links
+    where, up, ramp, path, only = (nodes.new("ShaderNode" + kind) for kind in ("TexCoord", "SeparateXYZ", "ValToRGB", "LightPath", "Math"))
+    links.new(where.outputs["Generated"], up.inputs[0])
+    links.new(up.outputs["Z"], ramp.inputs[0])
+    low, high = ramp.color_ramp.elements
+    low.position, low.color = 0.1, (0.02, 0.01, 0.04, 1)
+    high.position, high.color = 0.95, (0.95, 0.88, 1.0, 1)
+    only.operation = "SUBTRACT"
+    only.inputs[0].default_value = 1
+    links.new(path.outputs["Is Camera Ray"], only.inputs[1])
+    links.new(ramp.outputs[0], nodes["Background"].inputs["Color"])
+    links.new(only.outputs[0], nodes["Background"].inputs["Strength"])
     scene.world = world
 
     scene.render.engine = "CYCLES"
-    scene.cycles.device, scene.cycles.samples, scene.cycles.seed = "CPU", 96, 1
+    scene.cycles.device, scene.cycles.samples, scene.cycles.seed = "CPU", SAMPLES, 1
     scene.cycles.use_denoising = False
     scene.cycles.max_bounces = 3
-    scene.cycles.filter_width = 0.8
-    scene.render.resolution_x = scene.render.resolution_y = PIXELS
+    scene.cycles.filter_width = 1.2
+    scene.render.resolution_x = scene.render.resolution_y = SIZE
     scene.render.resolution_percentage = 100
     scene.render.image_settings.file_format = "PNG"
     scene.view_settings.view_transform = "Standard"
+
+    # Flakes that shine get four thin rays.
+    group = bpy.data.node_groups.new("glare", "CompositorNodeTree")
+    group.interface.new_socket("Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+    picture, glare, out = (group.nodes.new(kind) for kind in ("CompositorNodeRLayers", "CompositorNodeGlare", "NodeGroupOutput"))
+    for name, value in {"Type": "Streaks", "Quality": "High", "Threshold": 5, "Streaks": 4, "Streaks Angle": math.radians(45),
+                        "Fade": 0.88, "Strength": 0.5}.items():
+        glare.inputs[name].default_value = value
+    group.links.new(picture.outputs["Image"], glare.inputs["Image"])
+    group.links.new(glare.outputs["Image"], out.inputs[0])
+    scene.compositing_node_group = group
 
 
 def render(path):
     bpy.context.scene.render.filepath = path
     bpy.ops.render.render(write_still=True)
     image = bpy.data.images.load(path)
-    pixels = np.empty(PIXELS * PIXELS * 4, dtype=np.float32)
+    pixels = np.empty(SIZE * SIZE * 4, dtype=np.float32)
     image.pixels.foreach_get(pixels)
     bpy.data.images.remove(image)
     os.remove(path)
-    return pixels.reshape(PIXELS, PIXELS, 4)[::-1, :, :3]
+    return pixels.reshape(SIZE, SIZE, 4)[::-1, :, :3]
 
 
-def render_only(material, path):
-    """How much of each pixel has that material."""
-    for other in bpy.data.materials:
-        nodes = other.node_tree.nodes
-        nodes.clear()
-        glow, out = nodes.new("ShaderNodeEmission"), nodes.new("ShaderNodeOutputMaterial")
-        glow.inputs["Color"].default_value = (1, 1, 1, 1) if other == material else (0, 0, 0, 1)
-        other.node_tree.links.new(glow.outputs[0], out.inputs["Surface"])
-    return render(path)[..., 0]
+# MARK: Stars
+
+# Across, down, how long the rays are, how many, and the colour. The first
+# three are shares of the icon's width.
+WHITE, PINK, BLUE, VIOLET = (1, 0.95, 0.9), (1, 0.62, 0.9), (0.65, 0.85, 1), (0.8, 0.6, 1)
+STARS = [
+    (0.80, 0.15, 0.085, 6, PINK), (0.90, 0.29, 0.050, 4, BLUE), (0.40, 0.09, 0.055, 5, VIOLET), (0.12, 0.13, 0.070, 4, BLUE),
+    (0.09, 0.33, 0.045, 6, PINK), (0.78, 0.36, 0.035, 5, WHITE), (0.25, 0.10, 0.030, 4, WHITE),
+    (0.16, 0.66, 0.075, 4, WHITE), (0.82, 0.62, 0.090, 6, WHITE), (0.34, 0.85, 0.060, 5, PINK), (0.70, 0.84, 0.065, 4, BLUE),
+    (0.90, 0.80, 0.040, 6, VIOLET),
+]
 
 
-# MARK: Pixels and screen
-
-BAYER = np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]) / 16 + 1 / 32
-
-
-def pixelated(picture, mask):
-    """Each pixel takes a shade by its lightness, dithered between two."""
-    threshold = (np.tile(BAYER, (PIXELS // 4 + 1, PIXELS // 4 + 1))[:PIXELS, :PIXELS] - 0.5) * DITHER + 0.5
-    light = (picture @ np.array([0.30, 0.40, 0.30], dtype=np.float32)) ** 1.35
-
-    def shade(values, names):
-        ramp = np.array([[int(name[i:i + 2], 16) / 255 for i in (0, 2, 4)] for name in names], dtype=np.float32)
-        steps = np.floor(np.clip(values, 0, 1) * (len(ramp) - 1) + threshold).astype(int)
-        return ramp[np.clip(steps, 0, len(ramp) - 1)]
-
-    # What's thin still gets whole pixels.
-    return np.where((mask > 0.30)[..., None], shade(light * 1.25, SILVERS), shade(light * 1.8, PURPLES))
-
-
-def blurred(picture, radius):
-    """By about a Gaussian."""
-    n = picture.shape[0]
-    f = np.fft.fftfreq(n)[:, None] ** 2 + np.fft.rfftfreq(n)[None, :] ** 2
-    kernel = np.exp(-2 * (math.pi * radius) ** 2 * f)[..., None]
-    return np.fft.irfft2(np.fft.rfft2(picture, axes=(0, 1)) * kernel, s=(n, n), axes=(0, 1)).astype(np.float32)
+def stars():
+    """Points of light with thin, tapering rays, to screen over the picture."""
+    rng = random.Random(5)
+    light = np.zeros((SIZE, SIZE, 3), dtype=np.float32)
+    at = (np.arange(SIZE, dtype=np.float32) + 0.5) / SIZE
+    for x, y, length, rays, color in STARS:
+        dx, dy = at[None, :] - x, at[:, None] - y
+        r = np.hypot(dx, dy)
+        color = np.array(color, dtype=np.float32)
+        light += 3 * np.exp(-(r / (length * 0.035)) ** 2)[..., None]
+        light += 0.4 * np.exp(-r / (length * 0.08))[..., None] * color
+        first = rng.uniform(0, 2 * math.pi)
+        for k in range(rays):
+            a = first + 2 * math.pi * (k + rng.uniform(-0.07, 0.07)) / rays
+            # Every second one is shorter when there are many.
+            reach = length * rng.uniform(0.85, 1.1) * (0.6 if rays >= 6 and k % 2 else 1)
+            along, across = dx * math.cos(a) + dy * math.sin(a), dy * math.cos(a) - dx * math.sin(a)
+            t = np.clip(along / reach, 0, 1)
+            width = length * 0.026 * (1 - t) ** 1.3 + 0.0006
+            ray = np.exp(-(across / width) ** 2) * (along > 0) * (1 - t) ** 1.6 / (1 + 4 * t)
+            # White in the middle, coloured at the ends.
+            light += 3 * ray[..., None] * (1 + (color - 1) * np.clip(t * 5, 0, 1)[..., None])
+    return 1 - np.exp(-light)
 
 
 def edges():
-    """How light each point is: less towards the border, as on a curved screen.
-    Follows the corners as the system rounds them."""
-    corner, width, dark = 0.225, 0.17, 0.5
+    """How light each point is: less towards the border,
+    following the corners as the system rounds them."""
+    corner, width, dark = 0.225, 0.15, 0.4
     at = np.abs((np.arange(SIZE) + 0.5) / SIZE - 0.5) - (0.5 - corner)
     x, y = at[None, :], at[:, None]
     inside = corner - np.hypot(np.maximum(x, 0), np.maximum(y, 0)) - np.minimum(np.maximum(x, y), 0)
     return (1 - dark * np.clip(1 - inside / width, 0, 1) ** 2)[..., None]
-
-
-def screen(picture):
-    """Red and blue are half a pixel apart, every second row has a dark line,
-    what's bright glows, and it's a little darker at the borders."""
-    at, d = np.arange(SIZE), round(SIZE / PIXELS / 2)
-    out = np.dstack([picture[:, np.clip(at + by, 0, SIZE - 1), i] for i, by in enumerate((d, 0, -d))])
-
-    dark = 0.45
-    wave = 0.5 - 0.5 * np.cos((at + 0.5) / SIZE * PIXELS / 2 * 2 * math.pi)
-    out = out * (1 - dark + dark * np.clip(wave * 1.7, 0, 1))[:, None, None] * (1 + dark * 0.35)
-
-    bright = np.clip(out, 0, 1) ** 1.3
-    out = out + 0.45 * (0.6 * blurred(bright, SIZE * 0.012) + 0.55 * blurred(bright, SIZE * 0.04))
-    # What's too bright keeps its colour.
-    return np.clip(out / np.maximum(out.max(axis=2, keepdims=True), 1), 0, 1) * edges()
 
 
 def save(pixels, path):
@@ -269,9 +331,8 @@ if __name__ == "__main__":
     bpy.ops.wm.read_factory_settings(use_empty=True)
     base = height(0, 0)
     terrain()
-    silver = tree(base)
+    tree(base)
     set_up(base)
-    picture = render(path)
-    small = pixelated(picture, render_only(silver, path))
-    each = np.arange(SIZE) * PIXELS // SIZE
-    save(screen(small[each][:, each]), path)
+    # This way what's white stays white.
+    picture = render(path) ** (1 / edges())
+    save(1 - (1 - picture) * (1 - stars()), path)
