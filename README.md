@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="icon/Yomi.icon/Assets/icon.png" width="128" alt="Yomi icon">
+  <img src="assets/icon.png" width="128" alt="Yomi icon">
 </p>
 
 <p align="center">macOS notes app over plain folders of files.</p>
